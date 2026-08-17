@@ -5,7 +5,7 @@ with open("README.md", "r", encoding="utf-8") as fh:
 
 setup(
     name="helab",
-    version="0.0.1",
+    version="0.0.4a",
     author="Tony Yan",
     author_email="tony.yan.dev@gmail.com",
     description="HELIUM Experiment Lab Information Unified Manager",
