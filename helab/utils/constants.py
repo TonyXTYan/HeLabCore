@@ -513,19 +513,11 @@ def app_folder() -> str:
 
 DEV_POTENTIAL_DATA_PATHS = [
     '/Volumes/dld_output',
-    '/Volumes/Data/dld_output',
-    '/path/to/cache/run_1',
-    # '/path/to/data/run_1',
-    # Don't use OneDrive it's shit (cause file system hangs)
     os.path.join(OS_WORKING_DIRECTORY,'tests_sample_data'),
     str(QDir_WORKING_DIRECTORY.filePath("tests_sample_data")),
     str(QDir_WORKING_DIRECTORY),
     OS_WORKING_DIRECTORY,
-    '/path/to/HeLab',
-    'C:\\Users\\user\\Documents',
     'O:\\',
-    '/path/to/HeLab/tests_sample_data/good',
-    '/path/to/HeLab/tests_sample_data/bad',
 ]
 
 # This is a display hint; availability is resolved by an isolated I/O helper
