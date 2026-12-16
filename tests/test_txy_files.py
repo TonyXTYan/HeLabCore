@@ -123,6 +123,41 @@ def test_a_file_with_no_whole_row_is_an_empty_flagged_shot(tmp_path: Path, conte
     assert shots[1].tolist() == [] and done["problematic"] == [1] and done["failed_files"] == 0
 
 
+NAN = [None, None, None]
+
+
+def shown(filename: str) -> list[list[float | None]]:
+    """``rows``, with NaN as None so that lists compare."""
+    return [[None if np.isnan(value) else value for value in row] for row in rows(filename)]
+
+
+@pytest.mark.parametrize(("content", "expected"), [
+    (GOOD + b"\x00\x00\x00\x00", [*GOOD_ROWS, NAN]),  # Zeros where the next line would be.
+    (GOOD + b"\x00\x00\x00\x00\n", [*GOOD_ROWS, NAN]),
+    (GOOD + b"\x00" * 4096, [*GOOD_ROWS, NAN]),  # A whole block of zeros.
+    (b"\x00\x00\x00\x00", [NAN]),
+    (GOOD.replace(b"\n", b"\r\n") + b"\x00\x00", [*GOOD_ROWS, NAN]),
+    (GOOD.replace(b"\n", b"\r") + b"\x00\x00", [*GOOD_ROWS, NAN]),
+    (GOOD + b"0.3,\x00\x00", [*GOOD_ROWS, NAN]),  # A row cut short, then zeros.
+    (b"0.1,0.002,0.003\n\x00\x00\x00\x00\n0.2,0.004,0.005\n", [GOOD_ROWS[0], NAN, GOOD_ROWS[1]]),
+    # A number cut by zeros with whole numbers around it: pandas 3.0 read "0.0\0\0" as 0.0 and kept the row.
+    (b"0.1,0.002,0.003\n0.2,0.0\x00\x00,0.005\n", [GOOD_ROWS[0], NAN]),
+], ids=["zeros", "zeros, newline", "block of zeros", "only zeros", "CRLF", "CR", "cut, then zeros", "zeros between",
+        "number cut by zeros"])
+def test_a_line_with_nul_bytes_reads_as_one_nan_row(tmp_path: Path, content: bytes,
+                                                    expected: list[list[float | None]]) -> None:
+    """An interrupted write leaves NUL bytes where text would have been. Each line holding one is a row of NaN,
+    which a load drops and flags; the other rows read as they are. pandas 3.1 refuses such a file outright,
+    pandas 3.0 cut a number at its first NUL; both read it this way (``infra.txy_frame``)."""
+    assert shown(txy(tmp_path, 1, content)) == expected
+
+
+def test_a_shot_converted_in_memory_parses_as_its_file_does() -> None:
+    """``txy_array`` (a shot converted without writing its file) parses through the same function."""
+    from helab.io_ops.txy_cache import txy_array
+    assert txy_array(GOOD + b"\x00\x00").tolist() == GOOD_ROWS
+
+
 def test_a_folder_with_no_readable_file_fails_its_load(tmp_path: Path) -> None:
     folder = tmp_path / "run"
     folder.mkdir()

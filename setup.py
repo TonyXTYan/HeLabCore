@@ -49,9 +49,7 @@ setup(
         "dash",
         "matplotlib",
         "numpy",
-        # pandas 3.1 raises on a TXY that ends in NUL bytes (an interrupted write) where 3.0 reads a NaN
-        # row, which HeLab drops and flags; under 3.1 the whole shot fails (tests/test_txy_files.py).
-        "pandas<3.1",
+        "pandas",
         "pillow",
         "plotly",
         "psutil",

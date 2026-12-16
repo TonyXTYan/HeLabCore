@@ -12,6 +12,7 @@ import errno
 import functools
 import json
 import os
+import re
 import sys
 import time
 from typing import Any, Callable, Iterator, TYPE_CHECKING
@@ -310,8 +311,6 @@ def _read_txy_file(filename: str, reason: str) -> Any:
     bytes actually read (``read``). (Its content isn't checked for a writer still at work: settled by
     age, it's read as it is, by Tony's decision; see ``SETTLE_SECONDS``.)"""
     import io
-    import numpy as np
-    import pandas as pd
     _guard(filename)
     try:
         with open(filename, "rb") as stream:
@@ -326,6 +325,26 @@ def _read_txy_file(filename: str, reason: str) -> Any:
     first = next((part for line in io.BytesIO(raw) for part in line.split(b"\r") if part.strip()), b"")
     if (fields := first.count(b",") + 1) > 3:
         raise ValueError(f"TXY rows have 3 numbers (t, x, y); this file's first row has {fields}")
+    return txy_frame(raw)
+
+
+# A line holding a NUL byte, up to its line ends (\n, \r\n or \r).
+_NUL_LINE = re.compile(rb"[^\r\n]*\x00[^\r\n]*")
+
+
+def txy_frame(raw: bytes) -> Any:
+    """TXY bytes as a frame of t, x and y (``pandas.read_csv``), a row that isn't three numbers being NaN,
+    which the callers drop and flag.
+
+    A line with a NUL byte in it is such a row, whole: an interrupted write leaves zeros where its text
+    would have been, so none of that line's numbers can be trusted. pandas 3.0 cut a field at its first
+    NUL (``0.0047`` written as far as ``0.0`` read as 0.0) and pandas 3.1 refuses the file; here the line
+    reads as ``,,`` (three NaN), the same in either."""
+    import io
+    import numpy as np
+    import pandas as pd
+    if b"\x00" in raw:
+        raw = _NUL_LINE.sub(b",,", raw)
     return pd.read_csv(io.BytesIO(raw), sep=",", names=["t", "x", "y"], dtype=np.float64)
 
 

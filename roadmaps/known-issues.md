@@ -163,11 +163,14 @@ How to use it:
   (77), `test_typing` (33), `test_store_v3_question` (15). New since v0.0.7: 3.11's Converter backends fail 3
   (`test_convert_helab`'s cache-move and WAL tests). Not looked into; the required 3.13 jobs were green with no
   RERUN.
-- [ ] **pandas is held below 3.1** (`setup.py`, `requirements.txt`; 2026-12-16, HeLabCore Python range PR). pandas
-  3.1.2's `read_csv` raises `ValueError: could not convert string to float: '\x00\x00\x00\x00'` on a TXY that ends in
-  NUL bytes (an interrupted write), where 3.0.6 reads a NaN row that HeLab drops and flags; under 3.1 the whole shot
-  fails (`test_txy_files.py`'s `[zeros]` cases, on 3.12 and 3.13 alike). The readers are `io_ops/infra.py` and
-  `io_ops/txy_cache.py`. Likely fix: strip trailing NULs before parsing (keeping the flag), then lift the cap.
+- [x] **pandas was held below 3.1** (2026-12-16, HeLabCore Python range PR). pandas 3.1.2's `read_csv` raises
+  `ValueError: could not convert string to float: '\x00\x00\x00\x00'` on a TXY with NUL bytes in it (an
+  interrupted write), so the whole shot failed. pandas 3.0.6 was worse in one case: it cut a field at its first NUL,
+  so `0.2,0.0\x00\x00,0.005` (a number written as far as `0.0`) read as a complete, wrong row. Fixed 2026-12-16
+  (NUL-tail PR): `io_ops/infra.txy_frame`, used by both readers (`infra._read_txy_file`, `txy_cache.txy_array`),
+  turns every line holding a NUL into `,,` (three NaN, dropped and flagged as before) and the cap is gone; lock
+  pandas 3.1.2. `test_txy_files.py::test_a_line_with_nul_bytes_reads_as_one_nan_row` (9 cases) fails on the old
+  reader under pandas 3.0.6 and 3.1.2 and passes with the fix.
 - [x] **Four tests failed at teardown on Python 3.12 or 3.14 only** (`test_folder_icons`, `test_live_check`,
   `test_gui_responsiveness`, `test_test_isolation`): `no_real_data`'s teardown globbed the refusal folder while the
   test's failing `os.stat`/`os.scandir` fakes were still patched in, and `Path.glob` calls them on 3.12 and 3.14 but

@@ -116,12 +116,11 @@ def convert_raw_file(filename: str, shot: int, size: int, mtime_ns: int, profile
 def txy_array(text: bytes) -> Any:
     """HeLab's TXY text as a load's array, parsed as a TXY file is, so a shot converted in memory equals its
     text exactly."""
-    import io
     import numpy as np
-    import pandas as pd
+    from helab.io_ops.infra import txy_frame
     if not text:
         return np.empty((0, 3), dtype=np.float64)
-    frame = pd.read_csv(io.BytesIO(text), sep=",", names=["t", "x", "y"], dtype=np.float64)
+    frame = txy_frame(text)
     return np.asarray(frame.dropna(), dtype=np.float64)
 
 
