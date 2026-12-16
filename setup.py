@@ -28,7 +28,7 @@ setup(
     description="HELIUM Experiment Lab Information Unified Manager",
     long_description=long_description,
     long_description_content_type="text/markdown",
-    url="https://github.com/TonyXTYan/HeLab",
+    url="https://github.com/TonyXTYan/HeLabCore",
     packages=find_packages(),
     cmdclass={"build_py": BuildPy},
     include_package_data=True,

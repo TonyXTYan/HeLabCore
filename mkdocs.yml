@@ -9,7 +9,7 @@ site_name: HeLab manual
 site_description: User manual for HeLab, the Helium Experiment Lab Analysis Board.
 # The repo the site is built from: CI sets HELAB_DOCS_REPO_URL to its own repository, so a fork's
 # site links to the fork; without it, the development repo.
-repo_url: !ENV [HELAB_DOCS_REPO_URL, "https://github.com/TonyXTYan/HeLab"]
+repo_url: !ENV [HELAB_DOCS_REPO_URL, "https://github.com/TonyXTYan/HeLabCore"]
 repo_name: HeLab
 edit_uri: ""
 docs_dir: docs

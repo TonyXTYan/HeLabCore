@@ -57,6 +57,11 @@ def test_each_case_matches_matlab(case: str, variant: str) -> None:
     result = check_txy(ours, reference)
     assert result.identical, result.describe()
 
+# tests_sample_data/ (raw files from a real lab, with the TXY its 2019 MATLAB converter wrote) isn't in
+# HeLabCore; drop such a folder of d<N>.txt / d_txy_forc<N>.txt pairs into the checkout to run these.
+NO_SAMPLES = pytest.mark.skipif(not (ROOT / "tests_sample_data").is_dir(),
+                                reason="no tests_sample_data/ folder in this checkout")
+
 
 def sample_pairs() -> list[Path]:
     return [raw for raw in sorted((ROOT / "tests_sample_data").rglob("d[0-9]*.txt"))
@@ -70,10 +75,12 @@ def test_the_lab_converters_files_are_reproduced(raw: Path) -> None:
     assert result.identical, result.describe()
 
 
+@NO_SAMPLES
 def test_there_are_lab_pairs_to_reproduce() -> None:
     assert len(sample_pairs()) >= 15
 
 
+@NO_SAMPLES
 def test_the_lab_pairs_are_checked_out_byte_for_byte() -> None:
     # tests_sample_data/.gitattributes '* -text': Windows autocrlf mustn't add CRs to the TXY.
     assert (ROOT / "tests_sample_data" / ".gitattributes").read_text().split() == ["*", "-text"]

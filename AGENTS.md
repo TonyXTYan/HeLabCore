@@ -1,91 +1,53 @@
 # HeLab Agent Notes
 
-HeLab (Helium Experiment Lab Analysis Board) is a PyQt6 desktop app for real-time analysis of
-the ANU Helium BEC lab's delay-line-detector data. It browses the lab's data folders, loads and
-caches TXY files, follows new shots live and runs pluggable analysis scripts as interactive plots.
+HeLab (Helium Experiment Lab Analysis Board) is a PyQt6 desktop app for real-time analysis of a
+helium BEC experiment's delay-line-detector data. It browses data folders, loads and caches TXY
+files, follows new shots live and runs pluggable analysis scripts as interactive plots.
 
-`TonyXTYan/HeLab` (this repo) is where HeLab is developed and released; `HeBECANU/HeLab` is the
-lab's stable copy.
+`TonyXTYan/HeLabCore` (this repository) is where HeLab is developed and released; a research
+group may keep its own copy (for example `HeBECANU/HeLab`), which the in-app updater also knows.
 
-**This file holds the rules every task follows, plus a map.** The detail of each area is in
-[`.ai/architecture/`](.ai/architecture/README.md). Keep this file under 30 KB: Codex reads only
-its first 32 KiB. A new feature adds at most a line here (an invariant, or a pointer); its
+**This file holds the rules every change follows, plus a map**, for people and coding agents
+alike (`CLAUDE.md` points here). The detail of each area is in
+[`.ai/architecture/`](.ai/architecture/README.md). Keep this file under 30 KB: some agents read
+only its first 32 KiB. A new feature adds at most a line here (an invariant, or a pointer); its
 mechanics go in its architecture file.
 
-## Working with Tony
+The design notes in `.ai/architecture/` and `roadmaps/` were written while HeLab was developed
+and still cite internal item IDs (`Q12.3`, `A9.1`, `M58.1`) and session notes that aren't in this
+repository. Read those IDs as labels; the text around them carries the decision.
 
-- Address the user as "🎓Tony" when answering him directly (a Chat answer, a reply in the
-  terminal). Progress lines and messages between agents don't need it.
-- **Commits.** Always ask Tony before `git commit` in his checkout or on his branches. Staging,
-  diffing and reviewing are fine without asking. An agent in its own worktree, Maestri floor or
-  cloud environment, on a new branch from the commit Tony or the Coordinator chose, commits there
-  freely. It pushes that branch only at checkpoints, never with every commit (each push runs the
-  full CI): when its work is done, after review fixes, or when a CI run on all three OSes is
-  worth it (Tony, 2026-10-29). Merging into Tony's branches, landing a floor and opening a PR
-  need his approval. Standing exception (Tony, 2026-10-29): the Assistant commits record-only
-  changes on Ground (the three `.ai/*_TODO.md` lists and `.ai/ID_BLOCKS.md`) without asking.
+## Contributing
+
+- **Branches and PRs.** Work on a branch and open a pull request into the current `dev/v<version>`
+  branch (or `main` for a release). CI must be green on macOS, Windows and Ubuntu before merging.
 - **Commit messages:** a concise subject and a body that says what changed, why, and how it was
   checked, separated by a blank line.
-- **Branches are kept.** Never delete an agent branch, locally or on GitHub; push finished
-  branches to `TonyXTYan/HeLab` for the record.
-- **Don't guess Tony's decision.** When a choice is his (behaviour users see, wording, scope,
-  anything hard to undo), add it to [`.ai/DECISIONS_TODO.md`](.ai/DECISIONS_TODO.md) with
-  options and a proposed answer, and carry on with what doesn't depend on it.
-- **Offer, don't start:** at a natural pause, offer roadmap or known-issues items that fit,
-  saying why. Start one only after Tony agrees. Items in [`.ai/AI_TODO.md`](.ai/AI_TODO.md) may
-  be done without asking.
-- **Floors** (Maestri; [workflow](roadmaps/agent-workflow.md), [setup](.ai/maestri-setup.md)):
-  workers and reviewers never edit `AGENTS.md`, `.ai/architecture/`, `roadmaps/`,
-  `.ai/MANUAL_TODO.md`, `.ai/DECISIONS_TODO.md`, `.ai/AI_TODO.md` or `.ai/memory/`. They write
-  only their own `.ai/sessions/<date>-<tool>-<task>/` and propose doc changes in its handoff,
-  which the Coordinator applies when landing.
-- **Landing** (Coordinator, 2026-10-29; Tony, Q24.4): a floor lands only when its reviewer has no open
-  findings, the branch's latest CI run is green on all three OSes (every job, checked by run ID),
-  the full suite and type checks pass with their output kept whole, every RERUN is explained or
-  in known-issues, and Ground has nothing uncommitted before the merge
-  ([setup §6](.ai/maestri-setup.md#6-landing)).
-- **CodeGraph**, if the `codegraph_*` tools are available (`.cursor/rules/codegraph.mdc`): it is
-  reliable for definitions, signatures and source. Its callers, callees, trace and impact results
-  miss calls made through attributes (e.g. `self.model.cache.submit(...)`), so confirm them with
-  grep.
-
-## Where things go
+- **Tests and types first.** Run the suite and the type checks below before asking for review; a
+  test that passes only on a retry (`RERUN`) is a bug to explain, not noise.
+- **Where things go:**
 
 | What | Where |
 |---|---|
-| A feature or priority | [`roadmaps/_readme.md`](roadmaps/_readme.md) (the one priority list), with a plan in `roadmaps/<feature>.md` |
-| A bug, gap or flaky test (any RERUN) | [`roadmaps/known-issues.md`](roadmaps/known-issues.md), until its cause is found and fixed |
-| A question only Tony can answer | [`.ai/DECISIONS_TODO.md`](.ai/DECISIONS_TODO.md) |
-| A settled decision, with its reason and Tony's wording | `.ai/memory/results/<topic>.md`, indexed in [`.ai/memory/MEMORY.md`](.ai/memory/MEMORY.md) |
-| A check that needs Tony at a screen, real data or the lab | [`.ai/MANUAL_TODO.md`](.ai/MANUAL_TODO.md) (the release smoke pass first) |
-| Work agents may do without asking | [`.ai/AI_TODO.md`](.ai/AI_TODO.md) |
+| A feature or plan | [`roadmaps/_readme.md`](roadmaps/_readme.md), with a plan in `roadmaps/<feature>.md` |
+| A bug, gap or flaky test | [`roadmaps/known-issues.md`](roadmaps/known-issues.md) or a GitHub issue |
 | How an area works (names, mechanics, behaviour) | [`.ai/architecture/<area>.md`](.ai/architecture/README.md) |
-| A rule every task must follow | this file |
-| Investigations, evidence, briefs, handoffs | `.ai/sessions/YYYY-MM-DD-<tool>-<title>/` (search, don't auto-load; raw transcripts in `.ai/session-export-*/` if present) |
+| A rule every change must follow | this file |
 | Scratch | `.ai/temp/`, `.ai/local/` (gitignored) |
-
-**IDs:** items in the three `.ai/*_TODO.md` lists are `Q`/`A`/`M` + `<block>.<item>[.<sub>]` (e.g.
-`Q1.2`); refer to them by ID in commits, briefs and Chat. On a floor or in a cloud session, number
-proposals provisionally in your handoff (`Q~1`, `A~1`, `M~1`); the Coordinator or the Assistant
-merges them under the next block in [`.ai/ID_BLOCKS.md`](.ai/ID_BLOCKS.md), which has the rules.
-
-Read `.ai/memory/MEMORY.md` first (Claude Code loads it by itself; Codex should read it), and
-open individual memory files only when relevant. `.ai/coding-workspace.md` holds Tony's
-cross-repo conventions; it is a link into his `ai-common` folder and is missing on other machines.
 
 ## Setup and commands
 
-Python 3.13 is required (CI gates on it). Use uv, as in the README's "Setup (any machine)":
+Python 3.13 is required (CI gates on it). Use uv, as in the README's "Install":
 
 ```bash
 uv python install 3.13
 uv venv --seed --python 3.13 venv && source venv/bin/activate   # Windows: venv\Scripts\activate
 uv pip install -r requirements.lock -e .   # pinned; requirements.txt lists direct deps (README: updating dependencies)
-git submodule update --init legacy/tdc_autoconverter   # DLD_front_panel, Momentum_Bells_test: cloned by hand (README)
-git submodule update --init --checkout testdata   # optional, private: HeLab's test data (README; tests skip without it)
 ```
 
 `venv/` may be a symlink to `venv.nosync/` (out of iCloud sync on macOS); both are gitignored.
+Tests that need real detector data (`tests_sample_data/`, `HELAB_TESTDATA`) skip without it
+(README, "Testing").
 
 ```bash
 helab                          # or: python -m helab   (macOS venv/bin/helab, Windows venv\Scripts\helab.exe)
@@ -100,7 +62,7 @@ pyinstaller HeLab.spec --clean -y          # HeLab.app on macOS (bundle ID au.ed
 uv pip install -r requirements-docs.lock && ruff check && mkdocs build --strict -d .ai/temp/site   # the manual (developer only; preview: mkdocs serve)
 ```
 
-Pass pyright explicit paths: bare `pyright` also scans `dev/`, `dist/` and `side_projects/`.
+Pass pyright explicit paths: bare `pyright` also scans `dist/` and anything else in the checkout.
 `helab/scripts/legacy_plotly/` is excluded from type checks. Windows: if pytest crashes in
 cleanup with `WinError 5` on `pytest-current`, give each concurrent run its own
 `--basetemp=.ai/temp/pytest-<name>`. Logs: `<app folder>/logs/helab-<pid>.log` (macOS
@@ -256,8 +218,8 @@ store-v3 for one release (Q50.14).
 
 **The converter** ([converter](.ai/architecture/converter.md)): `helab/convert/` is Qt-free (its
 modules are listed by hand in `PURE`; a new one is added there). Every converter backend gives
-`reference`'s output byte for byte (the cases in `tests/data/convert/`, and
-`dev/txy/check_samples.py` on the sample set). Fixtures compared byte for byte sit under a
+`reference`'s output byte for byte (the cases in `tests/data/convert/`, and the real sample set
+in `tests_sample_data/` when it is present). Fixtures compared byte for byte sit under a
 `.gitattributes` `* -text`, or Windows CI's autocrlf rewrites them
 ([testing](.ai/architecture/testing.md)). A TXY choice is a priority list (`txy_sources`); a list
 that is one of the four modes keeps that mode's saved form and identity exactly.
@@ -303,4 +265,3 @@ that needs Python uses `weakref.finalize` (`tests/test_destroyed_connections.py`
 | `docs/`, `mkdocs.yml`; `helab/utils/user_manual.py` | the user manual (MkDocs Material, API reference by mkdocstrings); Help › User manual's targets | [release-and-ci](.ai/architecture/release-and-ci.md), [plots-and-scripts](.ai/architecture/plots-and-scripts.md), [app-runtime-and-ui](.ai/architecture/app-runtime-and-ui.md) |
 | `tests/conftest.py` | isolation: data guard, private store, settings, folders | [testing](.ai/architecture/testing.md) |
 | `.github/workflows/` | CI: 3.13 on macOS, Windows, Ubuntu; compat 3.11/3.12/3.14 on PRs | [release-and-ci](.ai/architecture/release-and-ci.md) |
-| `legacy/` | MATLAB references: tdc_autoconverter (submodule); Momentum_Bells_test, DLD_front_panel (cloned by hand, README) | [dld-analyses](.ai/architecture/dld-analyses.md) |

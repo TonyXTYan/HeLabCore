@@ -23,8 +23,8 @@ installs Python by itself: you don't need a system Python, conda or admin rights
 2. Clone HeLab and create its Python 3.13 environment:
 
     ```bash
-    git clone --recurse-submodules {repo_url}.git
-    cd HeLab
+    git clone {repo_url}.git
+    cd HeLabCore
     uv python install 3.13
     uv venv --seed --python 3.13 venv
     ```

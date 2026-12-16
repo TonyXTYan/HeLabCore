@@ -29,8 +29,8 @@ The status is one of:
 
 Settings › General, **Updates from:**
 
-- **The repository**: `HeBECANU/HeLab` (the lab's) or `TonyXTYan/HeLab` (where HeLab is developed).
-  **Default** follows the repository the checkout's branch comes from, else `HeBECANU/HeLab`.
+- **The repository**: `TonyXTYan/HeLabCore` (where HeLab is developed and released) or `HeBECANU/HeLab` (a research group's copy).
+  **Default** follows the repository the checkout's branch comes from, else `TonyXTYan/HeLabCore`.
 - **What to follow** (a checkout only):
   - **The branch HeLab runs from** (the default on a branch): HeLab moves forward along that branch, only
     to a commit whose automatic tests passed on macOS, Windows and Ubuntu. It never skips back, never

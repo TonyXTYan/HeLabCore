@@ -28,7 +28,7 @@ from helab.utils.settings_defaults import (
 from helab.utils.settings_store import app_settings
 from test_updates_github import C_NEW, C_OLD, C_REL, compare, ref, release, runs
 
-REPO = github.DEFAULT_REPOSITORY  # (HeBECANU/HeLab: the default for a build that names no repo.)
+REPO = github.DEFAULT_REPOSITORY  # (TonyXTYan/HeLabCore: the default for a build that names no repo.)
 RELEASE_BUILD = BuildInfo(version="0.0.8", commit=C_REL, branch="detached", dirty=False)
 
 
@@ -193,17 +193,17 @@ def test_a_compiled_build_downloads_and_a_source_checkout_updates(qtbot: QtBot, 
 
 def test_branch_mode_offers_the_newest_green_commit(qtbot: QtBot, tmp_path: Path,
                                                     monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(build_info, "upstream_repository", lambda root, branch: "TonyXTYan/HeLab")
+    monkeypatch.setattr(build_info, "upstream_repository", lambda root, branch: "HeBECANU/HeLab")
     update_settings._upstream.cache_clear()
     build = BuildInfo(version="0.0.8a1", commit=C_OLD, branch="dev/v0.0.9", dirty=False)
     green, red = "2" * 40, "3" * 40
-    fake = FakeGitHub(replies("TonyXTYan/HeLab", **{
-        f"/repos/TonyXTYan/HeLab/compare/{C_OLD}...dev/v0.0.9": compare("ahead", [green, red]),
-        f"/repos/TonyXTYan/HeLab/commits/{red}/check-runs": runs({"macos Build": "cancelled"}),
-        f"/repos/TonyXTYan/HeLab/commits/{green}/check-runs": runs()}))
+    fake = FakeGitHub(replies("HeBECANU/HeLab", **{
+        f"/repos/HeBECANU/HeLab/compare/{C_OLD}...dev/v0.0.9": compare("ahead", [green, red]),
+        f"/repos/HeBECANU/HeLab/commits/{red}/check-runs": runs({"macos Build": "cancelled"}),
+        f"/repos/HeBECANU/HeLab/commits/{green}/check-runs": runs()}))
     check = made(qtbot, tmp_path, build, fake)
     chosen = check.settings()
-    assert (chosen.repository, chosen.mode) == ("TonyXTYan/HeLab", BRANCH)
+    assert (chosen.repository, chosen.mode) == ("HeBECANU/HeLab", BRANCH)
     with qtbot.waitSignal(check.finished, timeout=5000):
         check.start(manual=True)
     offer = check.status.offer
@@ -219,14 +219,14 @@ def test_the_transport_never_reaches_the_network_under_tests(qtbot: QtBot) -> No
     qtbot.addWidget(host)
     transport = update_check.QtTransport(host)
     with pytest.raises(RuntimeError, match="network"):
-        transport.get(github.API + "/repos/HeBECANU/HeLab/releases", {}, lambda reply: None)
+        transport.get(github.API + "/repos/TonyXTYan/HeLabCore/releases", {}, lambda reply: None)
     with pytest.raises(ValueError):
         transport.get("https://example.com/", {}, lambda reply: None)
 
 
 def test_a_request_follows_redirects_only_within_api_github_com() -> None:
     from PyQt6.QtNetwork import QNetworkRequest
-    request = update_check.network_request(github.API + "/repos/HeBECANU/HeLab/releases", {"User-Agent": "HeLab/x"})
+    request = update_check.network_request(github.API + "/repos/TonyXTYan/HeLabCore/releases", {"User-Agent": "HeLab/x"})
     assert request.attribute(QNetworkRequest.Attribute.RedirectPolicyAttribute) == \
         QNetworkRequest.RedirectPolicy.SameOriginRedirectPolicy
     assert request.transferTimeout() == github.TIMEOUT_MS and request.rawHeader(b"User-Agent").data() == b"HeLab/x"
@@ -251,19 +251,19 @@ def test_the_default_mode_follows_what_the_checkout_is_on(monkeypatch: pytest.Mo
 
 
 def test_only_a_known_repository_is_used(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(build_info, "upstream_repository", lambda root, branch: "tonyxtyan/helab")
+    monkeypatch.setattr(build_info, "upstream_repository", lambda root, branch: "hebecanu/helab")
     update_settings._upstream.cache_clear()
     settings = app_settings()
     on_branch = BuildInfo(commit=C_OLD, branch="dev/v0.0.9")
-    assert update_settings.read(settings, on_branch).repository == "TonyXTYan/HeLab"  # (Q~1: its upstream's.)
+    assert update_settings.read(settings, on_branch).repository == "HeBECANU/HeLab"  # (Q~1: its upstream's.)
     settings.setValue(UPDATES_REPOSITORY_SETTING, "someone/HeLab")
-    assert update_settings.read(settings, on_branch).repository == "TonyXTYan/HeLab"
-    settings.setValue(UPDATES_REPOSITORY_SETTING, "HeBECANU/HeLab")
     assert update_settings.read(settings, on_branch).repository == "HeBECANU/HeLab"
-    stamped = BuildInfo(commit=C_OLD, built_at="2026-11-01T00:00:00+00:00", repository="TonyXTYan/HeLab")
+    settings.setValue(UPDATES_REPOSITORY_SETTING, "TonyXTYan/HeLabCore")
+    assert update_settings.read(settings, on_branch).repository == "TonyXTYan/HeLabCore"
+    stamped = BuildInfo(commit=C_OLD, built_at="2026-11-01T00:00:00+00:00", repository="HeBECANU/HeLab")
     settings.remove(UPDATES_REPOSITORY_SETTING)
-    assert update_settings.read(settings, stamped).repository == "TonyXTYan/HeLab"
-    assert update_settings.read(settings, BuildInfo(commit=C_OLD, branch="detached")).repository == "HeBECANU/HeLab"
+    assert update_settings.read(settings, stamped).repository == "HeBECANU/HeLab"
+    assert update_settings.read(settings, BuildInfo(commit=C_OLD, branch="detached")).repository == "TonyXTYan/HeLabCore"
     update_settings._upstream.cache_clear()
 
 
@@ -273,9 +273,9 @@ def test_the_upstream_repository_comes_from_the_raw_remote_url(tmp_path: Path) -
     repo.mkdir()
     env_git = ["git", "-C", str(repo), "-c", "init.defaultBranch=main"]
     subprocess.run([*env_git, "init", "-q"], check=True)
-    subprocess.run(["git", "-C", str(repo), "remote", "add", "lab", "https://github.com/HeBECANU/HeLab.git"], check=True)
+    subprocess.run(["git", "-C", str(repo), "remote", "add", "lab", "https://github.com/TonyXTYan/HeLabCore.git"], check=True)
     subprocess.run(["git", "-C", str(repo), "config", "branch.main.remote", "lab"], check=True)
-    assert build_info.upstream_repository(repo, "main") == "HeBECANU/HeLab"
+    assert build_info.upstream_repository(repo, "main") == "TonyXTYan/HeLabCore"
     assert build_info.upstream_repository(repo, "other") == "unknown"
     assert build_info.upstream_repository(repo, "detached") == "unknown"
 
@@ -293,13 +293,13 @@ def test_settings_rows_save_and_load(qtbot: QtBot, monkeypatch: pytest.MonkeyPat
     assert rows.check_at_start.isChecked() and not rows.prereleases.isChecked()
     assert rows.mode.currentData() == BRANCH and rows.mode.isEnabled()
     rows.mode.setCurrentIndex(rows.mode.findData(RELEASES))
-    rows.repository.setCurrentIndex(rows.repository.findData("TonyXTYan/HeLab"))
+    rows.repository.setCurrentIndex(rows.repository.findData("HeBECANU/HeLab"))
     rows.prereleases.setChecked(True)
     rows.check_at_start.setChecked(False)
     rows.save(settings)
     chosen = update_settings.read(settings, build)
     assert (chosen.mode, chosen.repository, chosen.prereleases, chosen.check_at_start) == (
-        RELEASES, "TonyXTYan/HeLab", True, False)
+        RELEASES, "HeBECANU/HeLab", True, False)
     rows.mode.setCurrentIndex(rows.mode.findData(BRANCH))
     rows.save(settings)
     assert settings.value(UPDATES_MODE_SETTING) is None  # (The default keeps following the checkout.)

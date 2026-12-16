@@ -24,7 +24,7 @@ from helab.build_info import REPOSITORY, BuildInfo
 
 # The repository whose GitHub page a source run opens: it knows no repository of its own (the build
 # stamp records one; a source run never asks Git at runtime).
-DEFAULT_REPOSITORY = "TonyXTYan/HeLab"
+DEFAULT_REPOSITORY = "TonyXTYan/HeLabCore"
 # The built manual in a frozen app, relative to the package folder.
 BUNDLED_INDEX = Path("manual") / "index.html"
 # How long the site check may take before the bundled copy opens instead (ms; Qt's transfer

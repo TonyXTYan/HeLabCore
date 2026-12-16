@@ -14,7 +14,7 @@ from helab.updates.github import EtagCache, Fetched, Request, check, ci_state, d
 from helab.updates.versions import (
     BRANCH, DEVELOPMENT, PRE_RELEASE, RELEASE, RELEASES, UNCHECKED, Facts, Release, status)
 
-REPO = "TonyXTYan/HeLab"
+REPO = "HeBECANU/HeLab"
 C_OLD, C_REL, C_PRE, C_NEW = "a" * 40, "b" * 40, "c" * 40, "d" * 40
 JOBS = ("Tests (1/3)", "Tests (2/3)", "Tests (3/3)", "Converter backends", "Build")
 

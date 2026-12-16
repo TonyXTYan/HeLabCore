@@ -21,7 +21,7 @@ from helab.updates.versions import (
 
 API = "https://api.github.com"
 # The known repos (no free-text repo: a typo or a stranger's fork can never become the update source).
-REPOSITORIES = ("HeBECANU/HeLab", "TonyXTYan/HeLab")
+REPOSITORIES = ("TonyXTYan/HeLabCore", "HeBECANU/HeLab")
 DEFAULT_REPOSITORY = REPOSITORIES[0]
 OSES = ("macos", "windows", "ubuntu")
 # CI's required jobs, per OS: "<os> + py3.13 / Tests (1/3)", "… / Converter backends", "… / Build".

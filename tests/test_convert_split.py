@@ -84,6 +84,11 @@ def test_the_phantom_row_comes_from_the_tail_after_the_last_hit() -> None:
             whole, split = whole_and_split(pulses, profile, "numpy")
             assert whole == split
 
+# tests_sample_data/ (raw files from a real lab, with the TXY its 2019 MATLAB converter wrote) isn't in
+# HeLabCore; drop such a folder of d<N>.txt / d_txy_forc<N>.txt pairs into the checkout to run these.
+NO_SAMPLES = pytest.mark.skipif(not (ROOT / "tests_sample_data").is_dir(),
+                                reason="no tests_sample_data/ folder in this checkout")
+
 
 def sample_raws() -> list[Path]:
     return sorted((ROOT / "tests_sample_data").rglob("d[0-9]*.txt"))
@@ -97,6 +102,7 @@ def test_the_lab_files_split_equal_the_whole(raw: Path) -> None:
         assert whole == split
 
 
+@NO_SAMPLES
 @pytest.mark.parametrize("pool", [ThreadPoolExecutor, ProcessPoolExecutor])
 def test_pieces_run_on_a_pool(pool: type[Executor]) -> None:
     pulses = parse_raw(max(sample_raws(), key=lambda path: path.stat().st_size).read_bytes())

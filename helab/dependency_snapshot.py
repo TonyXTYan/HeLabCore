@@ -54,7 +54,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--submit", action="store_true", help="POST it with gh (else print it)")
     args = parser.parse_args()
-    repository = os.environ.get("GITHUB_REPOSITORY", "TonyXTYan/HeLab")
+    repository = os.environ.get("GITHUB_REPOSITORY", "TonyXTYan/HeLabCore")
     body = snapshot(Path(LOCK).read_text(encoding="utf-8"), os.environ.get("GITHUB_SHA", ""),
                     os.environ.get("GITHUB_REF", ""), os.environ.get("GITHUB_RUN_ID", "local"), repository,
                     datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"))

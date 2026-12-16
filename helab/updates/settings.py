@@ -1,6 +1,6 @@
 """The update settings (Settings › General's rows, ``settings_defaults``' ``updates_*`` rows), read through
 ``read_setting``, with their defaults resolved for this run: the repo (Q~1: the branch's upstream remote's
-when it is a known one, else HeBECANU/HeLab) and the mode (Q65.3: a source checkout on a branch follows
+when it is a known one, else TonyXTYan/HeLabCore) and the mode (Q65.3: a source checkout on a branch follows
 that branch; a detached checkout and a compiled build follow releases).
 """
 from __future__ import annotations
@@ -45,7 +45,7 @@ def _upstream(build: BuildInfo) -> str:
 
 def default_repository(build: BuildInfo) -> str:
     """Q~1 (a): a source checkout follows its branch's upstream remote when that is a known repo; a build
-    its stamped repository when known; else HeBECANU/HeLab."""
+    its stamped repository when known; else TonyXTYan/HeLabCore."""
     found = known_repository(_upstream(build)) if is_source(build) and on_branch(build) else ""
     return found or known_repository(build.repository) or DEFAULT_REPOSITORY
 

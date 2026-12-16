@@ -32,7 +32,7 @@ OFFER = Offer(RELEASES, "0.0.9", "0.0.9", release=Release("v0.0.9", "0.0.9", Fal
 
 
 def test_the_request_names_the_checkout_its_venv_this_process_and_the_relaunch(tmp_path: Path) -> None:
-    asked = launch.Asked(OFFER, RELEASES, "HeBECANU/HeLab", "detached")
+    asked = launch.Asked(OFFER, RELEASES, "TonyXTYan/HeLabCore", "detached")
     path = launch.write_request(str(tmp_path), asked, "0123456789abcdef")
     data = json.loads(path.read_text())
     assert data["checkout"] == str(launch.checkout()) and data["venv"] == sys.prefix and data["pid"] == os.getpid()
@@ -45,7 +45,7 @@ def test_the_request_names_the_checkout_its_venv_this_process_and_the_relaunch(t
 
 
 def test_a_restore_request_has_no_target(tmp_path: Path) -> None:
-    data = json.loads(launch.write_request(str(tmp_path), launch.Asked(None, BRANCH, "TonyXTYan/HeLab", "dev"),
+    data = json.loads(launch.write_request(str(tmp_path), launch.Asked(None, BRANCH, "HeBECANU/HeLab", "dev"),
                                            "0123456789abcdef").read_text())
     assert (data["action"], data["tag"], data["target"]) == ("restore", "", "")
 
@@ -72,8 +72,8 @@ def test_the_dry_run_runs_the_updater_copy_in_a_qprocess_and_never_waits(qtbot: 
     launcher = launch.UpdateLauncher(RELEASE_BUILD, str(lab.app_dir))
     offer = Offer(BRANCH, target, "main +1", commit=Commit(target))
     with qtbot.waitSignal(launcher.planned, timeout=60_000) as planned:
-        assert launcher.dry_run(launch.Asked(offer, BRANCH, "HeBECANU/HeLab", "main"))
-        assert launcher.busy and not launcher.dry_run(launch.Asked(offer, BRANCH, "HeBECANU/HeLab", "main"))
+        assert launcher.dry_run(launch.Asked(offer, BRANCH, "TonyXTYan/HeLabCore", "main"))
+        assert launcher.busy and not launcher.dry_run(launch.Asked(offer, BRANCH, "TonyXTYan/HeLabCore", "main"))
     assert planned.args is not None
     result: dict[str, Any] = planned.args[0]
     assert result["ok"], result
@@ -87,7 +87,7 @@ def test_the_dry_run_of_this_checkout_is_refused_by_the_test_guard(qtbot: QtBot,
     monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "file")
     launcher = launch.UpdateLauncher(RELEASE_BUILD, str(tmp_path))
     with qtbot.waitSignal(launcher.planned, timeout=60_000) as planned:
-        launcher.dry_run(launch.Asked(OFFER, RELEASES, "HeBECANU/HeLab", "detached"))
+        launcher.dry_run(launch.Asked(OFFER, RELEASES, "TonyXTYan/HeLabCore", "detached"))
     assert planned.args is not None
     assert planned.args[0]["refusals"] == ["Under tests, the updater needs HELAB_UPDATER_TEST_ROOT."]
 
@@ -104,16 +104,16 @@ def test_ready_from_the_updater_lets_helab_quit_and_none_in_time_says_so(qtbot: 
         return True
     launcher.start_detached = answering
     with qtbot.waitSignal(launcher.ready, timeout=5000):
-        assert launcher.start(launch.Asked(OFFER, RELEASES, "HeBECANU/HeLab", "detached"))
+        assert launcher.start(launch.Asked(OFFER, RELEASES, "TonyXTYan/HeLabCore", "detached"))
     assert started and started[0][1].endswith(".py") and Path(started[0][1]).parent == tmp_path / "updates"
     monkeypatch.setattr(launch, "READY_TIMEOUT_S", 0.3)
     launcher.start_detached = lambda program, arguments, folder: True
     with qtbot.waitSignal(launcher.failed, timeout=5000) as failed:
-        launcher.start(launch.Asked(OFFER, RELEASES, "HeBECANU/HeLab", "detached"))
+        launcher.start(launch.Asked(OFFER, RELEASES, "TonyXTYan/HeLabCore", "detached"))
     assert failed.args is not None and "didn't start" in failed.args[0]
     launcher.start_detached = lambda program, arguments, folder: False
     with qtbot.waitSignal(launcher.failed, timeout=5000):
-        assert not launcher.start(launch.Asked(OFFER, RELEASES, "HeBECANU/HeLab", "detached"))
+        assert not launcher.start(launch.Asked(OFFER, RELEASES, "TonyXTYan/HeLabCore", "detached"))
 
 
 def test_the_started_mark_is_written_only_with_the_token(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -177,7 +177,7 @@ def test_update_and_restart_runs_the_dry_run_first_then_quit_and_update(qtbot: Q
     assert window.update_button.isEnabled() and window.update_button.text() == "Update and restart…"
     window.update_button.click()
     assert calls[-1] == ("0.0.9", True, False)
-    window.plan_ready({"ok": True, "refusals": [], "steps": ["Fetch from HeBECANU/HeLab and check out v0.0.9"]},
+    window.plan_ready({"ok": True, "refusals": [], "steps": ["Fetch from TonyXTYan/HeLabCore and check out v0.0.9"]},
                       "Live is on in 1 tab: it stops.")
     assert window.update_button.text() == "Quit and update" and "Live is on in 1 tab" in window.plan_label.text()
     window.update_button.click()
@@ -218,7 +218,7 @@ def test_a_helab_the_updater_started_shows_that_updates_outcome_on_this_start(
     token = "1234abcd1234abcd"
     monkeypatch.setenv(launch.TOKEN_ENV, token)
     job = updater.Job(token=token, action=updater.UPDATE, checkout=tmp_path, venv=tmp_path, app_dir=app, pid=0,
-                      mode=BRANCH, repository="HeBECANU/HeLab", branch="main", tag="", target="", stash=False,
+                      mode=BRANCH, repository="TonyXTYan/HeLabCore", branch="main", tag="", target="", stash=False,
                       git=["git"], uv=[], python=sys.executable, relaunch=[], timeouts=dict(updater.TIMEOUTS, started=30))
     log = updater.Log(tmp_path / "update.log")
     new_helab = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])

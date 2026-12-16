@@ -1,6 +1,6 @@
 """The updater script (``helab/updates/updater.py``), run as a subprocess on every OS against temporary repos: a bare
 repo as "the remote", a clone as "the checkout", both under ``tmp_path``. The clone's remote URL is
-``https://github.com/HeBECANU/HeLab``, rewritten to the bare repo by the clone's own ``url.<bare>.insteadOf``, so
+``https://github.com/TonyXTYan/HeLabCore``, rewritten to the bare repo by the clone's own ``url.<bare>.insteadOf``, so
 the updater's matching by URL runs as it would; ``GIT_ALLOW_PROTOCOL=file`` and an empty global config make sure
 nothing leaves the machine. Never this checkout, never Tony's remotes.
 
@@ -25,7 +25,7 @@ import pytest
 from helab.utils.cache_locks import FileLock
 
 UPDATER = Path(__file__).resolve().parents[1] / "helab" / "updates" / "updater.py"
-REPO_URL = "https://github.com/HeBECANU/HeLab"
+REPO_URL = "https://github.com/TonyXTYan/HeLabCore"
 MINOR = f"{sys.version_info[0]}.{sys.version_info[1]}"
 
 FAKE_UV = r'''
@@ -193,7 +193,7 @@ class Lab:
         data: dict[str, Any] = {
             "token": token, "action": "update", "checkout": str(self.checkout), "venv": str(self.venv),
             "app_dir": str(self.app_dir), "pid": overrides.pop("pid", os.getpid()), "mode": "releases",
-            "repository": "HeBECANU/HeLab", "branch": "main", "tag": "", "target": "", "stash": False,
+            "repository": "TonyXTYan/HeLabCore", "branch": "main", "tag": "", "target": "", "stash": False,
             "git": ["git"], "uv": [sys.executable, str(self.base / "fake_uv.py")], "python": sys.executable,
             "relaunch": [sys.executable, str(self.base / "fake_helab.py"), str(self.base)],
             "timeouts": {"helab": 20, "others": 10, "started": 20}}
@@ -301,7 +301,7 @@ def test_a_tag_not_on_main_is_refused(lab: Lab) -> None:
     lab.git(lab.seed, "tag", "v0.0.3")
     lab.git(lab.seed, "push", "-q", "origin", "side", "v0.0.3")
     plan = lab.dry_run(tag="v0.0.3", target=side)
-    assert not plan["ok"] and "isn't on HeBECANU/HeLab's main" in " ".join(plan["refusals"])
+    assert not plan["ok"] and "isn't on TonyXTYan/HeLabCore's main" in " ".join(plan["refusals"])
 
 
 def test_a_moved_tag_is_refused(lab: Lab) -> None:
@@ -361,7 +361,7 @@ def test_branch_mode_refuses_a_commit_merged_in_from_another_branch(lab: Lab) ->
 def test_a_commit_not_on_the_branch_is_refused(lab: Lab) -> None:
     lab.publish("0.0.2")
     refusals = " ".join(lab.dry_run(mode="branch", branch="main", target="e" * 40)["refusals"])
-    assert "isn't on HeBECANU/HeLab's main" in refusals
+    assert "isn't on TonyXTYan/HeLabCore's main" in refusals
 
 
 # -- Refusals -------------------------------------------------------------------------------------------

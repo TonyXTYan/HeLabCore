@@ -205,9 +205,9 @@ SETTINGS: tuple[Setting, ...] = (
             "Check for a newer HeLab at start, at most once a day (Settings › General); off, only Help › Check "
             "for Updates… checks."),
     Setting(UPDATES_REPOSITORY_SETTING, str, "",
-            "The GitHub repository updates come from: HeBECANU/HeLab or TonyXTYan/HeLab; empty (or anything "
+            "The GitHub repository updates come from: TonyXTYan/HeLabCore or HeBECANU/HeLab; empty (or anything "
             "else): the default, the repository of the branch's upstream remote when it is one of them, else "
-            "HeBECANU/HeLab."),
+            "TonyXTYan/HeLabCore."),
     Setting(UPDATES_MODE_SETTING, str, "",
             "What a source checkout updates to (Q65.3): branch (fast-forward only, to commits whose CI passed on "
             "all three OSes) or releases (tag to tag); empty: branch when on one, releases when detached. A "

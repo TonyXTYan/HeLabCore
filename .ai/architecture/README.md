@@ -23,10 +23,4 @@ on `dev/v0.0.6`, which `main` holds only inside the squash `9c477c2`.
 | [testing.md](testing.md) | test isolation, seams and fixtures, reruns, Windows pytest notes |
 | [release-and-ci.md](release-and-ci.md) | versioning, build info, release flow, CI matrices |
 
-Keeping it true:
-
-- On Ground, update the area file in the same commit as the code.
-- On a floor, propose the change in your handoff; the Coordinator applies it when landing.
-- Settled decisions and Tony's exact wording go to `.ai/memory/results/`.
-- Feature plans and open decisions go to `roadmaps/`.
-- These files describe what the code does now.
+Keeping it true: update the area file in the same commit as the code it describes.
