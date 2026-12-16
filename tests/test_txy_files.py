@@ -154,6 +154,16 @@ def test_a_line_with_nul_bytes_reads_as_one_nan_row(tmp_path: Path, content: byt
     assert shown(txy(tmp_path, 1, content)) == expected
 
 
+def test_a_long_line_in_a_file_with_nul_bytes_reads_in_linear_time(tmp_path: Path) -> None:
+    """The NUL-line pattern is anchored to line starts: unanchored it took 0.86 s for a 16 000-byte
+    line and 3.3 s for 32 000 (quadratic); this 200 000-byte line took minutes."""
+    import time
+    content = b"0.1,0.002," + b" " * 200_000 + b"0.003\n\x00\x00"
+    started = time.perf_counter()
+    assert shown(txy(tmp_path, 1, content)) == [GOOD_ROWS[0], NAN]
+    assert time.perf_counter() - started < 5
+
+
 @pytest.mark.parametrize("content", [
     GOOD,
     GOOD + b"\x00\x00",
