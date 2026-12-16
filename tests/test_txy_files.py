@@ -142,8 +142,10 @@ def shown(filename: str) -> list[list[float | None]]:
     (b"0.1,0.002,0.003\n\x00\x00\x00\x00\n0.2,0.004,0.005\n", [GOOD_ROWS[0], NAN, GOOD_ROWS[1]]),
     # A number cut by zeros with whole numbers around it: pandas 3.0 read "0.0\0\0" as 0.0 and kept the row.
     (b"0.1,0.002,0.003\n0.2,0.0\x00\x00,0.005\n", [GOOD_ROWS[0], NAN]),
+    # Zeros over the first line's end: that line reads as one NaN row, not as a file of four columns.
+    (b"0.1,0.002,\x00,0.003\n0.2,0.004,0.005\n", [NAN, GOOD_ROWS[1]]),
 ], ids=["zeros", "zeros, newline", "block of zeros", "only zeros", "CRLF", "CR", "cut, then zeros", "zeros between",
-        "number cut by zeros"])
+        "number cut by zeros", "first line's end lost"])
 def test_a_line_with_nul_bytes_reads_as_one_nan_row(tmp_path: Path, content: bytes,
                                                     expected: list[list[float | None]]) -> None:
     """An interrupted write leaves NUL bytes where text would have been. Each line holding one is a row of NaN,
@@ -152,10 +154,26 @@ def test_a_line_with_nul_bytes_reads_as_one_nan_row(tmp_path: Path, content: byt
     assert shown(txy(tmp_path, 1, content)) == expected
 
 
-def test_a_shot_converted_in_memory_parses_as_its_file_does() -> None:
-    """``txy_array`` (a shot converted without writing its file) parses through the same function."""
+@pytest.mark.parametrize("content", [
+    GOOD,
+    GOOD + b"\x00\x00",
+    b"0.1,0.002,0.003\n0.2,0.0\x00\x00,0.005\n",
+    b"0.1,0.002,\x00,0.003\n0.2,0.004,0.005\n",
+], ids=["whole", "zeros", "number cut by zeros", "first line's end lost"])
+def test_a_shot_converted_in_memory_parses_as_its_file_does(tmp_path: Path, content: bytes) -> None:
+    """``txy_array`` (a shot converted without writing its file) parses through the same function: the
+    file's rows, less the NaN ones a load drops."""
     from helab.io_ops.txy_cache import txy_array
-    assert txy_array(GOOD + b"\x00\x00").tolist() == GOOD_ROWS
+    assert txy_array(content).tolist() == [row for row in shown(txy(tmp_path, 1, content)) if row != NAN]
+
+
+def test_a_file_of_four_columns_is_refused_in_memory_as_on_disk(tmp_path: Path) -> None:
+    from helab.io_ops.txy_cache import txy_array
+    content = b"0.1,0.002,0.003,1\n0.2,0.004,0.005,2\n"
+    with pytest.raises(ValueError, match="first row has 4"):
+        infra._read_txy_file(txy(tmp_path, 1, content), "test")
+    with pytest.raises(ValueError, match="first row has 4"):
+        txy_array(content)
 
 
 def test_a_folder_with_no_readable_file_fails_its_load(tmp_path: Path) -> None:

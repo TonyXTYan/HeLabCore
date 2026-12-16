@@ -7,9 +7,11 @@ on:
     branches: [main]
 
 # A new push to a pull request cancels the run it replaces; pushes to branches (main's releases
-# included) are never cancelled.
+# included) are never cancelled. Each push run has a group of its own (its run id): a group holds
+# one pending run, and a newer one replaces it even without cancel-in-progress, so a shared group
+# for main could drop a pushed release before its release job (which queues releases itself).
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:

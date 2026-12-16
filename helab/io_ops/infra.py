@@ -307,10 +307,9 @@ def _read_marker(folder: str, reason: str) -> Marker:
 
 
 def _read_txy_file(filename: str, reason: str) -> Any:
-    """A whole TXY file, parsed: read in one go, then ``pandas.read_csv`` of its bytes. Traced with the
+    """A whole TXY file, parsed: read in one go, then ``txy_frame`` of its bytes. Traced with the
     bytes actually read (``read``). (Its content isn't checked for a writer still at work: settled by
     age, it's read as it is, by Tony's decision; see ``SETTLE_SECONDS``.)"""
-    import io
     _guard(filename)
     try:
         with open(filename, "rb") as stream:
@@ -319,12 +318,6 @@ def _read_txy_file(filename: str, reason: str) -> Any:
         _traced_error("read", filename, reason, exc)
         raise
     _trace("read", filename, reason, bytes=len(raw))
-    # pandas would take a row's extra leading numbers as its index, silently shifting t, x and y,
-    # so a file whose rows have more than three numbers fails as unreadable (a later row with more
-    # than the first already does). Shorter rows read as NaN, which the callers drop and flag.
-    first = next((part for line in io.BytesIO(raw) for part in line.split(b"\r") if part.strip()), b"")
-    if (fields := first.count(b",") + 1) > 3:
-        raise ValueError(f"TXY rows have 3 numbers (t, x, y); this file's first row has {fields}")
     return txy_frame(raw)
 
 
@@ -345,6 +338,13 @@ def txy_frame(raw: bytes) -> Any:
     import pandas as pd
     if b"\x00" in raw:
         raw = _NUL_LINE.sub(b",,", raw)
+    # pandas would take a row's extra leading numbers as its index, silently shifting t, x and y,
+    # so a file whose rows have more than three numbers fails as unreadable (a later row with more
+    # than the first already does). Checked after the NUL lines are blanked, so a damaged first line
+    # (its line end lost to zeros, say) is a NaN row like any other, not a file of four columns.
+    first = next((part for line in io.BytesIO(raw) for part in line.split(b"\r") if part.strip()), b"")
+    if (fields := first.count(b",") + 1) > 3:
+        raise ValueError(f"TXY rows have 3 numbers (t, x, y); this file's first row has {fields}")
     return pd.read_csv(io.BytesIO(raw), sep=",", names=["t", "x", "y"], dtype=np.float64)
 
 
