@@ -58,11 +58,14 @@ def environment() -> dict[str, str]:
 
 
 def lookup_key(context: AnalysisContext) -> dict[str, Any]:
-    """The exact key a run's saved result is found by (JSON values; see the module)."""
+    """The exact key a run's saved result is found by (JSON values; see the module). Data an older TXY
+    reader made, shown from the disk cache before a load reads it again, keys its results by that reader
+    (``Provenance.txy_reader``): its fingerprints are the same as the data read again."""
     key = AnalysisResult.of(context, "completed").reuse_key()
     key.pop("root_key", None)
     key.pop("found", None)
-    return {**key, "environment": environment()}
+    reader = context.view.provenance.txy_reader
+    return {**key, "environment": environment() if reader is None else {**environment(), "txy_reader": str(reader)}}
 
 
 def family_key(context: AnalysisContext) -> dict[str, Any]:

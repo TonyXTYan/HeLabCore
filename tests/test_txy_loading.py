@@ -625,6 +625,7 @@ def test_a_cache_an_older_txy_reader_saved_is_read_again_once(tmp_path: Path, la
     read_cached(str(source), str(output), cached.append, options)  # type: ignore[arg-type]
     held = first(cached, "loaded")
     assert held["verified"] is False and held["problematic"] == [2]  # (Still served offline, unchecked.)
+    assert held["txy_reader"] == 1  # (Its results are keyed by that reader: ``result_cache.lookup_key``.)
     memory = [list(entry) for entry in held["fingerprint"]]
     events = run_load(source, tmp_path, options, memory=memory, base_signature=held["signature"])
     loaded = first(events, "loaded")
@@ -640,6 +641,9 @@ def test_a_cache_an_older_txy_reader_saved_is_read_again_once(tmp_path: Path, la
                 1: (1, True), 2: (1, True)}
     again = first(run_load(source, tmp_path, options), "loaded")
     assert again["cached"] and again["load_counts"]["read"] == 0 and again["problematic"] == [1, 2]
+    cached.clear()
+    read_cached(str(source), str(output), cached.append, options)  # type: ignore[arg-type]
+    assert "txy_reader" not in first(cached, "loaded")  # (This reader's now.)
 
 
 def test_a_cached_read_beside_a_load_doesnt_count_an_older_readers_shots_as_held(tmp_path: Path) -> None:

@@ -6,7 +6,7 @@ import time
 from typing import Any, Callable, TYPE_CHECKING
 
 from helab.io_ops import fingerprints, helab_txy, infra, txy_cache
-from helab.io_ops.events import DiskCachedField, PendingSaveEvent, RawMtimeField
+from helab.io_ops.events import CachedLoadedEvent, DiskCachedField, PendingSaveEvent, RawMtimeField
 from helab.io_ops.fingerprints import (DEFAULT_CHECK_LEVEL, _as_of, _cached_signature, _clock_ahead,
                                        _fingerprint_signature, _mtime_unchanged, _quick_mtime, _raw_list,
                                        _samples_unchanged, _saved_fingerprint, _saved_raw_times, _settled,
@@ -96,16 +96,30 @@ def read_cached(path: str, output: str, send: Emit = emit,
             last_progress = now
     if not shots:
         raise ValueError("No cached data for this folder")
-    send({"kind": "loaded", "rows": rows, "bytes": size, "files": len(shots), "loaded_at": time.time(),
-          "total_files": len(fingerprint) + unsettled, "failed_files": len(fingerprint) - len(shots),
-          "unsettled_files": unsettled,
-          "problematic": sorted(problematic & set(shots)), "source": "disk", "cached": True,
-          "disk_cached": True, "disk_cache_pending": False, "cache_info": info,
-          "load_counts": {"reused_memory": 0, "reused_disk": len(shots), "new": 0, "modified": 0,
-                          "removed": 0, "read": 0, "new_loaded": 0, "modified_loaded": 0},
-          "cache_reason": "", "fingerprint": fingerprint, "memory_shots": [], "verified": False, **root,
-          "raw_times": _raw_list(_saved_raw_times(row), shots), "txy": _txy_record(info),
-          "signature": info.get("signature") or _fingerprint_signature(fingerprint)})
+    event: CachedLoadedEvent = {
+        "kind": "loaded", "rows": rows, "bytes": size, "files": len(shots), "loaded_at": time.time(),
+        "total_files": len(fingerprint) + unsettled, "failed_files": len(fingerprint) - len(shots),
+        "unsettled_files": unsettled,
+        "problematic": sorted(problematic & set(shots)), "source": "disk", "cached": True,
+        "disk_cached": True, "disk_cache_pending": False, "cache_info": info,
+        "load_counts": {"reused_memory": 0, "reused_disk": len(shots), "new": 0, "modified": 0,
+                        "removed": 0, "read": 0, "new_loaded": 0, "modified_loaded": 0},
+        "cache_reason": "", "fingerprint": fingerprint, "memory_shots": [], "verified": False,
+        "raw_times": _raw_list(_saved_raw_times(row), shots), "txy": _txy_record(info),
+        "signature": info.get("signature") or _fingerprint_signature(fingerprint)}
+    if "data_root" in root:
+        event["data_root"] = root["data_root"]
+    if not _by_this_reader(info):
+        # An older reader's data is shown until a load reads it again: results made from it are keyed by
+        # that reader (``result_cache.lookup_key``; Codex on PR #6).
+        event["txy_reader"] = _reader_of(info)
+    send(event)
+
+
+def _reader_of(info: dict[str, Any]) -> int:
+    """The TXY reader that made a cached dataset's data (1: before readers were recorded)."""
+    reader = info.get("txy_reader")
+    return reader if isinstance(reader, int) and not isinstance(reader, bool) else 1
 
 
 def _txy_record(info: dict[str, Any]) -> dict[str, Any]:

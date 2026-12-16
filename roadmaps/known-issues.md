@@ -190,7 +190,10 @@ How to use it:
   quick check doesn't apply and the next load reads every shot again from its TXY file, held shots too unless a
   load of this session read them (`memory_check`), and saves them, store-v4's layer entries replaced even where
   the shot's key and flag are unchanged (`Access.write(replace=)`). The result cache's environment names the
-  reader, so a result saved before is shown as outdated ("txy_reader ? → 2") and run again. Each folder is
+  reader, so a result saved before is shown as outdated ("txy_reader ? → 2") and run again. A cached read of an
+  older reader's data says which reader made it (the loaded event's `txy_reader`, `Provenance.txy_reader`), and
+  a result made from it offline is keyed by that reader, so it is never found for the data read again under the
+  same fingerprints (Codex on PR #6; `test_result_cache_keys.py`). Each folder is
   read in full once after the update. `test_txy_loading.py::test_a_cache_an_older_txy_reader_saved_is_read_again_once`
   (store-v3 and store-v4) fails without the fix.
 - [x] **Four tests failed at teardown on Python 3.12 or 3.14 only** (`test_folder_icons`, `test_live_check`,

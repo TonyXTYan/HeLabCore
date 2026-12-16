@@ -77,6 +77,22 @@ def test_a_result_saved_before_the_txy_reader_was_keyed_is_outdated() -> None:
     assert result_cache.outdated_reasons(older, key) == (f"txy_reader ? → {TXY_READER}",)
 
 
+def test_an_older_readers_data_shown_from_the_cache_keys_its_results_by_that_reader() -> None:
+    """Codex on PR #6: data an older TXY reader made, shown from the disk cache before a load reads it again, has
+    the same fingerprints as the data read again; a result made from it is keyed by that reader, never found for
+    the data read again (and the other way round)."""
+    from helab.io_ops.infra import TXY_READER
+    data = {shot: np.full((4, 3), float(shot)) for shot in (1, 2, 3)}
+    prints = [[shot, 10 + shot, 100 + shot] for shot in data]  # (As ``view()``'s: only the reader differs.)
+    older = build_view(Dataset("/data/root/run", "sig-None", data,
+                               {"fingerprint": prints, "verified": False, "txy_reader": 1}, 0))
+    assert older.provenance.txy_reader == 1 and view().provenance.txy_reader is None
+    key, older_key = result_cache.lookup_key(BASE), result_cache.lookup_key(context(older))
+    assert older_key["environment"]["txy_reader"] == "1" and key["environment"]["txy_reader"] == str(TXY_READER)
+    assert result_cache.digest(older_key) != result_cache.digest(key)
+    assert result_cache.outdated_reasons(older_key, key) == (f"txy_reader 1 → {TXY_READER}",)
+
+
 def test_outdated_reasons_name_what_changed() -> None:
     def reasons(changed: AnalysisContext) -> tuple[str, ...]:
         return result_cache.outdated_reasons(result_cache.lookup_key(BASE), result_cache.lookup_key(changed))
