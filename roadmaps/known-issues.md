@@ -178,6 +178,14 @@ How to use it:
   reads `QueryPerformanceCounter`. Fixed 2026-12-16: the folder cache stamps with `utils/order_clock.stamp()`,
   monotonic but strictly increasing; tests name folders with `uuid4` instead of `time.monotonic_ns()`, which
   repeated. Reproduced on Linux by flooring the clock to 15.625 ms: 17 failed before, all passed after.
+- [x] **The in-app updater would refuse every update to the 3.12-and-up lock except on 3.12** (found 2026-12-16
+  by the Codex review of PR #5, reproduced with `test_updates_updater`'s temporary repository): `updater.python_minor`
+  reads the `--python-version` in uv's lock header as the one Python a version runs on, and the universal lock's
+  is the oldest it covers. The updater runs from the checkout it updates, so released ones (up to 0.0.8) would
+  have refused on 3.13 and 3.14. Fixed 2026-12-16 (Python range PR): the lock is compiled with `--no-header`, and
+  the updater refuses only a version whose `setup.py` `python_requires` is newer than the running Python (a lock
+  with a header still pins its one Python, as up to 0.0.8). The test with this checkout's own lock and `setup.py`
+  as the new version fails on the old lock.
 - [ ] `test_quit_confirms.py::test_quitting_with_nothing_to_save_closes_within_a_second` reran once on Windows,
   Ground CI 41578243240 (Tests 2/3, job 125726739543, `dcc02d8`, 2026-11-03): `assert (673.46 - 672.26) < 1.0`,
   quitting took 1.2 s; passed on rerun. The first Ground run with store-v4 on by default (the switch-on landed
