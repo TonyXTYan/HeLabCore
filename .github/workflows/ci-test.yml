@@ -233,12 +233,18 @@ jobs:
         run: |
           python - <<'PY'
           import xml.etree.ElementTree as ET
+          # The runner splits a command at its first "::" and a property list at "," and ":", so the test ID
+          # (which has "::" and, when parametrised, ",") is escaped as a property; the message escapes less.
+          def data(s):
+              return s.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+          def prop(s):
+              return data(s).replace(":", "%3A").replace(",", "%2C")
           n = 0
           for case in ET.parse("junit.xml").iter("testcase"):
               for bad in list(case.iter("failure")) + list(case.iter("error")):
                   msg = (bad.get("message") or "").replace("\n", " ")[:300]
                   name = f"{case.get('classname')}::{case.get('name')}"
-                  print(f"::error title={name}::{msg}")
+                  print(f"::error title={prop(name)}::{data(msg)}")
                   n += 1
                   if n >= 40:
                       raise SystemExit
