@@ -223,6 +223,25 @@ jobs:
           # after take up to 2 min each, and a group's pytest takes about 10 min (Windows) or 6.
           pytest -n 4 --test-group "${{ matrix.group }}" --verbose -rR --cache-clear --cov=helab --cov-report=xml --cov-report=term --junitxml=junit.xml -o junit_family=legacy --reruns 5 --reruns-delay 5 --timeout=120 --timeout-method=thread --session-timeout=${{ inputs.os == 'windows' && 1200 || 720 }}
 
+      # The job log isn't always at hand (a private fork, an API that can't read Actions logs), so a failed
+      # run names its failing tests as annotations, which the checks page and the check-runs API show.
+      - name: Name the failing tests
+        if: failure() && hashFiles('junit.xml') != ''
+        shell: bash
+        run: |
+          python - <<'PY'
+          import xml.etree.ElementTree as ET
+          n = 0
+          for case in ET.parse("junit.xml").iter("testcase"):
+              for bad in list(case.iter("failure")) + list(case.iter("error")):
+                  msg = (bad.get("message") or "").replace("\n", " ")[:300]
+                  name = f"{case.get('classname')}::{case.get('name')}"
+                  print(f"::error title={name}::{msg}")
+                  n += 1
+                  if n >= 40:
+                      raise SystemExit
+          PY
+
       # A~5 of Quick Fixes 9: each test job's junit.xml (every test's outcome, time and failure text) kept for a
       # week whatever the job's outcome, cancelled too: --session-timeout above has pytest write it before the
       # job's limit, and a job cancelled even so keeps what exists. (Named by the job's index, since a group's
