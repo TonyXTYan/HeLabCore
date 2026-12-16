@@ -499,8 +499,8 @@ How to use it:
   `CREATE_NO_WINDOW`). Until M68.3.
 
 Tony (2026-10-22): note these, no fixes for now; raise them again only if they keep
-happening. Counted over the last 12 CI runs from `gh api repos/TonyXTYan/HeLabCore/actions/jobs/<id>/logs`
-(whose Windows logs include the test output; `gh run view --log` can return nothing). The Quick
+happening. Counted over the original HeLab repository's last 12 CI runs using
+`gh api repos/<owner>/<repo>/actions/jobs/<id>/logs` (whose Windows logs include the test output; `gh run view --log` can return nothing). The Quick
 Fixes floor (2026-10-23) fixed four (dropped from Fixed at the v0.0.6a1 tidy-up). A "worker
 crashed" on CI with no traceback is usually CI's 120 s timeout, whose stacks
 `faulthandler_timeout` now prints.
