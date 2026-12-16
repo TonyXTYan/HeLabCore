@@ -13,6 +13,7 @@ from collections.abc import Iterator
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -24,7 +25,8 @@ import pytest
 
 from helab.utils.cache_locks import FileLock
 
-UPDATER = Path(__file__).resolve().parents[1] / "helab" / "updates" / "updater.py"
+REPO = Path(__file__).resolve().parents[1]
+UPDATER = REPO / "helab" / "updates" / "updater.py"
 REPO_URL = "https://github.com/TonyXTYan/HeLabCore"
 MINOR = f"{sys.version_info[0]}.{sys.version_info[1]}"
 
@@ -160,9 +162,8 @@ class Lab:
         (repo / "helab" / "utils" / "__init__.py").write_text("")
         (repo / "helab" / "utils" / "settings_defaults.py").write_text("")
         (repo / ".gitignore").write_text("venv\nvenv.*\n")
-        if lock is not None:
-            (repo / "requirements.lock").write_text(
-                f"# uv pip compile requirements.txt --universal --python-version {MINOR} -o requirements.lock\n{lock}\n")
+        if lock is not None:  # (As HeLab's own lock: no uv header, so no --python-version.)
+            (repo / "requirements.lock").write_text(f"{lock}\n")
         for name, text in (files or {}).items():
             (repo / name).parent.mkdir(parents=True, exist_ok=True)
             (repo / name).write_text(text)
@@ -395,11 +396,38 @@ def test_a_file_the_update_renames_onto_an_untracked_one_is_named(lab: Lab) -> N
     assert "untracked: helab/new_name.py" in refusals
 
 
-def test_a_different_python_minor_version_is_refused(lab: Lab) -> None:
+def test_a_lock_made_for_one_other_python_is_refused(lab: Lab) -> None:
+    """A lock with uv's header names the one Python it was made for (HeLab up to 0.0.8)."""
     (lab.seed / "requirements.lock").write_text("# uv pip compile --python-version 3.99 -o requirements.lock\n")
     target = lab.publish("0.0.2")
     refusals = " ".join(lab.dry_run(mode="branch", branch="main", target=target)["refusals"])
-    assert "needs Python 3.99" in refusals
+    assert "needs Python 3.99;" in refusals
+
+
+def test_a_version_needing_a_newer_python_is_refused(lab: Lab) -> None:
+    target = lab.publish("0.0.2", files={"setup.py": "setup(python_requires='>=3.99')\n"})
+    refusals = " ".join(lab.dry_run(mode="branch", branch="main", target=target)["refusals"])
+    assert "needs Python 3.99 or newer" in refusals
+
+
+@pytest.mark.parametrize("mode", ["branch", "releases"])
+def test_this_versions_own_lock_and_setup_are_no_reason_to_refuse(lab: Lab, mode: str) -> None:
+    """HeLab's real lock and setup.py as the new version: no Python refusal on any Python they support.
+    The lock must have no ``--python-version`` header, which every updater up to 0.0.8 reads as the one
+    Python allowed (``python_minor``); each runs from the checkout it updates, so a new updater can't fix it."""
+    lock = (REPO / "requirements.lock").read_text()
+    assert python_minor_of(lock) == ""
+    target = lab.publish("0.0.2", lock=lock.rstrip("\n"), files={"setup.py": (REPO / "setup.py").read_text()},
+                         tag=True)
+    request = {"mode": "branch", "branch": "main", "target": target} if mode == "branch" else {"tag": "v0.0.2", "target": target}
+    refusals = lab.dry_run(**request)["refusals"]
+    assert not any("needs Python" in refusal for refusal in refusals), refusals
+
+
+def python_minor_of(lock: str) -> str:
+    """What the updaters up to 0.0.8 read from a lock (their ``python_minor``)."""
+    match = re.search(r"--python-version[ =](\d+\.\d+)", lock)
+    return match[1] if match else ""
 
 
 def test_missing_git_or_uv_is_refused(lab: Lab) -> None:

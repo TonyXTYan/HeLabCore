@@ -75,5 +75,6 @@ setup(
     # CI tests 3.12, 3.13 and 3.14. The floor is 3.12: the cache code opens SQLite stores with
     # sqlite3.Connection.setconfig (3.12+) so that reading one never checkpoints it; current NumPy (2.5)
     # and SciPy (1.18) need 3.12 too. requirements.lock is compiled for 3.12 and up.
+    # The in-app updater refuses an update that needs a newer Python than the running one by this line.
     python_requires='>=3.12',
 )
