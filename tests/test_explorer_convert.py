@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import time
+import uuid
 from types import SimpleNamespace
 from typing import Any, Iterator
 
@@ -250,7 +251,7 @@ def load_as_the_helper_does(cache: Any, path: str, tmp_path: Path) -> list[dict[
     TXY: ``txy``), its events delivered."""
     request = producer(cache, path)
     payload = request.payload
-    output = tmp_path / f"artifacts-{time.monotonic_ns()}"
+    output = tmp_path / f"artifacts-{uuid.uuid4().hex}"
     output.mkdir()
     sent: list[Any] = []
     try:

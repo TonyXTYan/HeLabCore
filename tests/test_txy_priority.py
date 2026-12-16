@@ -7,6 +7,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import time
+import uuid
 from typing import Any
 
 import numpy as np
@@ -526,7 +527,7 @@ def test_resolving_a_list_for_a_tooltip_never_reads_the_profile_folder(monkeypat
 def live_events(source: Path, tmp_path: Path, txy: dict[str, Any], memory: list[Any], origins: dict[str, str],
                 **kwargs: Any) -> list[dict[str, Any]]:
     from helab.io_ops.live import live_check
-    output = tmp_path / f"live-{time.monotonic_ns()}"
+    output = tmp_path / f"live-{uuid.uuid4().hex}"
     output.mkdir()
     events: list[dict[str, Any]] = []
     live_check(str(source), str(output), events.append, memory, txy=txy,  # type: ignore[arg-type]

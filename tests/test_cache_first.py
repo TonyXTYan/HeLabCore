@@ -6,6 +6,7 @@ import math
 import os
 from pathlib import Path
 import time
+import uuid
 from typing import Any, Iterator
 
 import numpy as np
@@ -31,7 +32,7 @@ def source_folder(tmp_path: Path, shots: int = 2) -> Path:
 
 
 def run_load(source: Path, tmp_path: Path, **kwargs: Any) -> list[dict[str, Any]]:
-    output = tmp_path / f"artifacts-{time.monotonic_ns()}"
+    output = tmp_path / f"artifacts-{uuid.uuid4().hex}"
     output.mkdir()
     events: list[Any] = []
     load(str(source), str(output), events.append, cache_options(tmp_path), **kwargs)
@@ -782,7 +783,7 @@ def check_again(source: Path, tmp_path: Path, first: dict[str, Any], held: str) 
     memory = [list(entry) for entry in first["fingerprint"]]
     if held == "cached":
         return loaded(run_load(source, tmp_path, memory=memory, base_signature=first["signature"]))
-    output = tmp_path / f"artifacts-{time.monotonic_ns()}"
+    output = tmp_path / f"artifacts-{uuid.uuid4().hex}"
     output.mkdir()
     events: list[Any] = []
     load(str(source), str(output), events.append, None, memory, first["signature"],

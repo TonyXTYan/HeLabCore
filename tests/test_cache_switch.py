@@ -9,6 +9,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+import uuid
 from types import SimpleNamespace
 from typing import Any
 
@@ -39,7 +40,7 @@ def options_for(tmp_path: Path) -> dict[str, Any]:
 
 
 def run_load(source: Path, tmp_path: Path, options: dict[str, Any] | None, **kwargs: Any) -> list[Any]:
-    output = tmp_path / f"artifacts-{time.monotonic_ns()}"
+    output = tmp_path / f"artifacts-{uuid.uuid4().hex}"
     output.mkdir()
     events: list[Any] = []
     load(str(source), str(output), events.append, options, **kwargs)
@@ -392,7 +393,7 @@ def test_folder_cache_keeps_known_flags_and_records_the_read_warning(
               "has_dirs": True, "scanned_at": time.time(), "raw": [], "txy": []}
 
     def listing(*events: dict[str, Any]) -> None:
-        assert cache.submit(f"tab-{time.monotonic_ns()}", 0, path, "list", {"cache": options_for(tmp_path)},
+        assert cache.submit(f"tab-{uuid.uuid4().hex}", 0, path, "list", {"cache": options_for(tmp_path)},
                             force=True)
         request = next(r for r in service.pending if r.operation == "list")
         for event in (*events, status, {"kind": "done"}):

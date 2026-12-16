@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import time
+import uuid
 from typing import Any
 
 import numpy as np
@@ -374,7 +375,7 @@ def options(tmp_path: Path) -> dict[str, Any]:
 
 def find(tmp_path: Path, folder: Path, cache: dict[str, Any] | None, lookup: str = "k1",
          family: str = "f1") -> list[Any]:
-    output = tmp_path / f"out-{time.monotonic_ns()}"
+    output = tmp_path / f"out-{uuid.uuid4().hex}"
     output.mkdir()
     events: list[Any] = []
     result_find(str(folder), str(output), cache, lookup, family, events.append)
@@ -383,7 +384,7 @@ def find(tmp_path: Path, folder: Path, cache: dict[str, Any] | None, lookup: str
 
 def save_through_helper(tmp_path: Path, folder: Path, cache: dict[str, Any] | None, guard: Any,
                         data: bytes | None = None, lookup: str = "k1") -> list[Any]:
-    blob = tmp_path / f"blob-{time.monotonic_ns()}"
+    blob = tmp_path / f"blob-{uuid.uuid4().hex}"
     blob.write_bytes(data or packed())
     events: list[Any] = []
     result_save(str(folder), cache, str(blob), lookup=lookup, family="f1", record={"r": 1}, analysis_id="a",

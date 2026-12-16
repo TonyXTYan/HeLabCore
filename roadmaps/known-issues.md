@@ -172,6 +172,12 @@ How to use it:
   `test_gui_responsiveness`, `test_test_isolation`): `no_real_data`'s teardown globbed the refusal folder while the
   test's failing `os.stat`/`os.scandir` fakes were still patched in, and `Path.glob` calls them on 3.12 and 3.14 but
   not on 3.13. Fixed 2026-12-16 (Python range PR): the teardown lists the folder with the real `os.listdir`.
+- [x] **The folder cache lost the order of quick events on Windows with Python 3.12** (17 tests, PR #3's first
+  CI): there `time.monotonic()` is `GetTickCount64`, 15.6 ms ticks, so a job created just before a Clear had the
+  same time as the Clear and its late result restored the badge (`job.created < cleared_at` was false). 3.13
+  reads `QueryPerformanceCounter`. Fixed 2026-12-16: the folder cache stamps with `utils/order_clock.stamp()`,
+  monotonic but strictly increasing; tests name folders with `uuid4` instead of `time.monotonic_ns()`, which
+  repeated. Reproduced on Linux by flooring the clock to 15.625 ms: 17 failed before, all passed after.
 - [ ] `test_quit_confirms.py::test_quitting_with_nothing_to_save_closes_within_a_second` reran once on Windows,
   Ground CI 41578243240 (Tests 2/3, job 125726739543, `dcc02d8`, 2026-11-03): `assert (673.46 - 672.26) < 1.0`,
   quitting took 1.2 s; passed on rerun. The first Ground run with store-v4 on by default (the switch-on landed

@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import sqlite3
 import time
+import uuid
 import traceback
 from typing import Any
 
@@ -63,7 +64,7 @@ def folder(data: Path, name: str, raw: dict[int, bytes], txy: bool = False) -> P
 
 
 def loaded(source: Path, tmp_path: Path, options: dict[str, Any], **changes: Any) -> dict[str, Any]:
-    output = tmp_path / f"artifacts-{time.monotonic_ns()}"
+    output = tmp_path / f"artifacts-{uuid.uuid4().hex}"
     output.mkdir()
     sent: list[dict[str, Any]] = []
     load(str(source), str(output), sent.append, {**options, **changes})  # type: ignore[arg-type]
@@ -249,7 +250,7 @@ def test_a_stage_2_session_with_layers_leaves_store_v3_as_it_was(switch_on: None
                "cache_base": private_store, "temps": str(tmp_path / "temps")}
 
     def run(source: Path, txy: dict[str, Any] | None = None, **kwargs: Any) -> list[dict[str, Any]]:
-        output = tmp_path / f"artifacts-{time.monotonic_ns()}"
+        output = tmp_path / f"artifacts-{uuid.uuid4().hex}"
         output.mkdir()
         sent: list[dict[str, Any]] = []
         load(str(source), str(output), sent.append, {**options, **kwargs.pop("cache", {})},  # type: ignore[arg-type]
@@ -379,7 +380,7 @@ def test_a_stage_3_session_converts_on_read_and_leaves_store_v3_as_it_was(
                "cache_base": private_store, "temps": str(tmp_path / "temps"), "profile_def": MATLAB_2019.to_dict()}
 
     def run(source: Path, txy: dict[str, Any]) -> dict[str, Any]:
-        output = tmp_path / f"artifacts-{time.monotonic_ns()}"
+        output = tmp_path / f"artifacts-{uuid.uuid4().hex}"
         output.mkdir()
         sent: list[dict[str, Any]] = []
         load(str(source), str(output), sent.append, options, txy=dict(txy))  # type: ignore[arg-type]
@@ -415,7 +416,7 @@ def test_a_stage_3_session_converts_on_read_and_leaves_store_v3_as_it_was(
     live_txy = {**tab_txy, "on_read": True}
 
     def check(seen: Any = None) -> list[dict[str, Any]]:
-        output = tmp_path / f"live-{time.monotonic_ns()}"
+        output = tmp_path / f"live-{uuid.uuid4().hex}"
         output.mkdir()
         sent: list[dict[str, Any]] = []
         live_check(str(x), str(output), sent.append, memory=memory, seen=seen,  # type: ignore[arg-type]

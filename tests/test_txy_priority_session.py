@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import time
+import uuid
 from typing import Any
 
 import numpy as np
@@ -29,7 +30,7 @@ EXTRAS = ("list", "tab", "fallback", "known", "conversion", "key_asked")
 
 def run(path: Path, tmp_path: Path, payload: dict[str, Any]) -> tuple[dict[str, Any], dict[int, Any]]:
     """The helper's load of a FolderCache payload: its ``loaded`` event and shots."""
-    output = tmp_path / f"artifacts-{time.monotonic_ns()}"
+    output = tmp_path / f"artifacts-{uuid.uuid4().hex}"
     output.mkdir()
     sent: list[dict[str, Any]] = []
     load(str(path), str(output), sent.append, payload["cache"], txy=payload["txy"],  # type: ignore[arg-type]

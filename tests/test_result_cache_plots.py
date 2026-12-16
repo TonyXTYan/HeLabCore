@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import threading
 import time
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterator, List, Optional, cast
@@ -144,7 +145,7 @@ def make_window(qtbot: QtBot, cache: FolderCache, tmp_path: Path, monkeypatch: p
     runner = AnalysisRunner()
     RUNNERS.append(runner)
     monkeypatch.setattr("helab.views.plots.instance.get_analysis_runner", lambda: runner)
-    window = Window(cache, QSettings(str(tmp_path / f"settings-{time.monotonic_ns()}.ini"), QSettings.Format.IniFormat))
+    window = Window(cache, QSettings(str(tmp_path / f"settings-{uuid.uuid4().hex}.ini"), QSettings.Format.IniFormat))
     qtbot.addWidget(window)
     window.plots.middle_mainwindow.show()
     return window

@@ -10,6 +10,7 @@ import os
 import gc
 import threading
 import time
+import uuid
 import weakref
 from dataclasses import replace
 from pathlib import Path
@@ -1384,7 +1385,7 @@ def replay(cache: FolderCache, path: str, tmp_path: Path, operation: str) -> Non
     job = cache.jobs[(operation, path)]
     request = next(r for r in cache.service.pending if r.owner == job.owner)
     payload = request.payload
-    output = tmp_path / f"artifacts-{time.monotonic_ns()}"
+    output = tmp_path / f"artifacts-{uuid.uuid4().hex}"
     output.mkdir()
     events: list[Any] = []
     if operation == "list":
