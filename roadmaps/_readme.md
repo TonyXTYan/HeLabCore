@@ -18,9 +18,9 @@ How to use it:
 
 ## Now: v0.0.9
 
-v0.0.8a1 went to `main` by PR on 2026-11-04 (TonyXTYan/HeLab#11, squash `a0c7f5c`, tag `v0.0.8a1`), the first
+v0.0.8a1 went to `main` by PR on 2026-11-04 (HeLab PR #11, squash `a0c7f5c`, tag `v0.0.8a1`), the first
 release with zips; Tony published it the same day as a full GitHub release, not a pre-release, on purpose (GitHub's
-"Latest"; A59.2), and its manual deployed to [the site](https://tonyxtyan.github.io/HeLab/). Its open checks are
+"Latest"; A59.2), and its manual deployed to [the site](https://tonyxtyan.github.io/HeLabCore/). Its open checks are
 below, not waited for. Work for v0.0.9 branches from `dev/v0.0.9` (agents: `agent/<task>`,
 [workflow](agent-workflow.md)) and lands back there; `dev/v0.0.9` goes to `main` by PR, with the version bump on
 that branch.
@@ -104,7 +104,7 @@ that branch.
   the pytest `pythonpath` guard, a hard-coded settings-defaults table (also for
   Restore default and tooltips in the release) and per-checkout share/isolated
   profiles, with `HELAB_SETTINGS_OVERRIDE` ([plan](agent-workflow.md)) (2026-10-15).
-  The settings factory (`app_settings()`) landed in TonyXTYan/HeLab#7 (2026-10-21).
+  The settings factory (`app_settings()`) landed in HeLab PR #7 (2026-10-21).
   Floors piloted; the pytest `pythonpath` guard (`50fa36b`) and the settings-defaults
   table with `read_setting` (`0f4df65`) landed from `agent/ci-robustness-2` (merge
   `51c0ee2`, 2026-10-22). Left: Restore default and default tooltips, the profiles.
@@ -115,7 +115,7 @@ that branch.
   ([plan](smoke-automation.md)) (2026-10-28). Everything but `--smoke` landed in v0.0.7 (Smoke ready
   `4ad8ac5`, Runner Tools `0316bae`); left: `--smoke` (not built in v0.0.8).
 
-- [ ] Release repos: develop and release on `TonyXTYan/HeLab`; fast-forward
+- [ ] Release repos: develop and release on `TonyXTYan/HeLabCore`; fast-forward
   `HeBECANU/HeLab` `main` only for lab-ready versions, which drafts the same
   release there; stop pushing dev branches to `HeBECANU`. Confirmed by Tony
   2026-10-28 (Q1.4); v0.0.6a1 is not lab-ready, so HeBECANU waits for a later version (Q1.4.1;
@@ -142,7 +142,7 @@ Bugs, gaps and flaky tests, open and recently fixed: [known issues](known-issues
   without changing current behaviour. Feature-driven: the dataset view first,
   then splits where work collides ([plan](refactoring.md)) (2026-10-13;
   revised 2026-10-15). Milestone 1 (dataset view) and the two-floor pilot
-  done (2026-10-19). Milestone 2 mostly done (TonyXTYan/HeLab#7, 2026-10-21): `io_ops`,
+  done (2026-10-19). Milestone 2 mostly done (HeLab PR #7, 2026-10-21): `io_ops`,
   `views/plots`, the Qt-free analysis core, `PlotWorkspace`, `LiveController`; left: the
   explorer's load logic, `FolderCache`'s stores, `_on_event`.
 
@@ -285,7 +285,7 @@ Bugs, gaps and flaky tests, open and recently fixed: [known issues](known-issues
 
 ## Done
 
-v0.0.8a1 (`main` `a0c7f5c`, TonyXTYan/HeLab#11, 2026-11-04; tag `v0.0.8a1`, published as a full release; open
+v0.0.8a1 (`main` `a0c7f5c`, HeLab PR #11, 2026-11-04; tag `v0.0.8a1`, published as a full release; open
 checks under Now):
 
 - [x] Release v0.0.8 as the alpha `0.0.8a1` (Q47.5): the version bump on `release/v0.0.8a1` (`f0bb9f9`); Codex's
@@ -329,7 +329,7 @@ checks under Now):
   Plotly/QtWebEngine worker deaths fixed (`b0eb914`), the release archive checked on every 3.13 build (A39.1) and
   the script probe in the frozen app, a strict Docs job, the fixed-mount seam (`ab0b306`).
 
-v0.0.7a1 (`main` `e03c32a`, TonyXTYan/HeLab#10, 2026-10-31; no tag or GitHub release, see below;
+v0.0.7a1 (`main` `e03c32a`, HeLab PR #10, 2026-10-31; no tag or GitHub release, see below;
 open checks under Now):
 
 - [x] Release v0.0.7 (Q9.9: converter stages 1, 2 and 4 plus the smoke pass): the version bump to the

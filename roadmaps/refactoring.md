@@ -1,7 +1,7 @@
 # Refactoring for independent feature work
 
 Added: 2026-10-13. Revised: 2026-10-21. Milestones 1 and 3 done; milestone 2 mostly done
-(TonyXTYan/HeLab#7).
+(HeLab PR #7).
 Priority and completion: [overview](_readme.md).
 Detailed design, code survey and proposed validation:
 [2026-10-14 session notes](../.ai/sessions/2026-10-14-codex-planning-for-future/refactoring.md).
@@ -61,7 +61,7 @@ otherwise edit the same code.
    smallest boundary that lets them proceed separately: characterize the
    change path first (including calls through attributes and test patches),
    then move ownership behind a typed contract. **Mostly done 2026-10-21**
-   (TonyXTYan/HeLab#7, [handoff](../.ai/sessions/2026-10-20-claude-refactor-prep/handoff.md)),
+   (HeLab PR #7, [handoff](../.ai/sessions/2026-10-20-claude-refactor-prep/handoff.md)),
    in slices:
    - A: import and analysis-id guards, plus pinned dependencies (`requirements.lock`).
    - B: `ScriptTreeSelector` became `helab/views/plots/`.
