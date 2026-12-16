@@ -83,7 +83,7 @@ jobs:
             source venv/bin/activate
           fi
           python -m pip install --upgrade pip
-          # The lock covers Python 3.11 to 3.14 (uv pip compile --universal --python-version 3.11), so
+          # The lock covers Python 3.11 to 3.14 (uv pip compile --universal --python-version 3.11 --no-header), so
           # every supported Python installs the same pins; a tag older than the lock installs requirements.txt.
           if [ -f requirements.lock ]; then
             pip install -r requirements.lock

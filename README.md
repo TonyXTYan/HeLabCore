@@ -92,11 +92,13 @@ Notes:
   them, with Python and MATLAB examples; `helab cache dump FILE.hlb` and
   `helab cache export FILE.hlb|--folder FOLDER --to npz|mat|csv` read them.
 - Updating dependencies: edit `requirements.txt`, then refresh the lock with
-  `uv pip compile requirements.txt --universal --python-version 3.11 --upgrade -o requirements.lock`
+  `uv pip compile requirements.txt --universal --python-version 3.11 --no-header --upgrade -o requirements.lock`
   and commit both. `--python-version 3.11` is the oldest Python HeLab supports, so the one lock
   serves 3.11 to 3.14. Where a package's newest release drops 3.11, the lock keeps its last 3.11
   release for 3.11 alone (NumPy, SciPy and contourpy today); a package with no release for one of
   them fails this step rather than CI.
+  Keep `--no-header`: HeLab's in-app updater, up to 0.0.8, reads a `--python-version` in the lock's
+  header as the only Python the new version runs on, and would refuse to update on any other.
 
 ## Your own data
 

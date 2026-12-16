@@ -633,9 +633,21 @@ class Plan:
 
 
 def python_minor(job: Job, commit: str) -> str:
+    """The one Python a commit's lock was made for, if it names one: the ``--python-version`` in uv's header.
+    Locks up to 0.0.8 were compiled for the release's Python alone. From HeLab's 3.12-and-up support on, the
+    lock has no header (``--no-header``): one lock covers every supported Python, and its ``--python-version``
+    was only the oldest. Every updater up to then reads that number as the one Python allowed (this function),
+    and each runs from the checkout it updates, so a header there would refuse every other Python."""
     shown = git(job, "show", f"{commit}:requirements.lock", check=False).stdout
     match = re.search(r"--python-version[ =](\d+\.\d+)", shown)
     return match[1] if match else ""
+
+
+def python_oldest(job: Job, commit: str) -> tuple[int, int] | None:
+    """The oldest Python a commit supports, from its ``setup.py`` (``python_requires='>=3.12'``)."""
+    shown = git(job, "show", f"{commit}:setup.py", check=False).stdout
+    match = re.search(r"""python_requires\s*=\s*['"]>=\s*(\d+)\.(\d+)""", shown)
+    return (int(match[1]), int(match[2])) if match else None
 
 
 def plan(job: Job, log: Log, *, running: bool) -> Plan:
@@ -717,10 +729,13 @@ def plan(job: Job, log: Log, *, running: bool) -> Plan:
     untracked = set(out(job, "ls-files", "--others", "--exclude-standard").splitlines())
     if added & untracked:
         refuse("Files the update adds exist here untracked: " + ", ".join(sorted(added & untracked)[:8]) + ".")
-    wanted = python_minor(job, found.target)
     have = f"{sys.version_info[0]}.{sys.version_info[1]}"
-    if wanted and wanted != have:
-        refuse(f"The new version needs Python {wanted}; HeLab's is {have}. Rebuild its venv by hand.")
+    if wanted := python_minor(job, found.target):  # (A lock for one Python: up to 0.0.8.)
+        if wanted != have:
+            refuse(f"The new version needs Python {wanted}; HeLab's is {have}. Rebuild its venv by hand.")
+    elif (oldest := python_oldest(job, found.target)) and sys.version_info[:2] < oldest:
+        refuse(f"The new version needs Python {oldest[0]}.{oldest[1]} or newer; HeLab's is {have}. "
+               "Rebuild its venv by hand.")
     found.rebuild = git(job, "diff", "--quiet", found.previous, found.target, "--", *REBUILD_FILES,
                         check=False).returncode != 0
     if found.rebuild:

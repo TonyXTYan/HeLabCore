@@ -77,5 +77,6 @@ setup(
     # sqlite3.Connection.setconfig (3.12+) to stop a read checkpointing (helab/utils/sqlite_read.py), and
     # NumPy, SciPy and contourpy stay at their last 3.11 releases (2.4, 1.17, 1.3): requirements.lock,
     # compiled for 3.11 and up, pins those for 3.11 alone and one set for 3.12 to 3.14.
+    # The in-app updater refuses an update that needs a newer Python than the running one by this line.
     python_requires='>=3.11',
 )
