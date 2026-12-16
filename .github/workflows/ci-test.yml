@@ -88,7 +88,8 @@ jobs:
           else
             pip install -r requirements.txt
           fi
-          pip install -e .
+          # setup.py asks for 3.13; the experimental 3.11, 3.12 and 3.14 runs install anyway to see what breaks.
+          pip install -e . --ignore-requires-python
 
       - name: Build and check the converter's cython backend
         shell: bash
@@ -203,7 +204,8 @@ jobs:
             grep -v -i -E "$optional" requirements.txt > "$RUNNER_TEMP/requirements-tests.txt"
           fi
           pip install -r "$RUNNER_TEMP/requirements-tests.txt"
-          pip install -e .
+          # setup.py asks for 3.13; the experimental 3.11, 3.12 and 3.14 runs install anyway to see what breaks.
+          pip install -e . --ignore-requires-python
           pip list | grep -i -E "$optional" && { echo "::error::a converter backend package is installed"; exit 1; } || true
 
       - name: Run Tests

@@ -64,9 +64,11 @@ setup(
     },
     classifiers=[
         "Programming Language :: Python :: 3",
+        "Programming Language :: Python :: 3.13",
         "License :: OSI Approved :: MIT License",
         "Operating System :: OS Independent",
     ],
-    python_requires='>=3.09',
-    # python_requires='>=3.11',
+    # 3.13 is what CI requires to pass; 3.11 and 3.12 fail (sqlite3's setconfig is 3.12+, and more), and 3.14
+    # can't install every dependency yet. CI still runs those as experimental.
+    python_requires='>=3.13',
 )
