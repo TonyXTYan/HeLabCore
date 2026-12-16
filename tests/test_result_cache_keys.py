@@ -60,11 +60,21 @@ def test_every_part_of_the_key_changes_the_lookup(part: str) -> None:
 def test_the_key_names_the_environment_and_not_the_folder_or_found(monkeypatch: pytest.MonkeyPatch) -> None:
     key = result_cache.lookup_key(BASE)
     assert "root_key" not in key and "found" not in key
-    assert set(key["environment"]) == {"python", "numpy", "scipy", "helab"}
+    assert set(key["environment"]) == {"python", "numpy", "scipy", "helab", "txy_reader"}
     monkeypatch.setattr(result_cache, "environment", lambda: {**key["environment"], "numpy": "0.0"})
     other = result_cache.lookup_key(BASE)
     assert result_cache.digest(other) != result_cache.digest(key)
     assert result_cache.outdated_reasons(key, other) == (f"numpy {key['environment']['numpy']} → 0.0",)
+
+
+def test_a_result_saved_before_the_txy_reader_was_keyed_is_outdated() -> None:
+    """A result made from data read before HeLab dropped NUL-damaged TXY lines (no ``txy_reader`` in its
+    environment) may hold a number cut at its first NUL: never an exact match, shown as outdated."""
+    from helab.io_ops.infra import TXY_READER
+    key = result_cache.lookup_key(BASE)
+    older = {**key, "environment": {name: value for name, value in key["environment"].items() if name != "txy_reader"}}
+    assert result_cache.digest(older) != result_cache.digest(key)
+    assert result_cache.outdated_reasons(older, key) == (f"txy_reader ? → {TXY_READER}",)
 
 
 def test_outdated_reasons_name_what_changed() -> None:

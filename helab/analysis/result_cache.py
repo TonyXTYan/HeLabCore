@@ -9,7 +9,7 @@ its folder's ``root://`` key) and without ``found`` (what the run decides, known
 a script whose runs depend on what its plot kept between runs neither looks up nor saves them
 then: ``DatasetAnalysis.cache_holds_state`` and ``cache_result``), plus the **execution
 environment** (Python's minor version, NumPy's, SciPy's and HeLab's: the shared numerics in
-``helab/analysis`` don't change the script's hash). Its **family key** is the same plot and
+``helab/analysis`` don't change the script's hash; and the TXY reader's, ``infra.TXY_READER``). Its **family key** is the same plot and
 settings without the script's identity, the environment, the data and the constants: a saved
 result of the family that isn't an exact match is shown at once, marked outdated, while the run
 goes on (``outdated_reasons`` says what changed).
@@ -42,16 +42,19 @@ LARGE_RESULT_BYTES = 50 * 10**6
 
 @lru_cache(maxsize=1)
 def environment() -> dict[str, str]:
-    """What else a result depends on: Python's minor version, NumPy's, SciPy's and HeLab's."""
+    """What else a result depends on: Python's minor version, NumPy's, SciPy's and HeLab's, and the reader
+    that made its TXY data (``infra.TXY_READER``: a reader that reads a file differently makes other data
+    under the same fingerprints)."""
     import numpy
     from helab._version import __version__
+    from helab.io_ops.infra import TXY_READER
     try:
         import scipy
         scipy_version = str(scipy.__version__)
     except ImportError:  # (A requirement: only a broken install lacks it.)
         scipy_version = ""
     return {"python": ".".join(platform.python_version_tuple()[:2]), "numpy": str(numpy.__version__),
-            "scipy": scipy_version, "helab": __version__}
+            "scipy": scipy_version, "helab": __version__, "txy_reader": str(TXY_READER)}
 
 
 def lookup_key(context: AnalysisContext) -> dict[str, Any]:
