@@ -321,8 +321,9 @@ def _read_txy_file(filename: str, reason: str) -> Any:
     return txy_frame(raw)
 
 
-# A line holding a NUL byte, up to its line ends (\n, \r\n or \r).
-_NUL_LINE = re.compile(rb"[^\r\n]*\x00[^\r\n]*")
+# A line holding a NUL byte, up to its line ends (\n, \r\n or \r). Anchored to a line's start, so each
+# line is scanned once: unanchored, a match was tried from every byte of every line, quadratic in its length.
+_NUL_LINE = re.compile(rb"(?:^|(?<=[\r\n]))[^\r\n]*\x00[^\r\n]*")
 
 
 def txy_frame(raw: bytes) -> Any:
