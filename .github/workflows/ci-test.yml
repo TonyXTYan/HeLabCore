@@ -83,13 +83,14 @@ jobs:
             source venv/bin/activate
           fi
           python -m pip install --upgrade pip
-          if [ "${{ inputs.python-minor }}" = "13" ] && [ -f requirements.lock ]; then
+          # The lock covers Python 3.12 to 3.14 (uv pip compile --universal --python-version 3.12), so
+          # every supported Python installs the same pins; a tag older than the lock installs requirements.txt.
+          if [ -f requirements.lock ]; then
             pip install -r requirements.lock
           else
             pip install -r requirements.txt
           fi
-          # setup.py asks for 3.13; the experimental 3.11, 3.12 and 3.14 runs install anyway to see what breaks.
-          pip install -e . --ignore-requires-python
+          pip install -e .
 
       - name: Build and check the converter's cython backend
         shell: bash
@@ -125,10 +126,10 @@ jobs:
     runs-on: ${{ inputs.os }}-latest
     # The suite in groups, each a job of its own (Q16.2): every test is in exactly one, by a hash of
     # its node ID (tests/conftest.py, --test-group), and the caller's result (the release gate's needs)
-    # is a failure if any group fails. All keep running if one fails. Three for the required 3.13 jobs
-    # on every OS: with two, Windows' groups took 20.3 and 21.1 min of pytest (Ground CI 41476107464,
-    # ~9150 tests and growing) against its 30-min limit. The compatibility jobs (PRs only, not
-    # blocking) keep two, so a PR's run doesn't gain nine more jobs.
+    # is a failure if any group fails. All keep running if one fails. Three for every required job
+    # (Python 3.12, 3.13 and 3.14, on every OS): with two, Windows' groups took 20.3 and 21.1 min of
+    # pytest (Ground CI 41476107464, ~9150 tests and growing) against its 30-min limit. An experimental
+    # job (none at present) keeps two.
     strategy:
       fail-fast: false
       matrix:
@@ -193,19 +194,18 @@ jobs:
             source venv/bin/activate
           fi
           python -m pip install --upgrade pip
-          # Python 3.13 (required) installs the pinned lock; compatibility jobs, and a recovery
-          # build of a tag older than the lock, install requirements.txt unpinned. Both without
+          # Every supported Python (3.12 to 3.14) installs the pinned lock, which covers them all; a
+          # recovery build of a tag older than the lock installs requirements.txt unpinned. Both without
           # the converter's optional backends and their build tools: the backends job tests those,
           # and this suite runs in the environment it had before they shipped (their tests skip).
           optional='^(numba|llvmlite|mlx|mlx-metal|cython|maturin)([^a-z0-9_.-]|$)'
-          if [ "${{ inputs.python-minor }}" = "13" ] && [ -f requirements.lock ]; then
+          if [ -f requirements.lock ]; then
             grep -v -i -E "$optional" requirements.lock > "$RUNNER_TEMP/requirements-tests.txt"
           else
             grep -v -i -E "$optional" requirements.txt > "$RUNNER_TEMP/requirements-tests.txt"
           fi
           pip install -r "$RUNNER_TEMP/requirements-tests.txt"
-          # setup.py asks for 3.13; the experimental 3.11, 3.12 and 3.14 runs install anyway to see what breaks.
-          pip install -e . --ignore-requires-python
+          pip install -e .
           pip list | grep -i -E "$optional" && { echo "::error::a converter backend package is installed"; exit 1; } || true
 
       - name: Run Tests
@@ -270,8 +270,8 @@ jobs:
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
 
-      - name: Report Python 3.13 test failure
-        if: inputs.python-minor == '13' && failure() && !cancelled()
+      - name: Report a required test failure
+        if: ${{ !inputs.experimental && failure() && !cancelled() }}
         shell: bash
         env:
           MATRIX_OS: ${{ inputs.os }}

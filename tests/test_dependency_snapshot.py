@@ -1,6 +1,7 @@
 """``requirements.lock`` as a dependency-graph snapshot (Q6.4): every pin, direct or not."""
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from helab.dependency_snapshot import CORRELATOR, LOCK, locked, snapshot
@@ -43,6 +44,7 @@ def test_the_real_lock_parses_with_every_requirement_direct() -> None:
     text = (ROOT / LOCK).read_text(encoding="utf-8")
     packages = locked(text)
     assert len(packages) == sum(1 for line in text.splitlines() if line[:1].isalnum() and "==" in line)
-    wanted = {line.split(";")[0].strip().lower().replace("_", "-") for line in (ROOT / "requirements.txt").read_text().splitlines()
-              if line.strip() and not line.startswith("#")}
+    # Each requirement's name, without its version limit or markers ("pandas<3.1" is pandas).
+    wanted = {re.split(r"[;<>=!~\[ ]", line.strip(), maxsplit=1)[0].lower().replace("_", "-")
+              for line in (ROOT / "requirements.txt").read_text().splitlines() if line.strip() and not line.startswith("#")}
     assert {name for name, (_, direct) in packages.items() if direct} == wanted
