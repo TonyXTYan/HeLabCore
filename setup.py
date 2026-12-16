@@ -66,14 +66,16 @@ setup(
     classifiers=[
         "Programming Language :: Python :: 3",
         "Programming Language :: Python :: 3 :: Only",
+        "Programming Language :: Python :: 3.11",
         "Programming Language :: Python :: 3.12",
         "Programming Language :: Python :: 3.13",
         "Programming Language :: Python :: 3.14",
         "License :: OSI Approved :: MIT License",
         "Operating System :: OS Independent",
     ],
-    # CI tests 3.12, 3.13 and 3.14. The floor is 3.12: the cache code opens SQLite stores with
-    # sqlite3.Connection.setconfig (3.12+) so that reading one never checkpoints it; current NumPy (2.5)
-    # and SciPy (1.18) need 3.12 too. requirements.lock is compiled for 3.12 and up.
-    python_requires='>=3.12',
+    # CI tests 3.11 to 3.14. On 3.11 the cache code reads SQLite stores with mode=ro, as it can't call
+    # sqlite3.Connection.setconfig (3.12+) to stop a read checkpointing (helab/utils/sqlite_read.py), and
+    # NumPy, SciPy and contourpy stay at their last 3.11 releases (2.4, 1.17, 1.3): requirements.lock,
+    # compiled for 3.11 and up, pins those for 3.11 alone and one set for 3.12 to 3.14.
+    python_requires='>=3.11',
 )

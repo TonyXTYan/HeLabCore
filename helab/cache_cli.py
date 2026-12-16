@@ -144,10 +144,8 @@ def folder_key(folder: str) -> str:
 def _read_only(database: pathlib.Path) -> sqlite3.Connection:
     if not database.is_file():
         raise CliError(f"no store-v4 at {database.parent} (the store_v4 switch is off, or nothing cached yet)")
-    conn = sqlite3.connect(f"{database.resolve().as_uri()}?mode=ro", uri=True, timeout=5, isolation_level=None)
-    conn.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
-    conn.execute("PRAGMA query_only = 1")
-    return conn
+    from helab.utils.sqlite_read import connect_read_only
+    return connect_read_only(database.resolve().as_uri(), timeout=5)
 
 
 def _app_folder() -> pathlib.Path:
