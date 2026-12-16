@@ -20,7 +20,7 @@ How to use it:
 
 v0.0.8a1 went to `main` by PR on 2026-11-04 (HeLab PR #11, squash `a0c7f5c`, tag `v0.0.8a1`), the first
 release with zips; Tony published it the same day as a full GitHub release, not a pre-release, on purpose (GitHub's
-"Latest"; A59.2), and its manual deployed to [the site](https://tonyxtyan.github.io/HeLabCore/). Its open checks are
+"Latest"; A59.2), and its manual was published with that release. Its open checks are
 below, not waited for. Work for v0.0.9 branches from `dev/v0.0.9` (agents: `agent/<task>`,
 [workflow](agent-workflow.md)) and lands back there; `dev/v0.0.9` goes to `main` by PR, with the version bump on
 that branch.
