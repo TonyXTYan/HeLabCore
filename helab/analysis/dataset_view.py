@@ -133,6 +133,9 @@ class Provenance:
         problematic: Shots with unreadable rows (those rows dropped).
         cache_reason: The load's note on the cache: why cached data was used (e.g. "Folder not
             modified since cached") or why the data wasn't cached; "" for none.
+        txy_reader: The TXY reader that made data shown from the disk cache, when it isn't this one
+            (``infra.TXY_READER``; 1 for data cached before readers were recorded): None for this one.
+            Results are keyed by it (``result_cache.lookup_key``).
     """
     source: str  # the load's source as the helper reported it (e.g. "disk", "memory", "merged")
     loaded_at: float | None  # wall-clock time
@@ -142,6 +145,7 @@ class Provenance:
     failed_files: int
     problematic: tuple[int, ...]  # shots with unreadable rows (dropped)
     cache_reason: str = ""
+    txy_reader: int | None = None  # an older TXY reader's data, shown from the disk cache; None: this reader's
 
 
 @dataclass(frozen=True, eq=False)
@@ -392,7 +396,8 @@ def _provenance(metadata: Mapping[str, Any]) -> Provenance:
         unsettled_files=int(metadata.get("unsettled_files", 0) or 0),
         failed_files=int(metadata.get("failed_files", 0) or 0),
         problematic=tuple(sorted(int(shot) for shot in metadata.get("problematic", ()) or ())),
-        cache_reason=str(metadata.get("cache_reason", "") or ""))
+        cache_reason=str(metadata.get("cache_reason", "") or ""),
+        txy_reader=reader if isinstance(reader := metadata.get("txy_reader"), int) else None)
 
 
 def build_view(dataset: Dataset, root: tuple[str, str, str] | None = None) -> DatasetView:

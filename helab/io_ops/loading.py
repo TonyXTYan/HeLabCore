@@ -6,7 +6,7 @@ import time
 from typing import Any, Callable, TYPE_CHECKING
 
 from helab.io_ops import fingerprints, helab_txy, infra, txy_cache
-from helab.io_ops.events import DiskCachedField, PendingSaveEvent, RawMtimeField
+from helab.io_ops.events import CachedLoadedEvent, DiskCachedField, PendingSaveEvent, RawMtimeField
 from helab.io_ops.fingerprints import (DEFAULT_CHECK_LEVEL, _as_of, _cached_signature, _clock_ahead,
                                        _fingerprint_signature, _mtime_unchanged, _quick_mtime, _raw_list,
                                        _samples_unchanged, _saved_fingerprint, _saved_raw_times, _settled,
@@ -96,22 +96,43 @@ def read_cached(path: str, output: str, send: Emit = emit,
             last_progress = now
     if not shots:
         raise ValueError("No cached data for this folder")
-    send({"kind": "loaded", "rows": rows, "bytes": size, "files": len(shots), "loaded_at": time.time(),
-          "total_files": len(fingerprint) + unsettled, "failed_files": len(fingerprint) - len(shots),
-          "unsettled_files": unsettled,
-          "problematic": sorted(problematic & set(shots)), "source": "disk", "cached": True,
-          "disk_cached": True, "disk_cache_pending": False, "cache_info": info,
-          "load_counts": {"reused_memory": 0, "reused_disk": len(shots), "new": 0, "modified": 0,
-                          "removed": 0, "read": 0, "new_loaded": 0, "modified_loaded": 0},
-          "cache_reason": "", "fingerprint": fingerprint, "memory_shots": [], "verified": False, **root,
-          "raw_times": _raw_list(_saved_raw_times(row), shots), "txy": _txy_record(info),
-          "signature": info.get("signature") or _fingerprint_signature(fingerprint)})
+    event: CachedLoadedEvent = {
+        "kind": "loaded", "rows": rows, "bytes": size, "files": len(shots), "loaded_at": time.time(),
+        "total_files": len(fingerprint) + unsettled, "failed_files": len(fingerprint) - len(shots),
+        "unsettled_files": unsettled,
+        "problematic": sorted(problematic & set(shots)), "source": "disk", "cached": True,
+        "disk_cached": True, "disk_cache_pending": False, "cache_info": info,
+        "load_counts": {"reused_memory": 0, "reused_disk": len(shots), "new": 0, "modified": 0,
+                        "removed": 0, "read": 0, "new_loaded": 0, "modified_loaded": 0},
+        "cache_reason": "", "fingerprint": fingerprint, "memory_shots": [], "verified": False,
+        "raw_times": _raw_list(_saved_raw_times(row), shots), "txy": _txy_record(info),
+        "signature": info.get("signature") or _fingerprint_signature(fingerprint)}
+    if "data_root" in root:
+        event["data_root"] = root["data_root"]
+    if not _by_this_reader(info):
+        # An older reader's data is shown until a load reads it again: results made from it are keyed by
+        # that reader (``result_cache.lookup_key``; Codex on PR #6).
+        event["txy_reader"] = _reader_of(info)
+    send(event)
+
+
+def _reader_of(info: dict[str, Any]) -> int:
+    """The TXY reader that made a cached dataset's data (1: before readers were recorded)."""
+    reader = info.get("txy_reader")
+    return reader if isinstance(reader, int) and not isinstance(reader, bool) else 1
 
 
 def _txy_record(info: dict[str, Any]) -> dict[str, Any]:
     """A cached dataset's ``txy`` (data cached before HeLab's TXY were looked for: MATLAB's alone)."""
     record = info.get(txy_sources.TXY_FIELD)
     return dict(record) if isinstance(record, dict) else helab_txy.default_record()
+
+
+def _by_this_reader(info: dict[str, Any]) -> bool:
+    """A cached dataset's data was made by this TXY reader (``infra.TXY_READER``). Else its shots are read again
+    from their files: one saved before HeLab dropped a line with NUL bytes in it may hold a number cut at its
+    first NUL as a valid row, in a shot not flagged problematic."""
+    return info.get("txy_reader") == infra.TXY_READER
 
 
 def _helab_unchanged(path: str, store: CacheStore | None, txy: dict[str, Any], saved: dict[str, Any]) -> bool:
@@ -149,7 +170,8 @@ def _unchanged_since_cache(path: str, send: Emit, store: CacheStore,
     (``txy``) count as unchanged only while HeLab's folders are (``_helab_unchanged``). The signature is
     the folder's MATLAB TXY only, so the cached dataset is the one held only while every shot both have
     has the same (size, mtime) and kind in each (``held_origins``: the held shots' HeLab origins): another
-    HeLab on this computer may have saved the folder with a shot from another TXY (Codex on PR #10).
+    HeLab on this computer may have saved the folder with a shot from another TXY (Codex on PR #10). Nor
+    does it apply to a dataset another TXY reader saved (``_by_this_reader``): the load reads it again.
     """
     access = access or txy_cache.Access(store, txy_sources.requested_source((txy or {}).get("source")), txy or {})
     found = access.row(path)
@@ -158,7 +180,8 @@ def _unchanged_since_cache(path: str, send: Emit, store: CacheStore,
     row = found.value
     info = _with_sizes(_cache_info(row["info"]), row)
     as_of = _as_of(info)
-    if info.get("signature") != base_signature or info.get("unsettled") or as_of is None:
+    if (info.get("signature") != base_signature or info.get("unsettled") or as_of is None
+            or not _by_this_reader(info)):
         return None
     fingerprint = [list(entry) for entry in _saved_fingerprint(row)]
     record = _txy_record(info)
@@ -341,7 +364,14 @@ def _load(path: str, output: str, send: Emit, store: CacheStore | None, guard: S
     # The held shots' origins (HeLab's; the rest are MATLAB's).
     held_origins = helab_txy.origins_from(memory_origins)
     held_from = "memory"  # Where the shots counted as held are: the caller's RAM, or its cached read.
-    if cache_base and not memory and not no_cache and access is not None:
+    # A cached dataset another TXY reader saved (``_by_this_reader``) is read again from the files, and so are
+    # the shots the caller holds unless a load of this session read them (its quick check, ``memory_check``):
+    # held without one, they came from that dataset (a cached read's).
+    early = access.row(path).value if access is not None and not no_cache else None
+    if early is not None and not _by_this_reader(_cache_info(early["info"])) and not memory_check:
+        memory, held_origins = [], {}
+    if cache_base and not memory and not no_cache and access is not None and (
+            early is None or _by_this_reader(_cache_info(early["info"]))):
         # The caller reads the cached dataset itself, beside this check: count its shots as held.
         cached_row = access.row(path).value
         if cached_row is not None:
@@ -496,6 +526,7 @@ def _load(path: str, output: str, send: Emit, store: CacheStore | None, guard: S
     cache_reason = "Disk cache unavailable" if store is None else "No saved cache fingerprint"
     problematic: list[int] = []
     reused: set[int] = set()
+    other_reader = False  # The cached data was made by another TXY reader: none of it is reused.
     baseline: dict[int, tuple[int, int]] = {}
     cache_info: dict[str, Any] = {}
     # None: the cache couldn't be opened or read, so whether it holds this folder is unknown.
@@ -566,6 +597,7 @@ def _load(path: str, output: str, send: Emit, store: CacheStore | None, guard: S
             saved_fingerprint = _saved_fingerprint(row) if row is not None else None
             previous = [value for value in row["problematic"] if isinstance(value, int)] if row is not None else []
             cache_info = _with_sizes(_cache_info(row["info"]), row) if row is not None else {}
+            other_reader = row is not None and not _by_this_reader(cache_info)
             if row is not None:
                 # Read with its row, which may have changed meanwhile.
                 saved_origins = helab_txy.origins_from(_txy_record(_cache_info(row["info"])).get("origins"))
@@ -595,7 +627,10 @@ def _load(path: str, output: str, send: Emit, store: CacheStore | None, guard: S
             # no TXY read (area review io-5, 2026-10-31); in store-v4 only the view's info is (A40.3).
             whole = (saved_fingerprint == fingerprint and saved_origins == origins
                      and (not access.signature_matters or cache_info.get("signature") == summary["signature"]))
-            if whole and packed is None:
+            if other_reader:
+                # (Its shots are read again, and saved: the layers' too, ``replace``.)
+                cache_reason = "Cached by an older TXY reader"
+            elif whole and packed is None:
                 # The caller already holds every shot: no need to decompress the cache.
                 cached, problematic = True, previous
             elif whole:
@@ -866,7 +901,8 @@ def _load(path: str, output: str, send: Emit, store: CacheStore | None, guard: S
     assert access is not None
     # store-v3 writes the dataset whole, so a shot only the caller holds is read again; store-v4 only those its
     # layers lack under their key (a held shot already kept isn't read from the share again).
-    lacking = access.lacking(path, {shot for shot in in_memory if shot not in data}, keys, origins)
+    lacking = access.lacking(path, {shot for shot in in_memory if shot not in data}, keys, origins,
+                             every=other_reader)
     try:
         reread = False
         for shot, filename in files:
@@ -894,7 +930,8 @@ def _load(path: str, output: str, send: Emit, store: CacheStore | None, guard: S
                          _dataset_info(data, fingerprint, names, listed_at, load_counts, unsettled, bool(had_dataset),
                                        folder_mtime_ns, txy_record, str(summary["signature"])),
                          keys, origins, _raw_list(raw_times, (entry[0] for entry in fingerprint)), txy_record,
-                         cache_options or {}, _quietly(send) if quiet else send, hold=not quiet, seen_at=listed_at)
+                         cache_options or {}, _quietly(send) if quiet else send, hold=not quiet, seen_at=listed_at,
+                         replace=set(data) if other_reader else ())
             return
         _write_dataset(store, path, guard, data, fingerprint, problematic, names, listed_at, load_counts,
                        unsettled, bool(had_dataset), budget, budget_set_at, send, raw_times, folder_mtime_ns,
@@ -947,6 +984,8 @@ def _dataset_info(data: dict[int, Any], fingerprint: list[tuple[int, int, int]],
             "signature": signature or helab_txy.matlab_signature(fingerprint,
                                                                  helab_txy.origins_from(record.get("origins"))),
             "action": "updated" if had_dataset else "created", txy_sources.TXY_FIELD: record,
+            # The reader its data was made by (``_by_this_reader``).
+            "txy_reader": infra.TXY_READER,
             "counts": counts, "unsettled": unsettled, "kind": file_kinds.TXY.name,
             # Its TXY files' names, in fingerprint order, for the quick check's samples.
             "names": names, "folder_mtime_ns": folder_mtime_ns,

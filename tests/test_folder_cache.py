@@ -1334,7 +1334,8 @@ def test_corrupt_disk_cache_reports_failure_and_loads_source(tmp_path: Path) -> 
         guard = store.start_dataset_job(str(source))
         file = store.write_dataset_file(b"invalid compressed dataset")
         store.save_dataset(str(source), file, {"ram_bytes": 24, "rows": 1, "shots": 1,
-            "fingerprint": [[1, info.st_size, info.st_mtime_ns]], "problematic": [], "info": {}}, guard)
+            "fingerprint": [[1, info.st_size, info.st_mtime_ns]], "problematic": [],
+            "info": {"saved_at": 1.0, "signature": "", "txy_reader": infra.TXY_READER}}, guard)  # (A current one, PR #6.)
     events: list[Any] = []
     load(str(source), str(output), events.append, options)
     warning = next(event for event in events if event["kind"] == "cache_warning")

@@ -180,6 +180,22 @@ How to use it:
   turns every line holding a NUL into `,,` (three NaN, dropped and flagged as before) and the cap is gone; lock
   pandas 3.1.2. `test_txy_files.py::test_a_line_with_nul_bytes_reads_as_one_nan_row` (9 cases) fails on the old
   reader under pandas 3.0.6 and 3.1.2 and passes with the fix.
+- [x] **Data cached before the NUL fix kept its cut numbers** (2026-12-16, Codex and Copilot on the NUL-tail and
+  3.11 PRs). Checked under pandas 3.0.6: `2.25\x0079,2,3` read as the row (2.25, 2, 3) and `0.2,0.0\x00\x00,0.005`
+  as (0.2, 0.0, 0.005), in a shot not flagged problematic; a NUL at a line's end left NaN there, flagged as
+  now. The fix changes what a file reads as without changing its fingerprint (size, mtime), so a disk cache,
+  data held from a cached read, and a disk-cached analysis result made before it kept those rows. Fixed
+  2026-12-16 (PR #6): a saved dataset's or store-v4 view's `info` records the reader (`txy_reader`,
+  `infra.TXY_READER` = 2). A cache without it serves a cached read as before (unchecked, as always), but its
+  quick check doesn't apply and the next load reads every shot again from its TXY file, held shots too unless a
+  load of this session read them (`memory_check`), and saves them, store-v4's layer entries replaced even where
+  the shot's key and flag are unchanged (`Access.write(replace=)`). The result cache's environment names the
+  reader, so a result saved before is shown as outdated ("txy_reader ? → 2") and run again. A cached read of an
+  older reader's data says which reader made it (the loaded event's `txy_reader`, `Provenance.txy_reader`), and
+  a result made from it offline is keyed by that reader, so it is never found for the data read again under the
+  same fingerprints (Codex on PR #6; `test_result_cache_keys.py`). Each folder is
+  read in full once after the update. `test_txy_loading.py::test_a_cache_an_older_txy_reader_saved_is_read_again_once`
+  (store-v3 and store-v4) fails without the fix.
 - [x] **Four tests failed at teardown on Python 3.12 or 3.14 only** (`test_folder_icons`, `test_live_check`,
   `test_gui_responsiveness`, `test_test_isolation`): `no_real_data`'s teardown globbed the refusal folder while the
   test's failing `os.stat`/`os.scandir` fakes were still patched in, and `Path.glob` calls them on 3.12 and 3.14 but

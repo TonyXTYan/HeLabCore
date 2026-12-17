@@ -572,3 +572,102 @@ def test_old_helab_view_is_read_again_once_then_keyed(tmp_path: Path) -> None:
         assert view is not None and all(len(item) == 6 for item in view.fingerprint)
     last = first(run_load(source, tmp_path, options, txy=txy), "loaded")
     assert last["cached"] and last["load_counts"]["read"] == 0
+
+
+# A TXY file with a NUL byte in its second line, and as pandas up to 3.0 read it: the number cut at the NUL
+# (``2.25`` of ``2.2579``) in a valid row. The stand-in has the same size, so a cache made from it holds what
+# that reader saved under the damaged file's fingerprint.
+DAMAGED = b"%d.0,2,3\n%d.25\x0079,2,3\n"
+AS_READ_BEFORE = b"%d.0,2,3\n%d.25000,2,3\n"
+
+
+def write_txy(source: Path, shot: int, text: bytes, when: float) -> None:
+    (source / f"d{shot}.txt").write_text(f"5,{shot}\n")
+    (source / f"d_txy_forc{shot}.txt").write_bytes(text)
+    for name in (f"d{shot}.txt", f"d_txy_forc{shot}.txt"):
+        os.utime(source / name, (when, when))
+
+
+def older_reader_cache(tmp_path: Path, options: dict[str, Any], layered: bool) -> Path:
+    """A folder cached by the reader before ``infra.TXY_READER``: shot 1's TXY has a NUL-damaged line, shot 2's
+    one too and a short row besides (problematic either way); its cache holds the cut numbers."""
+    source = tmp_path / "data" / "run"
+    source.mkdir(parents=True)
+    when = time.time() - 600  # (Settled.)
+    extra = {1: b"", 2: b"2.5,2\n"}  # (A short row: NaN, dropped, the shot flagged.)
+    for shot in (1, 2):
+        write_txy(source, shot, AS_READ_BEFORE % (shot, shot) + extra[shot], when)
+    first(run_load(source, tmp_path, options), "cache_saved")
+    with opened(options, source) as store:  # (No ``txy_reader``: saved by the reader before.)
+        key = store._path_key(str(source))
+        table = "txy_views" if layered else "datasets"
+        (info,) = store._conn.execute(f"SELECT info FROM {table} WHERE path = ?", (key,)).fetchone()
+        with store.transaction():
+            store._conn.execute(f"UPDATE {table} SET info = ? WHERE path = ?", (json.dumps(
+                {name: value for name, value in json.loads(info).items() if name != "txy_reader"}), key))
+    for shot in (1, 2):
+        assert (source / f"d_txy_forc{shot}.txt").stat().st_size == len(DAMAGED % (shot, shot) + extra[shot])
+        write_txy(source, shot, DAMAGED % (shot, shot) + extra[shot], when)
+    return source
+
+
+@pytest.mark.parametrize("layered", [True, False], ids=["store-v4", "store-v3"])
+def test_a_cache_an_older_txy_reader_saved_is_read_again_once(tmp_path: Path, layered: bool) -> None:
+    """PR #6: data cached before HeLab dropped NUL-damaged lines (#4) holds their cut numbers in shots not flagged
+    problematic, under fingerprints that haven't changed. Its quick check doesn't apply, its shots are read
+    again from the files (the damaged line dropped, the shot flagged) and saved, the layers' entries replaced
+    even where the shot was problematic already; the load after it is served from the cache."""
+    options = v4_options(tmp_path) if layered else {"directory": str(tmp_path / "caches" / "store-v3")}
+    source = older_reader_cache(tmp_path, options, layered)
+    output = tmp_path / "cached"
+    output.mkdir()
+    cached: list[dict[str, Any]] = []
+    read_cached(str(source), str(output), cached.append, options)  # type: ignore[arg-type]
+    held = first(cached, "loaded")
+    assert held["verified"] is False and held["problematic"] == [2]  # (Still served offline, unchecked.)
+    assert held["txy_reader"] == 1  # (Its results are keyed by that reader: ``result_cache.lookup_key``.)
+    memory = [list(entry) for entry in held["fingerprint"]]
+    events = run_load(source, tmp_path, options, memory=memory, base_signature=held["signature"])
+    loaded = first(events, "loaded")
+    assert not loaded.get("unchanged") and loaded["memory_shots"] == [] and loaded["load_counts"]["read"] == 2
+    assert loaded["problematic"] == [1, 2] and first(events, "load_source")["source"] == "files"
+    shots = {event["shot"]: np.load(event["artifact"]) for event in events if event["kind"] == "shot"}
+    assert {shot: array.tolist() for shot, array in shots.items()} == {1: [[1.0, 2, 3]], 2: [[2.0, 2, 3]]}
+    assert first(events, "cache_saved")["cache_info"]["txy_reader"] == 2
+    if layered:
+        with opened(options, source) as store:
+            entries = (store.txy_layers(str(source)).value or {})["matlab"].entries
+            assert {shot: (entry.rows, entry.problematic) for shot, entry in entries.items()} == {
+                1: (1, True), 2: (1, True)}
+    again = first(run_load(source, tmp_path, options), "loaded")
+    assert again["cached"] and again["load_counts"]["read"] == 0 and again["problematic"] == [1, 2]
+    cached.clear()
+    read_cached(str(source), str(output), cached.append, options)  # type: ignore[arg-type]
+    assert "txy_reader" not in first(cached, "loaded")  # (This reader's now.)
+
+
+def test_a_cached_read_beside_a_load_doesnt_count_an_older_readers_shots_as_held(tmp_path: Path) -> None:
+    """``cache_base``: the app reads the cached data beside the load. Made by the reader before, its shots aren't
+    held: the load reads them all and sends them."""
+    options = v4_options(tmp_path)
+    source = older_reader_cache(tmp_path, options, True)
+    events = run_load(source, tmp_path, options, cache_base=True)
+    loaded = first(events, "loaded")
+    assert loaded["memory_shots"] == [] and sorted(event["shot"] for event in events if event["kind"] == "shot") == [1, 2]
+
+
+def test_data_a_load_of_this_session_read_keeps_its_quick_check_over_an_older_readers_cache(tmp_path: Path) -> None:
+    """Held data with its own quick check (``memory_check``: a load of this session read it, with this reader)
+    is still the folder's when the cache is an older reader's: the quick check of the cache doesn't apply, that
+    of the data held does."""
+    options = {"directory": str(tmp_path / "caches" / "store-v3")}  # (Where ``no_cache`` reads into RAM only.)
+    source = older_reader_cache(tmp_path, options, False)
+    loaded = first(run_load(source, tmp_path, options, no_cache=True), "loaded")
+    check = {key: loaded.get(key) for key in ("listed_at", "names", "identity", "fingerprint", "problematic",
+                                              "folder_mtime_ns", "txy")} | {"signature": loaded["signature"],
+                                                                            "unsettled": 0}
+    memory = [list(entry) for entry in loaded["fingerprint"]]
+    quick = first(run_load(source, tmp_path, options, memory=memory, base_signature=loaded["signature"],
+                           memory_check=check), "loaded")
+    assert quick.get("unchanged") is True and quick["cache_reason"] == "Folder not modified since loaded"
+    assert quick["problematic"] == [1, 2]

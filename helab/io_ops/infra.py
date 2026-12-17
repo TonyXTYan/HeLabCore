@@ -321,6 +321,14 @@ def _read_txy_file(filename: str, reason: str) -> Any:
     return txy_frame(raw)
 
 
+# Which reader made a shot's data from TXY text, kept in a saved dataset's (or store-v4 view's) ``info`` as
+# ``txy_reader``: 1 (none recorded) was pandas' own handling of NUL bytes, which kept a number cut at its
+# first NUL (``0.2579`` read as 0.25) as a valid row of an unflagged shot; 2 is ``txy_frame``'s, which drops
+# such a line and flags the shot. Data saved by another reader is read again from its TXY files
+# (``io_ops.loading``), and a disk-cached analysis result made from it is outdated (``result_cache``).
+TXY_READER = 2
+
+
 # A line holding a NUL byte, up to its line ends (\n, \r\n or \r). Anchored to a line's start, so each
 # line is scanned once: unanchored, a match was tried from every byte of every line, quadratic in its length.
 _NUL_LINE = re.compile(rb"(?:^|(?<=[\r\n]))[^\r\n]*\x00[^\r\n]*")
