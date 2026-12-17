@@ -55,6 +55,35 @@ def test_the_pages_name_no_fixed_repository() -> None:
         assert "github.com/" not in path.read_text(encoding="utf-8").replace("github.com/{", ""), path
 
 
+
+def test_clone_commands_name_their_folder_whatever_the_repository_is_called() -> None:
+    """A copy of the repo under another name (the lab's ``HeBECANU/HeLab``) builds its manual with its own
+    ``{repo_url}``; ``git clone <url>`` alone would make a folder named after that copy, so the page's next
+    ``cd HeLabCore`` would fail. Each clone names its folder, and the next ``cd`` enters it (HeLab issue #14)."""
+    import re
+
+    spec = importlib.util.spec_from_file_location("repo_links", WORKFLOWS.parents[1] / "docs" / "hooks" / "repo_links.py")
+    assert spec and spec.loader
+    hook = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(hook)
+    docs = WORKFLOWS.parents[1] / "docs"
+    clones = 0
+    for path in sorted(docs.rglob("*.md")):
+        if ".ai-generated" in path.parts:
+            continue
+        page = hook.on_page_markdown(path.read_text(encoding="utf-8"), None,
+                                     {"repo_url": "https://github.com/HeBECANU/HeLab/"}, None)
+        lines = [line.strip() for line in page.splitlines()]
+        for i, line in enumerate(lines):
+            clone = re.match(r"git clone (?:--\S+ )*(\S+)(?: (\S+))?$", line)
+            if not clone:
+                continue
+            clones += 1
+            assert clone.group(2), f"{path.name}: '{line}' names no folder"
+            cds = [later for later in lines[i + 1:] if later.startswith("cd ")]
+            assert cds and cds[0] == f"cd {clone.group(2)}", f"{path.name}: '{line}' then {cds[:1]}"
+    assert clones
+
 def _site_versions() -> Any:
     """``docs/publish/site_versions.py`` (not a package module: loaded from its file)."""
     path = WORKFLOWS.parents[1] / "docs" / "publish" / "site_versions.py"
