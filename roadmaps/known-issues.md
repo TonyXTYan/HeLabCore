@@ -154,12 +154,38 @@ How to use it:
   three-plot version prints it too). Likely fix: cancel the canvas's pending idle draw when the pane closes, or
   process events before the test ends.
 
-- [ ] **The PR-only compatibility jobs (Python 3.11, 3.12, 3.14) fail** (soft; HeLab requires 3.13). PR #11's CI
+- [x] **The PR-only compatibility jobs (Python 3.11, 3.12, 3.14) fail** (soft; HeLab requires 3.13). Fixed
+  2026-12-16 (HeLabCore, Python range PR): 3.11 dropped (no `sqlite3.Connection.setconfig`); pygame replaced by
+  Qt's SVG renderer; every Python installs the one lock, which is what broke 3.12 (`test_typing`: PyQt6 6.12's
+  stubs; `test_txy_files`: pandas 3.1). 3.12 and 3.14 are required on PRs. PR #11's CI
   41648018025 (`f0bb9f9`), as on v0.0.7's PR (41104589243): 3.14's every job fails installing pygame (no 3.14
   wheel: "SDL.h file not found"); 3.11 and 3.12 Tests fail widely, mostly `test_cache_move` (116), `test_store_v4`
   (77), `test_typing` (33), `test_store_v3_question` (15). New since v0.0.7: 3.11's Converter backends fail 3
   (`test_convert_helab`'s cache-move and WAL tests). Not looked into; the required 3.13 jobs were green with no
   RERUN.
+- [ ] **pandas is held below 3.1** (`setup.py`, `requirements.txt`; 2026-12-16, HeLabCore Python range PR). pandas
+  3.1.2's `read_csv` raises `ValueError: could not convert string to float: '\x00\x00\x00\x00'` on a TXY that ends in
+  NUL bytes (an interrupted write), where 3.0.6 reads a NaN row that HeLab drops and flags; under 3.1 the whole shot
+  fails (`test_txy_files.py`'s `[zeros]` cases, on 3.12 and 3.13 alike). The readers are `io_ops/infra.py` and
+  `io_ops/txy_cache.py`. Likely fix: strip trailing NULs before parsing (keeping the flag), then lift the cap.
+- [x] **Four tests failed at teardown on Python 3.12 or 3.14 only** (`test_folder_icons`, `test_live_check`,
+  `test_gui_responsiveness`, `test_test_isolation`): `no_real_data`'s teardown globbed the refusal folder while the
+  test's failing `os.stat`/`os.scandir` fakes were still patched in, and `Path.glob` calls them on 3.12 and 3.14 but
+  not on 3.13. Fixed 2026-12-16 (Python range PR): the teardown lists the folder with the real `os.listdir`.
+- [x] **The folder cache lost the order of quick events on Windows with Python 3.12** (17 tests, PR #3's first
+  CI): there `time.monotonic()` is `GetTickCount64`, 15.6 ms ticks, so a job created just before a Clear had the
+  same time as the Clear and its late result restored the badge (`job.created < cleared_at` was false). 3.13
+  reads `QueryPerformanceCounter`. Fixed 2026-12-16: the folder cache stamps with `utils/order_clock.stamp()`,
+  monotonic but strictly increasing; tests name folders with `uuid4` instead of `time.monotonic_ns()`, which
+  repeated. Reproduced on Linux by flooring the clock to 15.625 ms: 17 failed before, all passed after.
+- [x] **The in-app updater would refuse every update to the 3.12-and-up lock except on 3.12** (found 2026-12-16
+  by the Codex review of PR #5, reproduced with `test_updates_updater`'s temporary repository): `updater.python_minor`
+  reads the `--python-version` in uv's lock header as the one Python a version runs on, and the universal lock's
+  is the oldest it covers. The updater runs from the checkout it updates, so released ones (up to 0.0.8) would
+  have refused on 3.13 and 3.14. Fixed 2026-12-16 (Python range PR): the lock is compiled with `--no-header`, and
+  the updater refuses only a version whose `setup.py` `python_requires` is newer than the running Python (a lock
+  with a header still pins its one Python, as up to 0.0.8). The test with this checkout's own lock and `setup.py`
+  as the new version fails on the old lock.
 - [ ] `test_quit_confirms.py::test_quitting_with_nothing_to_save_closes_within_a_second` reran once on Windows,
   Ground CI 41578243240 (Tests 2/3, job 125726739543, `dcc02d8`, 2026-11-03): `assert (673.46 - 672.26) < 1.0`,
   quitting took 1.2 s; passed on rerun. The first Ground run with store-v4 on by default (the switch-on landed

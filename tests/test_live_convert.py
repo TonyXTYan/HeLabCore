@@ -12,6 +12,7 @@ import logging
 import os
 from pathlib import Path
 import time
+import uuid
 from typing import Any, Iterator
 
 import pytest
@@ -100,7 +101,7 @@ def check(cache: FolderCache, path: str, tmp_path: Path) -> list[dict[str, Any]]
     payload = request.payload
     if not payload.get("live"):
         return replay(cache, path, tmp_path)
-    output = tmp_path / f"artifacts-{time.monotonic_ns()}"
+    output = tmp_path / f"artifacts-{uuid.uuid4().hex}"
     output.mkdir()
     sent: list[Any] = []
     try:

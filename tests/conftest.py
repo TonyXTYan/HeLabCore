@@ -88,6 +88,10 @@ name_fixed_mount(tempfile.gettempdir())
 # of their own, never the first of constants.DEV_POTENTIAL_DATA_PATHS that exists.
 os.environ["HELAB_TEST_SOURCE_GUARD"] = tempfile.mkdtemp(prefix=f"helab_test_refused_{_worker_id}_")
 START_FOLDER = tempfile.mkdtemp(prefix=f"helab_test_start_{_worker_id}_")
+# The real os.listdir, kept for no_real_data's teardown: it runs before the test's monkeypatch is undone, so a
+# test that patched os.stat or os.scandir to fail would fail it. Path.glob there used both on Python 3.12 and
+# os.scandir on 3.14 (3.13's used neither), which failed four tests at teardown on those versions only.
+_REAL_LISTDIR = os.listdir
 # Tests write TXY files and load them at once; helpers would otherwise treat
 # them as still being written. Settling has its own tests.
 os.environ["HELAB_SETTLE_SECONDS"] = "0"
@@ -429,9 +433,11 @@ def no_real_data(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     yield
     notes = Path(os.environ["HELAB_TEST_SOURCE_GUARD"])
     refused: list[str] = []
-    for note in sorted(notes.glob("*.txt")):
-        refused += note.read_text(encoding="utf-8").splitlines()
-        note.unlink()
+    for name in sorted(_REAL_LISTDIR(notes)):
+        if name.endswith(".txt"):
+            note = notes / name
+            refused += note.read_text(encoding="utf-8").splitlines()
+            note.unlink()
     if refused:
         pytest.fail(f"Tests never touch real data, but this test's I/O asked for: {sorted(set(refused))}",
                     pytrace=False)

@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import time
+import uuid
 from typing import Any
 
 import numpy as np
@@ -42,7 +43,7 @@ def v4_options(tmp_path: Path) -> dict[str, Any]:
 
 
 def run_load(source: Path, tmp_path: Path, options: dict[str, Any], **kwargs: Any) -> list[dict[str, Any]]:
-    output = tmp_path / f"artifacts-{time.monotonic_ns()}"
+    output = tmp_path / f"artifacts-{uuid.uuid4().hex}"
     output.mkdir()
     events: list[dict[str, Any]] = []
     load(str(source), str(output), events.append, options, **kwargs)  # type: ignore[arg-type]
@@ -177,7 +178,7 @@ def test_a_cached_read_follows_its_source_and_without_one_the_last_used_view(tmp
             store._conn.execute("UPDATE txy_views SET last_used = 10 WHERE path = ? AND source = 'matlab-only'", (key,))
 
     def read(txy: dict[str, Any] | None) -> dict[str, Any]:
-        output = tmp_path / f"cached-{time.monotonic_ns()}"
+        output = tmp_path / f"cached-{uuid.uuid4().hex}"
         output.mkdir()
         events: list[dict[str, Any]] = []
         read_cached(str(source), str(output), events.append, options, txy=txy)  # type: ignore[arg-type]

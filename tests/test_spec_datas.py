@@ -71,3 +71,18 @@ def test_a_wheel_carries_the_window_icon_too() -> None:
     patterns = setup_package_data()["helab.resources"]
     assert any(fnmatch("ai-icon.icns", pattern) for pattern in patterns)
     assert not any(fnmatch("Beatunes.icns", pattern) for pattern in patterns)  # (Unused: not shipped.)
+
+
+def test_the_tabler_icons_are_bundled_and_packaged() -> None:
+    """``tabler_icons.render`` reads each SVG beside its module: the frozen app's and a wheel's, licence too."""
+    from fnmatch import fnmatch
+    from helab.resources.tabler_icons import FilledIcon, OutlineIcon, TABLER_DIR
+    datas = spec_datas()
+    patterns = setup_package_data()["helab.resources"]
+    assert ("helab/resources/tabler/LICENSE", "helab/resources/tabler") in datas
+    assert any(fnmatch("tabler/LICENSE", pattern) for pattern in patterns)
+    for kind, icons in (("outline", list(OutlineIcon)), ("filled", list(FilledIcon))):
+        assert (f"helab/resources/tabler/{kind}/*.svg", f"helab/resources/tabler/{kind}") in datas
+        for icon in icons:
+            assert (TABLER_DIR / kind / icon.value).is_file(), icon
+            assert any(fnmatch(f"tabler/{kind}/{icon.value}", pattern) for pattern in patterns), icon

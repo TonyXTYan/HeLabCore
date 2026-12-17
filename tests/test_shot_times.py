@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import sqlite3
 import time
+import uuid
 from typing import Any
 
 import numpy as np
@@ -71,7 +72,7 @@ def cache_options(tmp_path: Path) -> dict[str, Any]:
 
 
 def run_load(run: Path, tmp_path: Path, **kwargs: Any) -> list[dict[str, Any]]:
-    output = tmp_path / f"load-{time.monotonic_ns()}"
+    output = tmp_path / f"load-{uuid.uuid4().hex}"
     output.mkdir()
     events: list[Any] = []
     load(str(run), str(output), events.append, cache_options(tmp_path), **kwargs)
@@ -79,7 +80,7 @@ def run_load(run: Path, tmp_path: Path, **kwargs: Any) -> list[dict[str, Any]]:
 
 
 def run_cached(run: Path, tmp_path: Path) -> list[dict[str, Any]]:
-    output = tmp_path / f"cached-{time.monotonic_ns()}"
+    output = tmp_path / f"cached-{uuid.uuid4().hex}"
     output.mkdir()
     events: list[Any] = []
     read_cached(str(run), str(output), events.append, cache_options(tmp_path))
@@ -313,7 +314,7 @@ def test_live_reads_new_shots_times_and_its_save_keeps_them(
     memory = [list(entry) for entry in first["fingerprint"]]
 
     def check(**kwargs: Any) -> list[dict[str, Any]]:
-        output = tmp_path / f"live-{time.monotonic_ns()}"
+        output = tmp_path / f"live-{uuid.uuid4().hex}"
         output.mkdir()
         events: list[Any] = []
         live_check(str(run), str(output), events.append, memory, **kwargs)

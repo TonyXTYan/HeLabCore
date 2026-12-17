@@ -5,11 +5,13 @@ import builtins
 from pathlib import Path
 import os
 import time
+import uuid
 from typing import Any, Callable
 
 import pytest
 from pytestqt.qtbot import QtBot
 
+from helab.utils.order_clock import stamp  # The cache's own clock for its own bookkeeping.
 from helab.io_ops import stores
 from helab.io_ops.admin import cache_admin
 from helab.io_ops.browse import list_folder
@@ -237,7 +239,7 @@ def options_for(tmp_path: Path, budget: int | None = None) -> dict[str, Any]:
 
 def run_load(source: Path, tmp_path: Path, options: dict[str, Any],
              send: Callable[[dict[str, Any]], None] | None = None) -> list[dict[str, Any]]:
-    output = tmp_path / f"artifacts-{time.monotonic_ns()}"
+    output = tmp_path / f"artifacts-{uuid.uuid4().hex}"
     output.mkdir()
     events: list[dict[str, Any]] = []
 
@@ -317,7 +319,7 @@ def removal_during(kind: str, options: dict[str, Any], path: str) -> None:
     elif kind == "make room":
         # Make room for another folder takes this one's dataset.
         with stores._cache_store(options["directory"], [path]) as store:
-            other = str(Path(path).parent / f"elsewhere-{time.monotonic_ns()}")
+            other = str(Path(path).parent / f"elsewhere-{uuid.uuid4().hex}")
             guard = store.start_dataset_job(other)
             budget = store.usage()
             # As big as this folder's dataset: only removing it makes room.
@@ -539,7 +541,7 @@ def test_late_save_event_after_a_clear_does_not_restore_the_badge(
         # A load whose save committed just before a Clear; its events arrive after.
         cache._finishing["writer"] = path
         cache._finishing_epochs["writer"] = 0
-        cache._finishing_created["writer"] = time.monotonic()
+        cache._finishing_created["writer"] = stamp()
         cache._disk_cache_writers.add("writer")
         cache.removed(None, ["datasets"])
         writer = IORequest("writer", 0, path, "load", {}, 60)
@@ -566,7 +568,7 @@ def test_replacing_a_dataset_schedules_its_cleanup(
     try:
         cache._finishing["writer"] = str(source)
         cache._finishing_epochs["writer"] = 0
-        cache._finishing_created["writer"] = time.monotonic()
+        cache._finishing_created["writer"] = stamp()
         emit_all(service, IORequest("writer", 0, str(source), "load", {}, 60), saved)
         assert cache._sweep_timer.isActive() and cache._sweep_deadline == saved["next_deadline"]
     finally:
@@ -697,7 +699,7 @@ def test_late_history_save_after_forget_scan_failures_stays_out(
     path = str(tmp_path)
     try:
         cache._history_writes["writer"] = path
-        cache._started["writer"] = time.monotonic()
+        cache._started["writer"] = stamp()
         cache.removed(None, ["histories"])
         blocked = apply_outcome(empty_history(), {"operation_id": "x", "revision": 1, "kind": "timeout",
                                                   "at": time.time(), "attempts": 1, "reason": "late"})
@@ -733,7 +735,7 @@ def test_newer_saves_reconcile_pending_saves(qtbot: QtBot, monkeypatch: pytest.M
     def writer(owner: str, *events: dict[str, Any]) -> None:
         cache._finishing[owner] = path
         cache._finishing_epochs[owner] = 0
-        cache._finishing_created[owner] = time.monotonic()
+        cache._finishing_created[owner] = stamp()
         emit_all(service, IORequest(owner, 0, path, "load", {}, 60), *events, {"kind": "done"})
 
     def held(pending_id: str, job_seq: int, superseded: list[str]) -> dict[str, Any]:
@@ -779,7 +781,7 @@ def test_late_pending_event_after_a_newer_save_is_ignored(
     def writer(owner: str, *events: dict[str, Any]) -> None:
         cache._finishing[owner] = path
         cache._finishing_epochs[owner] = 0
-        cache._finishing_created[owner] = time.monotonic()
+        cache._finishing_created[owner] = stamp()
         emit_all(service, IORequest(owner, 0, path, "load", {}, 60), *events, {"kind": "done"})
     try:
         # The newer job (2) saved and superseded p1 before p1's own event arrived.
@@ -804,7 +806,7 @@ def test_inventory_requested_before_a_new_pending_save_keeps_it(
         request = next(r for r in service.pending if r.owner == owner)
         cache._finishing["w"] = path
         cache._finishing_epochs["w"] = 0
-        cache._finishing_created["w"] = time.monotonic()
+        cache._finishing_created["w"] = stamp()
         emit_all(service, IORequest("w", 0, path, "load", {}, 60),
                  {"kind": "cache_full", "pending_id": "p-new", "path": path, "reason": "over_budget", "bytes": 1,
                   "usage": 1, "budget": 1, "job_seq": 3, "superseded": [], "next_deadline": None})
@@ -862,7 +864,7 @@ def test_inventories_keep_pending_order_and_never_go_back(
         assert path not in cache.pending_saves
         cache._finishing["w1"] = path
         cache._finishing_epochs["w1"] = 0
-        cache._finishing_created["w1"] = time.monotonic()
+        cache._finishing_created["w1"] = stamp()
         emit_all(service, IORequest("w1", 0, path, "load", {}, 60),
                  {"kind": "cache_full", "pending_id": "p1", "path": path, "reason": "over_budget", "bytes": 1,
                   "usage": 1, "budget": 1, "job_seq": 1, "superseded": [], "next_deadline": None})

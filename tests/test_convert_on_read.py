@@ -9,6 +9,7 @@ import dataclasses
 import os
 from pathlib import Path
 import time
+import uuid
 from typing import Any
 
 import numpy as np
@@ -135,7 +136,7 @@ def live(source: Path, tmp_path: Path, txy: dict[str, Any], memory: list[list[in
          seen: list[list[int]] | None = None, known: list[list[int]] | None = None,
          origins: dict[str, str] | None = None) -> list[dict[str, Any]]:
     from helab.io_ops.live import live_check
-    output = tmp_path / f"live-{time.monotonic_ns()}"
+    output = tmp_path / f"live-{uuid.uuid4().hex}"
     output.mkdir()
     sent: list[dict[str, Any]] = []
     live_check(str(source), str(output), sent.append, memory=[] if memory is None else memory,  # type: ignore[arg-type]

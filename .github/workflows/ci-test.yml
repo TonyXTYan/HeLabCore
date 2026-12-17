@@ -83,7 +83,9 @@ jobs:
             source venv/bin/activate
           fi
           python -m pip install --upgrade pip
-          if [ "${{ inputs.python-minor }}" = "13" ] && [ -f requirements.lock ]; then
+          # The lock covers Python 3.12 to 3.14 (uv pip compile --universal --python-version 3.12 --no-header), so
+          # every supported Python installs the same pins; a tag older than the lock installs requirements.txt.
+          if [ -f requirements.lock ]; then
             pip install -r requirements.lock
           else
             pip install -r requirements.txt
@@ -124,10 +126,10 @@ jobs:
     runs-on: ${{ inputs.os }}-latest
     # The suite in groups, each a job of its own (Q16.2): every test is in exactly one, by a hash of
     # its node ID (tests/conftest.py, --test-group), and the caller's result (the release gate's needs)
-    # is a failure if any group fails. All keep running if one fails. Three for the required 3.13 jobs
-    # on every OS: with two, Windows' groups took 20.3 and 21.1 min of pytest (Ground CI 41476107464,
-    # ~9150 tests and growing) against its 30-min limit. The compatibility jobs (PRs only, not
-    # blocking) keep two, so a PR's run doesn't gain nine more jobs.
+    # is a failure if any group fails. All keep running if one fails. Three for every required job
+    # (Python 3.12, 3.13 and 3.14, on every OS): with two, Windows' groups took 20.3 and 21.1 min of
+    # pytest (Ground CI 41476107464, ~9150 tests and growing) against its 30-min limit. An experimental
+    # job (none at present) keeps two.
     strategy:
       fail-fast: false
       matrix:
@@ -192,12 +194,12 @@ jobs:
             source venv/bin/activate
           fi
           python -m pip install --upgrade pip
-          # Python 3.13 (required) installs the pinned lock; compatibility jobs, and a recovery
-          # build of a tag older than the lock, install requirements.txt unpinned. Both without
+          # Every supported Python (3.12 to 3.14) installs the pinned lock, which covers them all; a
+          # recovery build of a tag older than the lock installs requirements.txt unpinned. Both without
           # the converter's optional backends and their build tools: the backends job tests those,
           # and this suite runs in the environment it had before they shipped (their tests skip).
           optional='^(numba|llvmlite|mlx|mlx-metal|cython|maturin)([^a-z0-9_.-]|$)'
-          if [ "${{ inputs.python-minor }}" = "13" ] && [ -f requirements.lock ]; then
+          if [ -f requirements.lock ]; then
             grep -v -i -E "$optional" requirements.lock > "$RUNNER_TEMP/requirements-tests.txt"
           else
             grep -v -i -E "$optional" requirements.txt > "$RUNNER_TEMP/requirements-tests.txt"
@@ -222,6 +224,31 @@ jobs:
           # 41468043383). 20 min of a 30-min job on Windows, 12 of 20 elsewhere: setup and the steps
           # after take up to 2 min each, and a group's pytest takes about 10 min (Windows) or 6.
           pytest -n 4 --test-group "${{ matrix.group }}" --verbose -rR --cache-clear --cov=helab --cov-report=xml --cov-report=term --junitxml=junit.xml -o junit_family=legacy --reruns 5 --reruns-delay 5 --timeout=120 --timeout-method=thread --session-timeout=${{ inputs.os == 'windows' && 1200 || 720 }}
+
+      # The job log isn't always at hand (a private fork, an API that can't read Actions logs), so a failed
+      # run names its failing tests as annotations, which the checks page and the check-runs API show.
+      - name: Name the failing tests
+        if: failure() && hashFiles('junit.xml') != ''
+        shell: bash
+        run: |
+          python - <<'PY'
+          import xml.etree.ElementTree as ET
+          # The runner splits a command at its first "::" and a property list at "," and ":", so the test ID
+          # (which has "::" and, when parametrised, ",") is escaped as a property; the message escapes less.
+          def data(s):
+              return s.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+          def prop(s):
+              return data(s).replace(":", "%3A").replace(",", "%2C")
+          n = 0
+          for case in ET.parse("junit.xml").iter("testcase"):
+              for bad in list(case.iter("failure")) + list(case.iter("error")):
+                  msg = (bad.get("message") or "").replace("\n", " ")[:300]
+                  name = f"{case.get('classname')}::{case.get('name')}"
+                  print(f"::error title={prop(name)}::{data(msg)}")
+                  n += 1
+                  if n >= 40:
+                      raise SystemExit
+          PY
 
       # A~5 of Quick Fixes 9: each test job's junit.xml (every test's outcome, time and failure text) kept for a
       # week whatever the job's outcome, cancelled too: --session-timeout above has pytest write it before the
@@ -249,8 +276,8 @@ jobs:
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
 
-      - name: Report Python 3.13 test failure
-        if: inputs.python-minor == '13' && failure() && !cancelled()
+      - name: Report a required test failure
+        if: ${{ !inputs.experimental && failure() && !cancelled() }}
         shell: bash
         env:
           MATRIX_OS: ${{ inputs.os }}

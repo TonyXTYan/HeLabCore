@@ -219,7 +219,7 @@ def test_tracing_changes_no_event_and_no_source_call(tmp_path: Path, monkeypatch
 
     def calls() -> tuple[list[list[Any]], list[tuple[str, str]]]:
         source.calls.clear()
-        output = tmp_path / f"out-{time.monotonic_ns()}"
+        output = tmp_path / f"out-{uuid.uuid4().hex}"
         output.mkdir()
         events = [events_of(lambda send: list_folder(str(run), send)), events_of(lambda send: scan(str(run), send)),
                   events_of(lambda send: load(str(run), str(output), send)),

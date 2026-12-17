@@ -7,12 +7,14 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import time
+import uuid
 from types import MappingProxyType
 from typing import Any
 
 import numpy as np
 import pytest
 
+from helab.utils.order_clock import stamp  # The cache's own clock for its own bookkeeping.
 from helab.analysis.budget_core import restore
 from helab.analysis.dataset_view import build_view, revise
 from helab.analysis.identity import AnalysisIdentity
@@ -79,7 +81,7 @@ def options(tmp_path: Path, private_store: str, source: str = txy_sources.MATLAB
 
 def run_load(source: Path, tmp_path: Path, private_store: str | None, txy: dict[str, Any] | None,
              **kwargs: Any) -> list[dict[str, Any]]:
-    output = tmp_path / f"artifacts-{time.monotonic_ns()}"
+    output = tmp_path / f"artifacts-{uuid.uuid4().hex}"
     output.mkdir()
     events: list[dict[str, Any]] = []
     cache = {"directory": store_root(private_store)} if private_store else None
@@ -302,7 +304,7 @@ def test_choose(source: str, matlab: bool, helab: bool, held: str | None, expect
 
 
 def live(source: Path, tmp_path: Path, private_store: str, memory: list[Any], **kwargs: Any) -> list[dict[str, Any]]:
-    output = tmp_path / f"live-{time.monotonic_ns()}"
+    output = tmp_path / f"live-{uuid.uuid4().hex}"
     output.mkdir()
     events: list[dict[str, Any]] = []
     txy = {**options(tmp_path, private_store), "key": _key(source, private_store)}  # (FolderCache's root key.)
@@ -569,7 +571,7 @@ def test_a_held_shot_converted_again_is_read_again(tmp_path: Path, private_store
     txy = {**options(tmp_path, private_store, profile_hash=other), "key": _key(source, private_store)}
 
     def check(**kwargs: Any) -> list[dict[str, Any]]:
-        output = tmp_path / f"live-{time.monotonic_ns()}"
+        output = tmp_path / f"live-{uuid.uuid4().hex}"
         output.mkdir()
         events: list[dict[str, Any]] = []
         live_check(str(source), str(output), events.append, first["fingerprint"], txy=txy,  # type: ignore[arg-type]
@@ -745,7 +747,7 @@ def test_a_cache_save_marks_only_the_default_sources_dataset(monkeypatch: pytest
             cache.datasets[cache.dataset_key(entry)] = entry
         cache._finishing["saver"] = RUN
         cache._finishing_epochs["saver"] = 0
-        cache._finishing_created["saver"] = time.monotonic()
+        cache._finishing_created["saver"] = stamp()
         cache._on_finishing_event(IORequest("saver", 0, RUN, "load", {}, 60.0),
                                   {"kind": "cache_saved", "cache_info": {"signature": "sig", "saved_at": 1.0}})
         assert tab.metadata.get("disk_cached") is True and "disk_cached" not in plot.metadata
@@ -907,7 +909,7 @@ def test_live_takes_helabs_txy_for_a_shot_held_from_matlabs(tmp_path: Path, priv
     aged(source, *helab_txy.folders(str(source), txy, _key(source, private_store)))
 
     def check(**kwargs: Any) -> list[dict[str, Any]]:
-        output = tmp_path / f"live-{time.monotonic_ns()}"
+        output = tmp_path / f"live-{uuid.uuid4().hex}"
         output.mkdir()
         sent: list[dict[str, Any]] = []
         live_check(str(source), str(output), sent.append, first["fingerprint"],  # type: ignore[arg-type]
@@ -1086,7 +1088,7 @@ def test_after_a_settings_change_live_and_its_save_read_the_new_sources_txy(
         assert payload["txy"]["source"] == after and payload["txy"]["tab"] is True
 
         def check(seen: list[Any]) -> list[dict[str, Any]]:
-            output = tmp_path / f"live-{time.monotonic_ns()}"
+            output = tmp_path / f"live-{uuid.uuid4().hex}"
             output.mkdir()
             events: list[dict[str, Any]] = []
             # (The identity as this test's helpers find it: Live's first listing records it.)

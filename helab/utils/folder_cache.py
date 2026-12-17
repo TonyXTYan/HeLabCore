@@ -28,6 +28,7 @@ from helab.utils.constants import (
 )
 from helab.utils.io_service import IORequest, IOService
 from helab.utils.load_clock import LoadClock
+from helab.utils.order_clock import stamp
 from helab.utils.time_format import clock as clock_text
 from helab.utils.scan_history import ScanHistory, empty_history, parse_history, apply_outcome
 
@@ -123,7 +124,7 @@ class SharedJob:
     # The scan helper's save guard, handed to the follow-up history write.
     save_guard: dict[str, Any] | None = None
     completed_scan: FolderSnapshot | None = None
-    created: float = field(default_factory=time.monotonic)
+    created: float = field(default_factory=stamp)
     paused: bool = False
     # Shared, so a tab joining a running load shows its real elapsed time.
     clock: LoadClock = field(default_factory=LoadClock)
@@ -904,7 +905,7 @@ class FolderCache(QObject):
             return
         owner = uuid4().hex
         self._history_writes[owner] = job.path
-        self._started[owner] = time.monotonic()
+        self._started[owner] = stamp()
         payload: dict[str, Any] = {"cache": options, "outcome": outcome,
                                    "verified_volumes": self.verified_volumes()}
         if job.save_guard is not None:
@@ -1316,7 +1317,7 @@ class FolderCache(QObject):
         snapshot = self.snapshots.get(dataset.path)
         if snapshot is not None and snapshot.status.get("signature") == dataset.signature:
             checked = max(checked, snapshot.checked_at)
-        return time.monotonic() - checked < self.FRESH_SECONDS
+        return stamp() - checked < self.FRESH_SECONDS
 
     def disk_cached(self, path: str) -> bool:
         return path in self._disk_cached_paths
@@ -1405,7 +1406,7 @@ class FolderCache(QObject):
         shows it pins it (``retain``), which makes it the base of the folder's Live checks, so
         the first check lists the folder and every TXY file it finds is new."""
         metadata = {"fingerprint": [], "problematic": [], "files": 0, "rows": 0, "bytes": 0,
-                    "loaded_at": time.time(), "checked_at": time.monotonic(), "verified": True,
+                    "loaded_at": time.time(), "checked_at": stamp(), "verified": True,
                     # The tab's TXY choice, as its Live checks' data will name it.
                     txy_sources.TXY_FIELD: {"source": self.tab_source(), "origins": {},
                                             "profile_tag": txy_sources.choice_tag(self.tab_source(), str(
@@ -2616,7 +2617,7 @@ class FolderCache(QObject):
             return True
         if snapshot and not force:
             self._replay(request, snapshot, priority=priority)
-            if blocked or time.monotonic() - snapshot.checked_at < self.FRESH_SECONDS:
+            if blocked or stamp() - snapshot.checked_at < self.FRESH_SECONDS:
                 return True
             # Complete cached content first, then validate it once in a helper.
             request.payload = {**payload, "revalidate": True}
@@ -2698,7 +2699,7 @@ class FolderCache(QObject):
             self.service.reschedule()
             return True
         if operation == "invalidate":
-            self._cleared_at[path] = time.monotonic()
+            self._cleared_at[path] = stamp()
             self._cleared_at.move_to_end(path)
             while len(self._cleared_at) > self.MAX_SNAPSHOTS:
                 self._cleared_at.popitem(last=False)
@@ -3064,7 +3065,7 @@ class FolderCache(QObject):
         if snapshot and live:
             snapshot.status = {**snapshot.status, **status,
                                "details": bool(snapshot.status.get("details")) or not status["has_dirs"]}
-            snapshot.checked_at = time.monotonic()
+            snapshot.checked_at = stamp()
             self.snapshotChanged.emit(path)
         elif (snapshot and not snapshot.status.get("signature")
                 and snapshot.status.get("txy") == status["txy"] and snapshot.status.get("raw") == status["raw"]):
@@ -3081,7 +3082,7 @@ class FolderCache(QObject):
             snapshot.status = {**snapshot.status, **status,
                                "details": bool(snapshot.status.get("details")) or not status["has_dirs"]}
             if not status["has_dirs"]:
-                snapshot.checked_at = time.monotonic()
+                snapshot.checked_at = stamp()
             self.snapshotChanged.emit(path)
 
     def _cancel_replays(self, path: str) -> None:
@@ -3157,7 +3158,7 @@ class FolderCache(QObject):
         payload = {**payload, "save": True}
         if self._save_waits(path):
             if path not in self._deferred_saves:
-                self._deferred_since[path] = time.monotonic()  # (When it began waiting: the quit window.)
+                self._deferred_since[path] = stamp()  # (When it began waiting: the quit window.)
             self._deferred_saves[path] = (owner, payload)
             self.quitSavesChanged.emit()
             return True
@@ -3259,7 +3260,7 @@ class FolderCache(QObject):
                                    priority=True, timeout=MARK_FLUSH_TIMEOUT):
             return False
         self.txy_unmarked.clear()
-        self._mark_flush, self._mark_flush_started = owner, time.monotonic()
+        self._mark_flush, self._mark_flush_started = owner, stamp()
         self.quitSavesChanged.emit()
         return True
 
@@ -3316,7 +3317,7 @@ class FolderCache(QObject):
             self._schedule_marks()
 
     def quit_save_started(self, entry: str) -> float | None:
-        """When a ``quit_saves`` entry's work started (``time.monotonic()``): its earliest operation's
+        """When a ``quit_saves`` entry's work started (``stamp()``): its earliest operation's
         (``quit_entries``); None if none says."""
         starts = [save.started for save in self.quit_entries() if save.path == entry and save.started is not None]
         return min(starts) if starts else None
@@ -3532,7 +3533,7 @@ class FolderCache(QObject):
         if (not self._markers_wanted or self._root_verify_owner or not options or self.service.closed
                 or self.quitting):
             return
-        wait = self._markers_started + self.VERIFY_MIN_SECONDS - time.monotonic()
+        wait = self._markers_started + self.VERIFY_MIN_SECONDS - stamp()
         if wait > 0:
             if not self._markers_timer.isActive():
                 self._markers_timer.start(int(wait * 1000) + 1)
@@ -3541,7 +3542,7 @@ class FolderCache(QObject):
         self._root_verify_owner = uuid4().hex
         if self.service.submit(self._root_verify_owner, 0, options["directory"], "roots_verify", {"cache": options}):
             self._markers_wanted = False
-            self._markers_started = time.monotonic()
+            self._markers_started = stamp()
         else:
             self._root_verify_owner = ""
 
@@ -3602,7 +3603,7 @@ class FolderCache(QObject):
             logging.warning("Disk cache %s: queue full", action)
             return ""
         self._admin[owner] = action
-        self._started[owner] = time.monotonic()
+        self._started[owner] = stamp()
         if action == "adopt_result":
             # Make room for a waiting result: it saves the result, so quitting waits for it too.
             self._result_writes[owner] = str(waiting.get("path") or "") or RESULTS_SAVING
@@ -3657,7 +3658,7 @@ class FolderCache(QObject):
                                    {"cache": options, "lookup": lookup, "family": family,
                                     "verified_volumes": self.verified_volumes()}, priority=True):
             return False
-        self._result_ops[owner] = (self.key(path), time.monotonic(), lookup)
+        self._result_ops[owner] = (self.key(path), stamp(), lookup)
         return True
 
     def save_result(self, owner: str, path: str, packed: bytes, *, lookup: str, family: str, record: Any,
@@ -3673,7 +3674,7 @@ class FolderCache(QObject):
                                      "guard": guard, "label": label, "verified_volumes": self.verified_volumes()},
                                     blob=packed):
             return False
-        self._result_ops[owner] = (self.key(path), time.monotonic(), lookup)
+        self._result_ops[owner] = (self.key(path), stamp(), lookup)
         self._result_writes[owner] = self.key(path)
         self.quitSavesChanged.emit()
         return True
@@ -3688,7 +3689,7 @@ class FolderCache(QObject):
             if "next_deadline" in event:
                 # A save that replaced or refused a result retired its file; a waiting one expires.
                 self._schedule_sweep(event["next_deadline"])
-        path, started, _ = self._result_ops.get(producer.owner, ("", time.monotonic(), ""))
+        path, started, _ = self._result_ops.get(producer.owner, ("", stamp(), ""))
         if not in_use and event["kind"] in ("result_found", "result_missing", "result_saved", "result_pending"):
             # From a store the cache folder may not hold: what it found or saved may not be in the
             # store in use, and its guard means nothing there.
@@ -3717,7 +3718,7 @@ class FolderCache(QObject):
             # Doesn't fit the disk budget: asked (Make room or Discard) with the dataset saves.
             self.pending_results[str(event["pending_id"])] = {**event, "result": True, "reason": "over_budget",
                                                               "created_at": time.time()}
-            self._pending_result_added[str(event["pending_id"])] = time.monotonic()
+            self._pending_result_added[str(event["pending_id"])] = stamp()
             self.pendingSavesChanged.emit()
         while len(self._result_ops) > self.MAX_RESULT_OPS:
             self._result_ops.popitem(last=False)
@@ -3888,7 +3889,7 @@ class FolderCache(QObject):
         datasets in RAM stay loaded but are no longer marked as cached. Results read
         before the removal are ignored when they arrive (see ``_removed_since``).
         """
-        now = time.monotonic()
+        now = stamp()
         keys = None if paths is None else [self.key(path) for path in paths]
         for kind in kinds:
             if keys is None:
@@ -3979,7 +3980,7 @@ class FolderCache(QObject):
         gone = [path for path, entry in self.pending_saves.items() if entry.get("pending_id") in pending_ids]
         for path in gone:
             del self.pending_saves[path]
-            self._pending_changed[path] = time.monotonic()
+            self._pending_changed[path] = stamp()
         results = [pending_id for pending_id in self.pending_results if pending_id in pending_ids]
         for pending_id in results:
             del self.pending_results[pending_id]
@@ -3998,7 +3999,7 @@ class FolderCache(QObject):
             return False
         self._save_seq[path] = job_seq
         self.pending_saves[path] = dict(event)
-        self._pending_changed[path] = time.monotonic()
+        self._pending_changed[path] = stamp()
         self.pendingSavesChanged.emit()
         return True
 
@@ -4590,7 +4591,7 @@ class FolderCache(QObject):
                 if "results" in event:
                     self._note_result_counts({job.path: event["results"]}, job.created)
                 job.status = event
-                job.completed_scan = FolderSnapshot(tuple(job.entries), event, time.monotonic())
+                job.completed_scan = FolderSnapshot(tuple(job.entries), event, stamp())
                 return
             if job.payload.get("offline") and kind in ("done", "error", "cancelled"):
                 # A saved listing (``saved_list``): saved results only, so no snapshot is kept for
@@ -4618,7 +4619,7 @@ class FolderCache(QObject):
                 signature = job.status.get("signature")
                 if old and signature and old.status.get("signature") not in (None, "", signature):
                     self._folder_changed(job.path)
-                checked_at = time.monotonic() - max(0, time.time() - job.status.get("scanned_at", time.time()))
+                checked_at = stamp() - max(0, time.time() - job.status.get("scanned_at", time.time()))
                 # A late status check must not replace a newer refresh's names,
                 # including snapshots used by tabs opened after both jobs finish.
                 newer_listing = old is not None and old.listed_at > job.created
@@ -4712,7 +4713,7 @@ class FolderCache(QObject):
                     # When this data was last checked against its folder (a cached read isn't a check;
                     # nor is a Live save's listing older than the folder's).
                     if not job.behind_listing:
-                        event["checked_at"] = time.monotonic()
+                        event["checked_at"] = stamp()
                 if job.operation == "load" and job.clock.total_bytes:
                     # Only a load that read TXY files has a load time; a check
                     # answered from memory or the cache would show "took 0:00".
@@ -4775,7 +4776,7 @@ class FolderCache(QObject):
                 self.datasets[self.dataset_key(entry)] = entry
                 app_log.milestone("load_done", folder=job.path, shots=len(job.data),
                                   events=sum(len(array) for array in job.data.values()),
-                                  seconds=time.monotonic() - job.created,
+                                  seconds=stamp() - job.created,
                                   source="save" if job.payload.get("save_memory") else "cache"
                                   if job.operation == "cached" else "folder" if job.clock.total_bytes else "check",
                                   live=bool(job.payload.get("live") or job.payload.get("save_memory")))
@@ -4896,7 +4897,7 @@ class QuitSave:
     """One operation quitting waits for (``FolderCache.quit_entries``): its kind (``QUIT_*``), its folder
     (or ``PRESETS_SAVING``, ``TXY_LAST_USED``, ``RESULTS_SAVING``), its state ("reading", "writing",
     "waiting" for the folder's previous save or a read of presets, "held" for the store's identity
-    check, "converting") and when its work started (``time.monotonic()``; None: not known)."""
+    check, "converting") and when its work started (``stamp()``; None: not known)."""
     kind: str
     path: str
     state: str
