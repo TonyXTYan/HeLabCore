@@ -24,7 +24,7 @@ itself: you don't need a system Python, conda or admin rights.
 2. Clone HeLab and create its Python 3.13 environment:
 
     ```bash
-    git clone {repo_url}.git
+    git clone {repo_url}.git HeLabCore
     cd HeLabCore
     uv python install 3.13
     uv venv --seed --python 3.13 venv
