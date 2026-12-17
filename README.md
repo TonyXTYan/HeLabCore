@@ -28,8 +28,9 @@ needs its own profile, and the manual's [settings reference](docs/reference/sett
 
 ## Install
 
-These steps use [uv](https://docs.astral.sh/uv/), which installs Python 3.13 by itself, so you
-don't need a system Python, conda or admin rights.
+HeLab runs on Python 3.12, 3.13 and 3.14; CI tests all three on macOS, Windows and Linux, and the
+released app is built with 3.13. These steps use [uv](https://docs.astral.sh/uv/), which installs
+Python by itself, so you don't need a system Python, conda or admin rights.
 
 1. Install uv (once per computer), then open a **new** terminal so `uv` is on your `PATH`:
 
@@ -43,7 +44,7 @@ don't need a system Python, conda or admin rights.
     powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
     ```
 
-2. Clone this repository and create a Python 3.13 environment:
+2. Clone this repository and create a Python 3.13 environment (3.12 or 3.14 work the same way):
 
     ```bash
     git clone https://github.com/TonyXTYan/HeLabCore.git
@@ -80,7 +81,8 @@ don't need a system Python, conda or admin rights.
 
 Notes:
 
-- Without uv: with Python 3.13 already installed, `python3.13 -m venv venv` then
+- Without uv: with Python 3.12, 3.13 or 3.14 already installed, `python3.13 -m venv venv` (or that
+  version's `python3.x`) then
   `pip install -r requirements.lock -e .` works too.
 - On a shared lab PC, the bare `python` may be an old interpreter. Use the one in `venv`.
 - On Windows, start HeLab from the desktop rather than over SSH: an administrator's SSH session
@@ -90,8 +92,11 @@ Notes:
   them, with Python and MATLAB examples; `helab cache dump FILE.hlb` and
   `helab cache export FILE.hlb|--folder FOLDER --to npz|mat|csv` read them.
 - Updating dependencies: edit `requirements.txt`, then refresh the lock with
-  `uv pip compile requirements.txt --universal --python-version 3.13 --upgrade -o requirements.lock`
-  and commit both.
+  `uv pip compile requirements.txt --universal --python-version 3.12 --no-header --upgrade -o requirements.lock`
+  and commit both. `--python-version 3.12` is the oldest Python HeLab supports, so the one lock
+  serves 3.12, 3.13 and 3.14; a package that drops one of them fails this step rather than CI.
+  Keep `--no-header`: HeLab's in-app updater, up to 0.0.8, reads a `--python-version` in the lock's
+  header as the only Python the new version runs on, and would refuse to update on any other.
 
 ## Your own data
 

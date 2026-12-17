@@ -37,7 +37,7 @@ def age_folder(folder: Path, seconds: float = 60.0) -> None:
 
 def held(folder: Path, tmp_path: Path) -> list[list[int]]:
     """Load the folder as the app would before turning Live on: the shots it holds."""
-    output = tmp_path / f"load-{time.monotonic_ns()}"
+    output = tmp_path / f"load-{uuid.uuid4().hex}"
     output.mkdir()
     events: list[Any] = []
     load(str(folder), str(output), events.append)
@@ -46,7 +46,7 @@ def held(folder: Path, tmp_path: Path) -> list[list[int]]:
 
 
 def check(folder: Path, tmp_path: Path, memory: list[list[int]], **kwargs: Any) -> list[dict[str, Any]]:
-    output = tmp_path / f"live-{time.monotonic_ns()}"
+    output = tmp_path / f"live-{uuid.uuid4().hex}"
     output.mkdir()
     events: list[Any] = []
     live_check(str(folder), str(output), events.append, memory, **kwargs)
@@ -287,7 +287,7 @@ def test_an_older_held_shot_that_changes_still_stops_the_check(folder: Path, tmp
 
 
 def check_load(folder: Path, tmp_path: Path) -> list[dict[str, Any]]:
-    output = tmp_path / f"load-{time.monotonic_ns()}"
+    output = tmp_path / f"load-{uuid.uuid4().hex}"
     output.mkdir()
     events: list[Any] = []
     load(str(folder), str(output), events.append)
@@ -353,11 +353,11 @@ def save_from(folder: Path, tmp_path: Path, fingerprint: list[list[int]], arrays
     """Live's save (``save_held``) of data held as FolderCache sends it: the dataset's whole
     fingerprint, unreadable shots included, with arrays only for the shots read."""
     from helab.io_ops.save_held import save_held
-    held_dir = tmp_path / f"held-{time.monotonic_ns()}"
+    held_dir = tmp_path / f"held-{uuid.uuid4().hex}"
     held_dir.mkdir()
     for shot, array in arrays.items():
         np.save(held_dir / f"{shot}.npy", np.asarray(array, dtype=np.float64), allow_pickle=False)
-    output = tmp_path / f"save-{time.monotonic_ns()}"
+    output = tmp_path / f"save-{uuid.uuid4().hex}"
     output.mkdir()
     events: list[Any] = []
     save_held(str(folder), events.append, None, fingerprint, [], str(held_dir), output=str(output), **kwargs)

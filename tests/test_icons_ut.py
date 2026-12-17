@@ -8,7 +8,7 @@ from PyQt6.QtCore import QThreadPool, QCoreApplication
 from PyQt6.QtGui import QIcon
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
-from pytablericons import OutlineIcon
+from helab.resources.tabler_icons import OutlineIcon
 
 from helab.resources.icons import tablerIcon, StatusIcons, ToolIcons, IconsInitUtil
 

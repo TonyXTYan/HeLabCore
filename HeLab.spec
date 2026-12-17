@@ -79,6 +79,10 @@ a = Analysis(
     datas=[(str(ROOT / 'helab/resources/menu-right.svg'), 'helab/resources'),
            # The window's icon, which HelabMainWindow looks for beside the package (R-12).
            (str(ROOT / 'helab/resources/ai-icon.icns'), 'helab/resources'),
+           # The Tabler icons HeLab draws, with their licence (helab/resources/tabler_icons.py).
+           (str(ROOT / 'helab/resources/tabler/outline/*.svg'), 'helab/resources/tabler/outline'),
+           (str(ROOT / 'helab/resources/tabler/filled/*.svg'), 'helab/resources/tabler/filled'),
+           (str(ROOT / 'helab/resources/tabler/LICENSE'), 'helab/resources/tabler'),
            # The built-in detector profiles as JSON (A10.3; read by ``profile.builtin_files``).
            (str(ROOT / 'helab/convert/builtin_profiles/*.json'), 'helab/convert/builtin_profiles'),
            (str(metadata_path), 'helab')],

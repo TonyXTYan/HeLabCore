@@ -33,22 +33,25 @@ setup(
     cmdclass={"build_py": BuildPy},
     include_package_data=True,
     # The window's icon too (R-12; HeLab.spec bundles it for the packaged app).
-    package_data={"helab.resources": ["*.svg", "ai-icon.icns"], "helab": [BUILD_INFO_FILENAME],
+    package_data={"helab.resources": ["*.svg", "ai-icon.icns", "tabler/LICENSE", "tabler/outline/*.svg",
+                                        "tabler/filled/*.svg"], "helab": [BUILD_INFO_FILENAME],
                   "helab.convert": ["builtin_profiles/*.json"]},
     install_requires=[
         "PyQt6>=6.7.1",
-        "pytablericons>=1.0.1",
         "Pympler>=1.1",
         "packaging",
         # What helab imports at runtime; requirements.lock pins the tested versions, and
         # requirements.txt adds the development and build tools.
         "PyQt6-WebEngine",
+        "PyQt6-Charts",  # Window > Memory usage's pie chart (helab/views/MemoryUsageWindow.py).
         "blosc",
         "coloredlogs",
         "dash",
         "matplotlib",
         "numpy",
-        "pandas",
+        # pandas 3.1 raises on a TXY that ends in NUL bytes (an interrupted write) where 3.0 reads a NaN
+        # row, which HeLab drops and flags; under 3.1 the whole shot fails (tests/test_txy_files.py).
+        "pandas<3.1",
         "pillow",
         "plotly",
         "psutil",
@@ -64,11 +67,16 @@ setup(
     },
     classifiers=[
         "Programming Language :: Python :: 3",
+        "Programming Language :: Python :: 3 :: Only",
+        "Programming Language :: Python :: 3.12",
         "Programming Language :: Python :: 3.13",
+        "Programming Language :: Python :: 3.14",
         "License :: OSI Approved :: MIT License",
         "Operating System :: OS Independent",
     ],
-    # 3.13 is what CI requires to pass; 3.11 and 3.12 fail (sqlite3's setconfig is 3.12+, and more), and 3.14
-    # can't install every dependency yet. CI still runs those as experimental.
-    python_requires='>=3.13',
+    # CI tests 3.12, 3.13 and 3.14. The floor is 3.12: the cache code opens SQLite stores with
+    # sqlite3.Connection.setconfig (3.12+) so that reading one never checkpoints it; current NumPy (2.5)
+    # and SciPy (1.18) need 3.12 too. requirements.lock is compiled for 3.12 and up.
+    # The in-app updater refuses an update that needs a newer Python than the running one by this line.
+    python_requires='>=3.12',
 )

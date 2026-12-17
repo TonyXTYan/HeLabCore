@@ -37,7 +37,9 @@ repository. Read those IDs as labels; the text around them carries the decision.
 
 ## Setup and commands
 
-Python 3.13 is required (CI gates on it). Use uv, as in the README's "Install":
+Python 3.12, 3.13 and 3.14 are supported (`setup.py`: `>=3.12`; 3.12's `sqlite3.Connection.setconfig`
+is the floor). 3.13 is the default: the release is built with it. One `requirements.lock`, compiled
+for 3.12 (`--universal`), serves all three. Use uv, as in the README's "Install":
 
 ```bash
 uv python install 3.13
@@ -264,4 +266,4 @@ that needs Python uses `weakref.finalize` (`tests/test_destroyed_connections.py`
 | `helab/utils/app_log.py`, `gui_watchdog.py`, `events.py`, `dash_server.py` | logging, stall dumps, notifications, the Plotly server | [app-runtime-and-ui](.ai/architecture/app-runtime-and-ui.md), [plots-and-scripts](.ai/architecture/plots-and-scripts.md) |
 | `docs/`, `mkdocs.yml`; `helab/utils/user_manual.py` | the user manual (MkDocs Material, API reference by mkdocstrings); Help › User manual's targets | [release-and-ci](.ai/architecture/release-and-ci.md), [plots-and-scripts](.ai/architecture/plots-and-scripts.md), [app-runtime-and-ui](.ai/architecture/app-runtime-and-ui.md) |
 | `tests/conftest.py` | isolation: data guard, private store, settings, folders | [testing](.ai/architecture/testing.md) |
-| `.github/workflows/` | CI: 3.13 on macOS, Windows, Ubuntu; compat 3.11/3.12/3.14 on PRs | [release-and-ci](.ai/architecture/release-and-ci.md) |
+| `.github/workflows/` | CI: 3.13 on macOS, Windows, Ubuntu; 3.12 and 3.14 too on PRs (required) | [release-and-ci](.ai/architecture/release-and-ci.md) |

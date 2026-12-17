@@ -77,7 +77,7 @@ def run_helper(cache: FolderCache, path: str, tmp_path: Path,
     """``replay``'s first half: the queued request taken off the queue and run; its events, not delivered."""
     request = producer(cache, path, operation)
     payload = request.payload
-    output = tmp_path / f"artifacts-{time.monotonic_ns()}"
+    output = tmp_path / f"artifacts-{uuid.uuid4().hex}"
     output.mkdir()
     events: list[Any] = []
     try:
@@ -172,7 +172,7 @@ def checks(qtbot: QtBot, explorer: FolderExplorer, path: str, tmp_path: Path, co
 
 
 def cached_shots(path: str, tmp_path: Path) -> list[int]:
-    output = tmp_path / f"cached-{time.monotonic_ns()}"
+    output = tmp_path / f"cached-{uuid.uuid4().hex}"
     output.mkdir()
     events: list[Any] = []
     try:
@@ -481,7 +481,7 @@ def test_the_save_at_live_off_reads_a_recently_read_shot_again_and_saves_it(
     snapshot = cache.snapshot(path)
     assert snapshot is not None and snapshot.status["signature"] == dataset.signature
     assert cached_shots(path, tmp_path) == [1, 2, 3]
-    output = tmp_path / f"cached-{time.monotonic_ns()}"
+    output = tmp_path / f"cached-{uuid.uuid4().hex}"
     output.mkdir()
     found: list[Any] = []
     read_cached(path, str(output), found.append, store_options())
@@ -928,7 +928,7 @@ def run_helper_events(cache: FolderCache, path: str, tmp_path: Path) -> list[dic
     """The real helper's events for the queued load, not yet delivered."""
     request = producer(cache, path)
     payload = request.payload
-    output = tmp_path / f"artifacts-{time.monotonic_ns()}"
+    output = tmp_path / f"artifacts-{uuid.uuid4().hex}"
     output.mkdir()
     events: list[Any] = []
     load(path, str(output), events.append, payload.get("cache"), payload.get("memory"),

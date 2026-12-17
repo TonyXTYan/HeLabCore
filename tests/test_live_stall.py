@@ -11,6 +11,7 @@ import logging
 import os
 from pathlib import Path
 import time
+import uuid
 from typing import Any
 
 import pytest
@@ -41,7 +42,7 @@ def run_check(cache: FolderCache, path: str, tmp_path: Path) -> tuple[IORequest,
     payload = request.payload
     assert payload.get("live")
     txy = {**payload["txy"], "on_read": False}
-    output = tmp_path / f"artifacts-{time.monotonic_ns()}"
+    output = tmp_path / f"artifacts-{uuid.uuid4().hex}"
     output.mkdir()
     sent: list[Any] = []
     live_check(path, str(output), sent.append, memory=payload.get("memory"), known=payload.get("known"),

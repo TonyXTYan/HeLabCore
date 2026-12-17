@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import time
+import uuid
 from typing import Any
 
 import numpy as np
@@ -72,7 +73,7 @@ def test_a_file_with_longer_rows_or_text_is_unreadable(tmp_path: Path, content: 
 
 def loaded(folder: Path, tmp_path: Path) -> tuple[dict[int, np.ndarray[Any, Any]], dict[str, Any]]:
     """Load ``folder`` with no disk cache: each shot's events, and the ``loaded`` event."""
-    output = tmp_path / f"out-{time.monotonic_ns()}"
+    output = tmp_path / f"out-{uuid.uuid4().hex}"
     output.mkdir()
     events: list[Any] = []
     load(str(folder), str(output), events.append, {})

@@ -3,11 +3,10 @@ from enum import IntEnum, Enum
 # from functools import lru_cache
 from typing import Dict, List
 
-from PIL.ImageQt import ImageQt
 from PyQt6.QtCore import Qt, QRect
 from PyQt6.QtGui import QIcon, QPixmap, QImage, QPainter, QFont, QColor, QPen, QBrush
 from PyQt6.QtWidgets import QApplication, QStyle
-from pytablericons import TablerIcons, OutlineIcon, FilledIcon
+from helab.resources.tabler_icons import OutlineIcon, FilledIcon, render as render_tabler
 
 # from helab.utils.constants import helab_mono_font
 
@@ -28,8 +27,7 @@ def tablerIcon(icon: OutlineIcon | FilledIcon, color: str, size: int=128) -> QIc
     :type size: int
     :rtype: QIcon
     """
-    image = TablerIcons.load(icon, color=color)
-    pixmap = QPixmap.fromImage(ImageQt(image))
+    pixmap = QPixmap.fromImage(render_tabler(icon, color))
     pixmap = pixmap.scaled(size, size,
                            Qt.AspectRatioMode.KeepAspectRatio,
                            Qt.TransformationMode.SmoothTransformation)

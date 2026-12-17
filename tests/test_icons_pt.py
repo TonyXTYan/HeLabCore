@@ -6,7 +6,7 @@ import pytest
 from PyQt6.QtCore import QCoreApplication
 from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import QApplication
-from pytablericons import OutlineIcon
+from helab.resources.tabler_icons import OutlineIcon
 
 # sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 from helab.resources.icons import tablerIcon, StatusIcons, ToolIcons, IconsInitUtil

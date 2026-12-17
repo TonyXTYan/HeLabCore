@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import time
+import uuid
 from typing import Any
 
 import numpy as np
@@ -37,7 +38,7 @@ def options_for(tmp_path: Path) -> dict[str, Any]:
 
 
 def run_load(source: Path, tmp_path: Path, options: dict[str, Any] | None, **kwargs: Any) -> list[dict[str, Any]]:
-    output = tmp_path / f"artifacts-{time.monotonic_ns()}"
+    output = tmp_path / f"artifacts-{uuid.uuid4().hex}"
     output.mkdir()
     events: list[Any] = []
     load(str(source), str(output), events.append, options, **kwargs)
