@@ -29,6 +29,9 @@ FLAGGED = f"root://{A}/flagged"  # (The user's flags and constants are set on it
 RECORD: DatasetRecord = {"ram_bytes": 1, "rows": 1, "shots": 1, "fingerprint": [], "problematic": [], "info": {}}
 
 
+pytestmark = pytest.mark.usefixtures("v0_0_8_read_through")
+
+
 @pytest.fixture
 def switch_on(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """The ``store_v4`` row on in this test's own settings, read again by ``store_root``."""
