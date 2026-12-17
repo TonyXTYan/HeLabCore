@@ -287,6 +287,7 @@ def tree(folder: Path) -> dict[str, bytes]:
             if item.is_file() and not item.name.endswith(("-wal", "-shm"))}
 
 
+@pytest.mark.usefixtures("v0_0_8_read_through")
 def test_store_v3s_dataset_seeds_the_layers_on_use_and_stays_as_it_was(tmp_path: Path) -> None:
     source = data_folder(tmp_path)
     v3 = {"directory": str(tmp_path / "caches" / "store-v3")}

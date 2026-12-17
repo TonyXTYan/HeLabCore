@@ -110,7 +110,7 @@ release; tag pushes do not
 trigger releases. `python -m helab.release` validates/selects the version in CI.
 `python -m helab.release_draft` validates archives and resumes draft uploads; GitHub lists
 a draft under tag `untagged-<hash>`, so `get_release` also matches a draft by its name
-(`release_name`: "Automated Release <tag>"), and two such matches raise. Each archive needs a regular
+(`release_name`: "Automated Release <tag>"), and two such matches raise. Between writes, `_guard` reads the draft by its id (`get_release_by_id`, GET `releases/{id}`; a 404 or another tag's release is None), since the release list can lag behind a draft made a moment ago: HeLabCore's first push to `main` (2026-12-17, v0.0.8a1) made its draft, read the list about a second later, found nothing and stopped with an empty draft (inferred from the job's log). The list is still read and a second release of the tag still stops it. Each archive needs a regular
 `helab/_build_info.json` with the release's version and commit, built clean; a stamp stored as a
 symlink is followed and must lead to another stamp (the macOS zip keeps HeLab.app's links, and since
 the cython kernel ships, `Contents/Frameworks/helab/` links its data files to `Contents/Resources/`;

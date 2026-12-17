@@ -232,6 +232,7 @@ def validate_archive(name: str, path: Path, tag: str, commit: str) -> Fingerprin
 
 class ReleaseAPI(Protocol):
     def get_release(self, tag: str) -> Draft | None: ...
+    def get_release_by_id(self, release_id: int, tag: str) -> Draft | None: ...
     def verify_tag(self, tag: str, commit: str) -> None: ...
     def create(self, tag: str, commit: str, prerelease: bool, body: str) -> Draft: ...
     def save_body(self, release_id: int, body: str, prerelease: bool) -> None: ...
@@ -240,9 +241,18 @@ class ReleaseAPI(Protocol):
 
 
 def _guard(api: ReleaseAPI, tag: str, commit: str, release_id: int) -> Draft:
+    """The draft ``release_id``, still a draft of ``tag`` at ``commit``, and still the only release of ``tag``.
+
+    Read by its id, not from the release list: GitHub's list can leave out a draft made a moment ago, so a
+    list read right after ``create`` found nothing and stopped the release with an empty draft (v0.0.8a1 on
+    HeLabCore, 2026-12-17; inferred from its log, not reproduced). The list still catches a second release
+    of the tag, once it shows."""
     api.verify_tag(tag, commit)
-    release = api.get_release(tag)
+    release = api.get_release_by_id(release_id, tag)
     if release is None or release.id != release_id or not release.draft:
+        raise ValueError("Draft was replaced, removed or published; refusing to modify it")
+    listed = api.get_release(tag)
+    if listed is not None and listed.id != release_id:
         raise ValueError("Draft was replaced, removed or published; refusing to modify it")
     manifest = read_manifest(release.body)
     if manifest is not None and manifest.commit != commit:
@@ -281,6 +291,14 @@ def publish_draft(api: ReleaseAPI, tag: str, commit: str, prerelease: bool,
             raise ValueError(f"Uploaded {name} did not match its expected size/digest")
     if not release_complete(_guard(api, tag, commit, release.id), commit):
         raise ValueError("Draft upload remains incomplete")
+
+
+def _release_of(data: dict[str, object], tag: str) -> bool:
+    """Whether a release as GitHub lists it is ``tag``'s: by its tag, or a draft listed as "untagged-…" by its name."""
+    if data.get("tag_name") == tag:
+        return True
+    return (data.get("draft") is True and str(data.get("tag_name", "")).startswith("untagged-")
+            and data.get("name") == release_name(tag))
 
 
 class GitHubReleases:
@@ -335,16 +353,24 @@ class GitHubReleases:
         # is documented for published releases and must not be used as an absence test.
         # GitHub lists a draft under "untagged-<hash>" rather than its tag (v0.0.5a1 and
         # v0.0.6a1 stopped right after creating theirs), so a draft also matches by its name.
-        def ours(item: object) -> bool:
-            data = _object(item)
-            if data.get("tag_name") == tag:
-                return True
-            return (data.get("draft") is True and str(data.get("tag_name", "")).startswith("untagged-")
-                    and data.get("name") == release_name(tag))
-        matches = [item for item in self._pages(f"repos/{self.repository}/releases") if ours(item)]
+        matches = [item for item in self._pages(f"repos/{self.repository}/releases")
+                   if _release_of(_object(item), tag)]
         if len(matches) > 1:
             raise ValueError("Multiple releases use this tag; resolve them manually")
         return self._draft(matches[0]) if matches else None
+
+    def get_release_by_id(self, release_id: int, tag: str) -> Draft | None:
+        """Release ``release_id`` read directly (not from the list, which can lag behind a new draft), or None
+        when GitHub answers 404 or it is no longer a release of ``tag``. Any other failure is raised."""
+        try:
+            data = _object(self._request("GET", f"repos/{self.repository}/releases/{release_id}"))
+        except subprocess.CalledProcessError as exc:
+            if "HTTP 404" in (exc.stderr or ""):
+                return None
+            raise
+        if not _release_of(data, tag):
+            return None
+        return self._draft(data)
 
     def verify_tag(self, tag: str, commit: str) -> None:
         data = _object(self._request("GET", f"repos/{self.repository}/git/ref/tags/{quote(tag, safe='')}"))
