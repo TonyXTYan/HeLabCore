@@ -88,7 +88,8 @@ jobs:
           else
             pip install -r requirements.txt
           fi
-          pip install -e .
+          # setup.py asks for 3.13; the experimental 3.11, 3.12 and 3.14 runs install anyway to see what breaks.
+          pip install -e . --ignore-requires-python
 
       - name: Build and check the converter's cython backend
         shell: bash
@@ -203,7 +204,8 @@ jobs:
             grep -v -i -E "$optional" requirements.txt > "$RUNNER_TEMP/requirements-tests.txt"
           fi
           pip install -r "$RUNNER_TEMP/requirements-tests.txt"
-          pip install -e .
+          # setup.py asks for 3.13; the experimental 3.11, 3.12 and 3.14 runs install anyway to see what breaks.
+          pip install -e . --ignore-requires-python
           pip list | grep -i -E "$optional" && { echo "::error::a converter backend package is installed"; exit 1; } || true
 
       - name: Run Tests
@@ -222,6 +224,31 @@ jobs:
           # 41468043383). 20 min of a 30-min job on Windows, 12 of 20 elsewhere: setup and the steps
           # after take up to 2 min each, and a group's pytest takes about 10 min (Windows) or 6.
           pytest -n 4 --test-group "${{ matrix.group }}" --verbose -rR --cache-clear --cov=helab --cov-report=xml --cov-report=term --junitxml=junit.xml -o junit_family=legacy --reruns 5 --reruns-delay 5 --timeout=120 --timeout-method=thread --session-timeout=${{ inputs.os == 'windows' && 1200 || 720 }}
+
+      # The job log isn't always at hand (a private fork, an API that can't read Actions logs), so a failed
+      # run names its failing tests as annotations, which the checks page and the check-runs API show.
+      - name: Name the failing tests
+        if: failure() && hashFiles('junit.xml') != ''
+        shell: bash
+        run: |
+          python - <<'PY'
+          import xml.etree.ElementTree as ET
+          # The runner splits a command at its first "::" and a property list at "," and ":", so the test ID
+          # (which has "::" and, when parametrised, ",") is escaped as a property; the message escapes less.
+          def data(s):
+              return s.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+          def prop(s):
+              return data(s).replace(":", "%3A").replace(",", "%2C")
+          n = 0
+          for case in ET.parse("junit.xml").iter("testcase"):
+              for bad in list(case.iter("failure")) + list(case.iter("error")):
+                  msg = (bad.get("message") or "").replace("\n", " ")[:300]
+                  name = f"{case.get('classname')}::{case.get('name')}"
+                  print(f"::error title={prop(name)}::{data(msg)}")
+                  n += 1
+                  if n >= 40:
+                      raise SystemExit
+          PY
 
       # A~5 of Quick Fixes 9: each test job's junit.xml (every test's outcome, time and failure text) kept for a
       # week whatever the job's outcome, cancelled too: --session-timeout above has pytest write it before the

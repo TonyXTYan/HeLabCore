@@ -105,7 +105,8 @@ jobs:
           else
             pip install -r requirements.txt
           fi
-          pip install -e .
+          # setup.py asks for 3.13; the experimental 3.11, 3.12 and 3.14 runs install anyway to see what breaks.
+          pip install -e . --ignore-requires-python
 
       # The converter's compiled backend that ships (Q11.2: cython's kernel), built for this Python
       # so PyInstaller collects it (HeLab.spec), and checked against the reference. A recovery build
