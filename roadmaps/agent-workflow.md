@@ -29,7 +29,7 @@ his settings and cache, the packaged release, or each other.
   Maestri floor), clone or cloud environment, may **commit there freely**, and
   **pushes only at checkpoints** (when its work is done, after review fixes, or when a CI run
   is worth it; never with every commit, since each push runs the full CI matrix),
-  to `TonyXTYan/HeLab` only, never `HeBECANU`. Agent branches are never
+  to `TonyXTYan/HeLabCore` only, never `HeBECANU`. Agent branches are never
   deleted, locally or on GitHub.
 - **Quick Fixer** (added 2026-10-22): a worker for small, well-scoped jobs one
   at a time (flaky or crashing tests, CI failures, small bugs), several to a
@@ -209,7 +209,7 @@ app folder (caches, temps, locks, `cache-move.json`):
   variable (name to decide, e.g. `HELAB_PROFILE_DIR`) can set settings, caches,
   temps and app folder from one root, and the existing `HELAB_DIR_*` and
   `HELAB_APP_DIR_OVERRIDE` variables keep working.
-- **One settings factory.** **Done 2026-10-21** (TonyXTYan/HeLab#7): `app_settings()`
+- **One settings factory.** **Done 2026-10-21** (HeLab PR #7): `app_settings()`
   (`helab/utils/settings_store.py`) replaces the direct `QSettings(org, app)` calls
   in `main.py`, `constants.py`, `HelabMainWindow.py` and `SettingsDialog.py`, and
   `tests/test_settings_store.py` fails if anything else constructs the native store.
