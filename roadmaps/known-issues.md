@@ -163,6 +163,15 @@ How to use it:
   (77), `test_typing` (33), `test_store_v3_question` (15). New since v0.0.7: 3.11's Converter backends fail 3
   (`test_convert_helab`'s cache-move and WAL tests). Not looked into; the required 3.13 jobs were green with no
   RERUN.
+- [x] **Python 3.11 wasn't supported** (2026-12-16, HeLabCore). Two causes, both fixed 2026-12-16 (3.11 PR):
+  `sqlite3.Connection.setconfig` (3.12+), which stops a read checkpointing a WAL store on close, and NumPy 2.5 /
+  SciPy 1.18, which need 3.12. 3.11 reads stores with `mode=ro` instead (`helab/utils/sqlite_read.py`): tested on
+  3.11 with SQLite 3.45 and 3.53, a normal `query_only` connection closing last rewrote `records.sqlite` and
+  deleted the `-wal`, `mode=ro` left both byte for byte, and `immutable=1` missed committed WAL rows
+  (`tests/test_sqlite_read.py` keeps the check, the 3.11 path on every Python). `legacy_store` drops its
+  `mode=rw` fallback on 3.11, so a WAL store-v3 without its `-shm` in a read-only folder isn't read there. The lock
+  pins NumPy 2.4.6, SciPy 1.17.1 and contourpy 1.3.3 (their last 3.11 releases) for 3.11 alone; every 3.12+ pin
+  is as before. Before: 60 failures on 3.11, about 50 of them `setconfig`.
 - [x] **pandas was held below 3.1** (2026-12-16, HeLabCore Python range PR). pandas 3.1.2's `read_csv` raises
   `ValueError: could not convert string to float: '\x00\x00\x00\x00'` on a TXY with NUL bytes in it (an
   interrupted write), so the whole shot failed. pandas 3.0.6 was worse in one case: it cut a field at its first NUL,

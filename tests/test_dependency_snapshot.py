@@ -31,6 +31,29 @@ def test_the_lock_s_pins_with_markers_and_direct_ones_marked() -> None:
                               "pyqt6-sip": ("13.10.2", True), "pywin32": ("312", False)}
 
 
+FORKED = """\
+numpy==2.4.6 ; python_full_version < '3.12'
+    # via
+    #   -r requirements.txt
+    #   scipy
+numpy==2.5.4 ; python_full_version >= '3.12'
+    # via
+    #   -r requirements.txt
+    #   scipy
+tomli==2.5.0 ; python_full_version <= '3.11'
+    # via coverage
+"""
+
+
+def test_a_package_pinned_apart_for_some_pythons_is_there_at_each_version() -> None:
+    """Both NumPys are installed somewhere, so Dependabot hears of both."""
+    assert locked(FORKED) == {"numpy@2.4.6": ("2.4.6", True), "numpy@2.5.4": ("2.5.4", True),
+                              "tomli": ("2.5.0", False)}
+    resolved = snapshot(FORKED, "a" * 40, "refs/heads/main", "7", "o/r", "2026-12-16T00:00:00+00:00")
+    urls = {entry["package_url"] for entry in resolved["manifests"][LOCK]["resolved"].values()}
+    assert urls == {"pkg:pypi/numpy@2.4.6", "pkg:pypi/numpy@2.5.4", "pkg:pypi/tomli@2.5.0"}
+
+
 def test_the_snapshot_names_each_package_by_its_purl() -> None:
     body = snapshot(SAMPLE, "a" * 40, "refs/heads/main", "7", "owner/repo", "2026-10-28T00:00:00+00:00")
     assert body["job"] == {"correlator": CORRELATOR, "id": "7"} and body["sha"] == "a" * 40
@@ -44,7 +67,8 @@ def test_the_real_lock_parses_with_every_requirement_direct() -> None:
     text = (ROOT / LOCK).read_text(encoding="utf-8")
     packages = locked(text)
     assert len(packages) == sum(1 for line in text.splitlines() if line[:1].isalnum() and "==" in line)
-    # Each requirement's name, without its version limit or markers ("pandas<3.1" is pandas).
+    # Each requirement's name, without its version limit or markers ("pandas<3.1" is pandas); a
+    # package pinned for 3.11 apart ("numpy@2.4.6") counts as its name.
     wanted = {re.split(r"[;<>=!~\[ ]", line.strip(), maxsplit=1)[0].lower().replace("_", "-")
               for line in (ROOT / "requirements.txt").read_text().splitlines() if line.strip() and not line.startswith("#")}
-    assert {name for name, (_, direct) in packages.items() if direct} == wanted
+    assert {name.split("@")[0] for name, (_, direct) in packages.items() if direct} == wanted

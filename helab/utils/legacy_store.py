@@ -8,7 +8,8 @@ import of the user's own state into v4 (Q22.4), Keep's read-through of records a
 It opens ``records.sqlite`` with ``mode=ro``, or, where that fails (a WAL database without its
 ``-shm`` where the folder isn't writable, an older SQLite), with a normal connection under
 ``PRAGMA query_only``. Either way ``SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE`` is set, so closing never
-checkpoints the WAL into ``records.sqlite``; SQLite may still make its own ``-wal``/``-shm`` beside
+checkpoints the WAL into ``records.sqlite``. Python 3.11 can't set it, so there only ``mode=ro`` is
+tried, which can't checkpoint (``utils/sqlite_read``); SQLite may still make its own ``-wal``/``-shm`` beside
 it, which the v3-unchanged check allows. An older HeLab may still be writing v3 (WAL readers don't
 block it).
 
@@ -21,6 +22,8 @@ import os
 import pathlib
 import sqlite3
 from typing import Any, Sequence
+
+from helab.utils.sqlite_read import CAN_SKIP_CHECKPOINT, skip_checkpoint_on_close
 
 DIRNAME = "store-v3"
 LAYOUT = 3
@@ -66,7 +69,8 @@ class LegacyStore:
     def _open(self) -> sqlite3.Connection:
         uri = pathlib.Path(os.path.abspath(self.database)).as_uri()
         failure: sqlite3.Error | None = None
-        for read_only in (True, False):
+        # The normal connection is safe only where it can be told not to checkpoint (3.12 and later).
+        for read_only in (True, False) if CAN_SKIP_CHECKPOINT else (True,):
             conn: sqlite3.Connection | None = None
             try:
                 if read_only:
@@ -74,7 +78,7 @@ class LegacyStore:
                 else:
                     # (``mode=rw``: never ``rwc``, so a file gone meanwhile isn't made again.)
                     conn = sqlite3.connect(f"{uri}?mode=rw", uri=True, timeout=BUSY_SECONDS, isolation_level=None)
-                conn.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
+                skip_checkpoint_on_close(conn)
                 conn.execute("PRAGMA query_only = 1")
                 conn.execute("SELECT count(*) FROM sqlite_master").fetchone()
                 return conn

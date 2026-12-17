@@ -70,10 +70,11 @@ release or force-move a tag. See `roadmaps/app-versioning.md`.
 macOS, Windows and Ubuntu for every branch push and PR to `main`. A push to a
 branch with an open PR to `main` runs only the detection job, since the PR's own
 run tests the same commit (if the PR lookup fails, everything runs). The other
-supported Pythons, 3.12 and 3.14, run the same tests only on PRs to `main` and are
+supported Pythons, 3.11, 3.12 and 3.14, run the same tests only on PRs to `main` and are
 required there (their builds stay soft: the release ships 3.13). Every job installs
-the one `requirements.lock`, compiled for Python 3.12 and up, so a failure on one
-Python is that Python's, not a newer dependency's. A new push to a PR cancels its
+the one `requirements.lock`, compiled for Python 3.11 and up, so a failure on one
+Python is that Python's, not a newer dependency's (3.11 alone gets older NumPy, SciPy
+and contourpy, their last 3.11 releases). A new push to a PR cancels its
 previous run (`concurrency` in `dev-cicd.yml`); branch pushes are never cancelled. `ci-test.yml` has two independent jobs per OS and Python (converter stage 4,
 2026-10-29): "Converter backends" (20 min) builds and requires cython (`native/build.py --ci`,
 `HELAB_REQUIRE_BACKENDS=cython`) and runs the converter tests that use a backend, listed by hand

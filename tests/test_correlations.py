@@ -77,7 +77,7 @@ def pair_shots(seed: int, shots: int = 30, pairs: int = 150, background: int = 1
 
     def sphere(n: int) -> Array:
         u = rng.normal(size=(n, 3))
-        return 0.3 * u / np.linalg.norm(u, axis=1, keepdims=True)
+        return np.asarray(0.3 * u / np.linalg.norm(u, axis=1, keepdims=True), dtype=np.float64)
     result = []
     centre = np.asarray(origin)
     for shot in range(shots):

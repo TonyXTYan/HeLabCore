@@ -154,7 +154,7 @@ jobs:
       build-ref: ${{ needs.get-version.outputs.build_ref }}
       build-branch: ${{ needs.get-version.outputs.build_branch }}
 
-  # The other supported Pythons (setup.py: 3.12 to 3.14), required like 3.13 but run only for PRs
+  # The other supported Pythons (setup.py: 3.11 to 3.14), required like 3.13 but run only for PRs
   # into main, which is how changes reach main: a push run records them as skipped. Same lock, so a
   # failure here is the Python version's, not a dependency's.
   compatibility-tests:
@@ -165,7 +165,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos, windows, ubuntu]
-        python3-version: ['12', '14']
+        python3-version: ['11', '12', '14']
     uses: ./.github/workflows/ci-test.yml
     with:
       os: ${{ matrix.os }}
@@ -185,7 +185,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos, windows, ubuntu]
-        python3-version: ['12', '14']
+        python3-version: ['11', '12', '14']
     uses: ./.github/workflows/ci-build.yml
     with:
       os: ${{ matrix.os }}
