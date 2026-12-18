@@ -127,10 +127,11 @@ count, so a lab sharing one address stays well below that.
 
 A pip install, with HeLab closed: install the release you want again (as above), into the same venv.
 
-From a checkout, with HeLab closed:
+From a checkout, with HeLab closed, fetch and check out the released tag. This example assumes
+`v0.0.10a1` has been published and `origin` points to HeLabCore. Substitute the remote and release tag you want:
 
 ```bash
-git fetch origin                   # or the remote that names TonyXTYan/HeLabCore
-git checkout v0.0.9                # a release; or: git merge --ff-only origin/dev/v0.0.9
+git fetch origin tag v0.0.10a1
+git checkout --detach v0.0.10a1
 uv pip install -r requirements.lock -e .   # only if requirements.lock changed
 ```
