@@ -55,6 +55,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -871,6 +872,21 @@ def inspect_venv(job: Job, folder: Path) -> dict[str, Any]:
     return found
 
 
+def remove_tree(path: Path) -> None:
+    """Delete ``path`` and all it holds, read-only files too (git writes its objects read-only, which Windows won't
+    delete as they are); never raises, as ``shutil.rmtree(..., ignore_errors=True)`` doesn't."""
+    def writable(function: Any, name: str, _: Any) -> None:
+        os.chmod(name, stat.S_IWRITE)
+        function(name)
+    try:
+        if sys.version_info >= (3, 12):
+            shutil.rmtree(path, onexc=writable)
+        else:
+            shutil.rmtree(path, onerror=writable)
+    except OSError:
+        pass
+
+
 def source_url(job: Job) -> str:
     """Where a pip install comes from: the chosen known repo on GitHub, as the lab pack names it."""
     return f"https://github.com/{job.repository}"
@@ -887,7 +903,7 @@ def fetch_pip(job: Job, log: Log) -> str:
     if not TAG.fullmatch(job.tag):
         raise Refused(f"{job.tag!r} isn't a release tag.")
     source = pip_source(job)
-    shutil.rmtree(source, ignore_errors=True)
+    remove_tree(source)
     job.updates.mkdir(parents=True, exist_ok=True)
     git(job, "init", "-q", "--bare", str(source), where=job.updates)
     log(f"Fetching {job.tag} and main from {source_url(job)}")
@@ -1306,7 +1322,7 @@ def update(job: Job, log: Log) -> int:
         code, start_previous = _update(job, log, lock)
     finally:
         lock.release()
-        shutil.rmtree(pip_source(job), ignore_errors=True)  # (A pip update's own fetch; nothing else has it.)
+        remove_tree(pip_source(job))  # (A pip update's own fetch; nothing else has it.)
     if start_previous:
         relaunch(job, None, log)
     return code
@@ -1459,7 +1475,7 @@ def check(job: Job, log: Log) -> dict[str, Any]:
     except (OSError, subprocess.SubprocessError) as failed:
         found = Plan(refusals=[f"The check failed: {failed}"])
     finally:
-        shutil.rmtree(pip_source(job), ignore_errors=True)
+        remove_tree(pip_source(job))
     changes_only = bool(found.refusals) and all(r.startswith("This checkout has changes") for r in found.refusals)
     return {"ok": not found.refusals, "refusals": found.refusals, "steps": found.steps, "target": found.target,
             "previous": found.previous, "rebuild": found.rebuild, "stashable": changes_only,

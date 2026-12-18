@@ -260,7 +260,7 @@ def test_restore_refuses_when_the_venv_changed_since(lab: PipLab) -> None:
 
 def test_another_repos_release_is_refused(lab: PipLab) -> None:
     target = lab.publish("0.0.2", tag=True)
-    plan = lab.dry_run(target=target, repository="HeBECANU/HeLab")
+    plan = lab.dry_run(target=target, repository="someone/HeLabCore")
     assert not plan["ok"] and "installed from TonyXTYan/HeLabCore" in " ".join(plan["refusals"])
 
 

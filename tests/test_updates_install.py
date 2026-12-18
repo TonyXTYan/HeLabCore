@@ -25,7 +25,7 @@ PIPPED = BuildInfo(version="0.0.9a1", commit=SHA, branch="master", built_at="202
 @pytest.mark.parametrize(("data", "expected"), [
     (DIRECT, ("TonyXTYan/HeLabCore", "v0.0.9a1", SHA)),
     ({**DIRECT, "url": "https://github.com/tonyxtyan/helabcore.git"}, ("TonyXTYan/HeLabCore", "v0.0.9a1", SHA)),
-    ({**DIRECT, "url": "https://github.com/HeBECANU/HeLab"}, ("HeBECANU/HeLab", "v0.0.9a1", SHA)),
+    ({**DIRECT, "url": "https://github.com/HeBECANU/HeLab"}, None),  # (No longer a source.)
     ({**DIRECT, "url": "https://github.com/someone/HeLabCore"}, None),  # (Not a known repo.)
     ({**DIRECT, "url": "https://gitlab.com/TonyXTYan/HeLabCore"}, None),
     ({**DIRECT, "url": "git@github.com:TonyXTYan/HeLabCore"}, None),
@@ -77,10 +77,10 @@ def test_no_direct_url_or_no_distribution_is_no_pip_install(tmp_path: Path, monk
 
 
 def test_a_pip_install_can_update_follows_its_repo_and_releases(monkeypatch: pytest.MonkeyPatch) -> None:
-    pipped = install.PipInstall("HeBECANU/HeLab", "v0.0.9a1", SHA, "0.0.9a1", sys.prefix)
+    pipped = install.PipInstall("TonyXTYan/HeLabCore", "v0.0.9a1", SHA, "0.0.9a1", sys.prefix)
     monkeypatch.setattr(install, "pip_install", lambda: pipped)
     assert update_settings.install_kind(PIPPED) == install.PIP and update_settings.can_update(PIPPED)
-    assert update_settings.default_repository(PIPPED) == "HeBECANU/HeLab"
+    assert update_settings.default_repository(PIPPED) == "TonyXTYan/HeLabCore"
     assert update_settings.default_mode(PIPPED) == RELEASES
     monkeypatch.setattr(install, "pip_install", lambda: None)
     assert update_settings.install_kind(PIPPED) == "" and not update_settings.can_update(PIPPED)

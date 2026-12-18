@@ -335,8 +335,9 @@ def tidy(app_dir: str, now: float | None = None) -> list[str]:
     for path in folder.glob("source-*.git"):  # (A pip update's fetch of its tag, left by a killed updater.)
         try:
             if path.is_dir() and not path.is_symlink() and now - path.stat().st_mtime > TIDY_AGE_S:
-                shutil.rmtree(path, ignore_errors=True)
-                removed.append(path.name)
+                updater.remove_tree(path)
+                if not path.exists():
+                    removed.append(path.name)
         except OSError:
             pass
     logs = sorted(folder.glob("update-*.log"), key=lambda path: path.stat().st_mtime, reverse=True)
