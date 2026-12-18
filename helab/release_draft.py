@@ -238,6 +238,8 @@ class ReleaseAPI(Protocol):
     def save_body(self, release_id: int, body: str, prerelease: bool) -> None: ...
     def delete_asset(self, asset_id: int) -> None: ...
     def upload(self, release_id: int, name: str, path: Path) -> None: ...
+    def release_tag(self, release_id: int) -> str: ...
+    def set_tag(self, release_id: int, tag: str, commit: str) -> None: ...
 
 
 def _guard(api: ReleaseAPI, tag: str, commit: str, release_id: int) -> Draft:
@@ -291,6 +293,26 @@ def publish_draft(api: ReleaseAPI, tag: str, commit: str, prerelease: bool,
             raise ValueError(f"Uploaded {name} did not match its expected size/digest")
     if not release_complete(_guard(api, tag, commit, release.id), commit):
         raise ValueError("Draft upload remains incomplete")
+    settle_tag(api, tag, commit, release.id)
+
+
+def settle_tag(api: ReleaseAPI, tag: str, commit: str, release_id: int) -> None:
+    """Leave the finished draft on ``tag``, so publishing it releases ``tag``.
+
+    GitHub can keep a draft as "untagged-<hash>" rather than on its tag. Published like that, GitHub makes a new
+    tag of that name at the target commit and the release is on it: v0.0.9a1 (HeLabCore, published 2026-12-18)
+    became a release of tag ``untagged-64c267f920f907c1d5be``, so the update check (``parse_releases`` reads
+    tags as versions) skipped it and no manual was deployed. Read by its id, the draft is put back on ``tag``
+    once; if it still isn't, the job stops before anyone publishes it."""
+    current = api.release_tag(release_id)
+    if current == tag:
+        return
+    print(f"::warning::The draft is on tag {current!r}, not {tag}; putting it back on {tag}.", file=sys.stderr)
+    api.set_tag(release_id, tag, commit)
+    current = api.release_tag(release_id)
+    if current != tag:
+        raise ValueError(f"The draft stayed on tag {current!r}, not {tag}: before publishing it, edit the release "
+                         f"on GitHub and choose the existing tag {tag}")
 
 
 def _release_of(data: dict[str, object], tag: str) -> bool:
@@ -416,6 +438,14 @@ class GitHubReleases:
 
     def delete_asset(self, asset_id: int) -> None:
         self._request("DELETE", f"repos/{self.repository}/releases/assets/{asset_id}")
+
+    def release_tag(self, release_id: int) -> str:
+        """The tag release ``release_id`` is on, as GitHub reads it by its id."""
+        return _string(_object(self._request("GET", f"repos/{self.repository}/releases/{release_id}")).get("tag_name"))
+
+    def set_tag(self, release_id: int, tag: str, commit: str) -> None:
+        self._request("PATCH", f"repos/{self.repository}/releases/{release_id}",
+                      {"tag_name": tag, "target_commitish": commit})
 
     def upload(self, release_id: int, name: str, path: Path) -> None:
         endpoint = f"https://uploads.github.com/repos/{self.repository}/releases/{release_id}/assets?name={quote(name, safe='')}"

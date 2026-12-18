@@ -23,8 +23,24 @@ def _on_block(text: str) -> list[str]:
 
 
 def test_the_site_is_published_only_when_a_release_is_published() -> None:
+    """Published, or by hand for a published release's tag (no push, PR or schedule)."""
     text = (WORKFLOWS / "docs-site.yml").read_text(encoding="utf-8")
-    assert _on_block(text) == ["release:", "types: [published]"]
+    block = _on_block(text)
+    assert block[:3] == ["release:", "types: [published]", "workflow_dispatch:"]
+    assert all(not line.startswith(("push", "pull_request", "schedule")) for line in block)
+    assert "RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}" in text
+    assert "ref: refs/tags/${{ env.RELEASE_TAG }}" in text and text.count("inputs.tag") == 1
+
+
+def test_a_release_not_on_a_version_tag_or_a_hand_run_for_a_draft_stops() -> None:
+    """v0.0.9a1 was published on GitHub's stray "untagged-…" tag (2026-12-18): such a release stops with how to
+    fix it, and a hand run deploys only a published release's tag."""
+    text = (WORKFLOWS / "docs-site.yml").read_text(encoding="utf-8")
+    steps = text.split("- name: ")[1:]
+    assert steps[0].startswith("Check the release's tag") and steps[1].startswith("Checkout")
+    check = steps[0]
+    assert '"$RELEASE_TAG" =~ ^v[0-9]+' in check and "choose its version tag" in check
+    assert 'gh release view "$RELEASE_TAG"' in check and '"$draft" != "false"' in check
     assert "docs/publish/site_versions.py" in text and "${{ github.repository }}" in text and "TonyXTYan" not in text
 
 
@@ -41,7 +57,7 @@ def test_a_release_of_a_commit_without_the_manual_skips() -> None:
     text = (WORKFLOWS / "docs-site.yml").read_text(encoding="utf-8")
     assert "[ -f mkdocs.yml ] && [ -f requirements-docs.lock ]" in text
     steps = text.split("- name: ")[1:]
-    after_check = [step for step in steps if not step.startswith(("Checkout", "Check this commit"))]
+    after_check = [step for step in steps if not step.startswith(("Checkout", "Check this commit", "Check the release's tag"))]
     assert after_check and all("if: steps.manual.outputs.present == 'true'" in step for step in after_check)
 
 
