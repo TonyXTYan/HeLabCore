@@ -238,7 +238,7 @@ class ReleaseAPI(Protocol):
     def save_body(self, release_id: int, body: str, prerelease: bool) -> None: ...
     def delete_asset(self, asset_id: int) -> None: ...
     def upload(self, release_id: int, name: str, path: Path) -> None: ...
-    def release_tag(self, release_id: int) -> str: ...
+    def release_tag(self, release_id: int) -> str: ...  # Raises once the release is published.
     def set_tag(self, release_id: int, tag: str, commit: str) -> None: ...
 
 
@@ -303,7 +303,8 @@ def settle_tag(api: ReleaseAPI, tag: str, commit: str, release_id: int) -> None:
     tag of that name at the target commit and the release is on it: v0.0.9a1 (HeLabCore, published 2026-12-18)
     became a release of tag ``untagged-64c267f920f907c1d5be``, so the update check (``parse_releases`` reads
     tags as versions) skipped it and no manual was deployed. Read by its id, the draft is put back on ``tag``
-    once; if it still isn't, the job stops before anyone publishes it."""
+    once; if it still isn't, the job stops before anyone publishes it. Each read refuses a release published
+    meanwhile, so a published release's tag is never changed."""
     current = api.release_tag(release_id)
     if current == tag:
         return
@@ -440,8 +441,11 @@ class GitHubReleases:
         self._request("DELETE", f"repos/{self.repository}/releases/assets/{asset_id}")
 
     def release_tag(self, release_id: int) -> str:
-        """The tag release ``release_id`` is on, as GitHub reads it by its id."""
-        return _string(_object(self._request("GET", f"repos/{self.repository}/releases/{release_id}")).get("tag_name"))
+        """The tag draft ``release_id`` is on, as GitHub reads it by its id; raises once it is published."""
+        data = _object(self._request("GET", f"repos/{self.repository}/releases/{release_id}"))
+        if data.get("draft") is not True:
+            raise ValueError("Draft was published; refusing to change its tag")
+        return _string(data.get("tag_name"))
 
     def set_tag(self, release_id: int, tag: str, commit: str) -> None:
         self._request("PATCH", f"repos/{self.repository}/releases/{release_id}",

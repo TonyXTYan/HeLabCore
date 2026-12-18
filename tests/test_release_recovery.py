@@ -91,6 +91,8 @@ class MemoryReleases:
 
     def release_tag(self, release_id: int) -> str:
         assert self.release is not None and self.release.id == release_id
+        if not self.release.draft:
+            raise ValueError("Draft was published; refusing to change its tag")
         return self.tag_name
 
     def set_tag(self, release_id: int, tag: str, commit: str) -> None:
@@ -789,13 +791,31 @@ def test_a_published_release_is_never_moved_to_another_tag(tmp_path: Path) -> No
 def test_the_api_reads_and_sets_a_releases_tag_by_its_id(monkeypatch: pytest.MonkeyPatch) -> None:
     api = GitHubReleases("owner/repo")
     calls: list[tuple[str, str, object]] = []
+    draft = True
 
     def request(method: str, endpoint: str, payload: dict[str, object] | None = None,
                 file: Path | None = None) -> object:
         calls.append((method, endpoint, payload))
-        return {"tag_name": "untagged-1", "id": 7} if method == "GET" else {}
+        return {"tag_name": "untagged-1", "id": 7, "draft": draft} if method == "GET" else {}
     monkeypatch.setattr(api, "_request", request)
     assert api.release_tag(7) == "untagged-1"
     api.set_tag(7, TAG, SHA)
     assert calls == [("GET", "repos/owner/repo/releases/7", None),
                      ("PATCH", "repos/owner/repo/releases/7", {"tag_name": TAG, "target_commitish": SHA})]
+    draft = False
+    with pytest.raises(ValueError, match="published"):
+        api.release_tag(7)
+
+
+def test_a_draft_published_just_before_its_tag_is_settled_is_left_alone(tmp_path: Path) -> None:
+    """Published between the last upload's check and the tag read: its tag is not changed."""
+    class PublishedAtTheEnd(MemoryReleases):
+        def release_tag(self, release_id: int) -> str:
+            assert self.release is not None
+            self.release = replace(self.release, draft=False)
+            return super().release_tag(release_id)
+    api = PublishedAtTheEnd()
+    api.tag_name = "untagged-64c267f920f907c1d5be"
+    with pytest.raises(ValueError, match="published"):
+        publish_draft(api, TAG, SHA, True, archives(tmp_path), "Notes")
+    assert api.tag_sets == 0
