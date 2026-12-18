@@ -5,6 +5,9 @@ on:
     branches: "**"
   pull_request:
     branches: [main]
+  # By hand (Actions › CI CD › Run workflow, any branch; Tony 2026-12-18): every test and build, the
+  # compatibility Pythons included, as a pull request's run does. It never tags or makes a release.
+  workflow_dispatch:
 
 # A new push to a pull request cancels the run it replaces; pushes to branches (main's releases
 # included) are never cancelled. Each push run has a group of its own (its run id): a group holds
@@ -155,8 +158,8 @@ jobs:
       build-branch: ${{ needs.get-version.outputs.build_branch }}
 
   # The other supported Pythons (setup.py: 3.11 to 3.14), required like 3.13 but run only for PRs
-  # into main, which is how changes reach main: a push run records them as skipped. Same lock, so a
-  # failure here is the Python version's, not a dependency's.
+  # into main, which is how changes reach main, and for a run by hand: a push run records them as
+  # skipped. Same lock, so a failure here is the Python version's, not a dependency's.
   compatibility-tests:
     name: ${{ matrix.os }} + py3.${{ matrix.python3-version }}
     needs: get-version
@@ -170,7 +173,7 @@ jobs:
     with:
       os: ${{ matrix.os }}
       python-minor: ${{ matrix.python3-version }}
-      enabled: ${{ github.event_name == 'pull_request' }}
+      enabled: ${{ github.event_name != 'push' }}
     secrets:
       CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
@@ -190,7 +193,7 @@ jobs:
     with:
       os: ${{ matrix.os }}
       python-minor: ${{ matrix.python3-version }}
-      enabled: ${{ github.event_name == 'pull_request' }}
+      enabled: ${{ github.event_name != 'push' }}
       experimental: true
       build-sha: ${{ needs.get-version.outputs.build_sha }}
       build-ref: ${{ needs.get-version.outputs.build_ref }}
@@ -199,10 +202,12 @@ jobs:
   release:
     name: Tag tested main commit and create draft release
     needs: [get-version, required-tests, required-builds, compatibility-tests, compatibility-builds]
-    # Compatibility jobs are skipped on pushes and remain non-blocking.
+    # Only a push releases (never a PR or a run by hand). Compatibility jobs are skipped on pushes
+    # and remain non-blocking.
     # An explicit status check lets skipped dependencies reach this gate.
     if: >-
       !cancelled() &&
+      github.event_name == 'push' &&
       needs.get-version.result == 'success' &&
       needs.required-tests.result == 'success' &&
       needs.required-builds.result == 'success' &&

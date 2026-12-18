@@ -819,3 +819,15 @@ def test_a_draft_published_just_before_its_tag_is_settled_is_left_alone(tmp_path
     with pytest.raises(ValueError, match="published"):
         publish_draft(api, TAG, SHA, True, archives(tmp_path), "Notes")
     assert api.tag_sets == 0
+
+
+def test_ci_can_be_run_by_hand_with_every_test_and_build_but_never_releases() -> None:
+    """Actions › CI CD › Run workflow (Tony, 2026-12-18): the compatibility Pythons run as for a PR, and only a
+    push to main reaches the release job."""
+    workflow = (ROOT / ".github" / "workflows" / "dev-cicd.yml").read_text(encoding="utf-8")
+    on = "\n" + workflow.split("\non:\n", 1)[1].split("\n\n", 1)[0]
+    assert "\n  push:" in on and "\n  pull_request:" in on and "\n  workflow_dispatch:" in on
+    assert workflow.count("enabled: ${{ github.event_name != 'push' }}") == 2
+    assert "github.event_name == 'pull_request' }}" not in workflow.replace("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", "")
+    release = workflow.split("\n  release:\n", 1)[1].split("runs-on:", 1)[0]
+    assert "github.event_name == 'push' &&" in release
