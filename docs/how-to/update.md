@@ -84,7 +84,7 @@ HeLab installed with pip or uv from a release tag of the repository into a venv,
 
 ```bash
 uv venv .venv
-uv pip install "helab @ git+{repo_url}@v0.0.9a1" -c {repo_url}/raw/v0.0.9a1/requirements.lock
+uv pip install "helab @ git+{repo_url}@v0.0.10a1" -c {repo_url}/raw/v0.0.10a1/requirements.lock
 ```
 
 updates the same way, from release to release, with **Update and restart…** and **Quit and update**. HeLab
