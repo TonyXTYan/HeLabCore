@@ -87,7 +87,7 @@ uv venv .venv
 uv pip install "helab @ git+{repo_url}@v0.0.9a1" -c {repo_url}/raw/v0.0.9a1/requirements.lock
 ```
 
-updates the same way, from release to release, with **Update and restart…** and **Quit and update**. HeLab
+updates the same way, from published release to published release, with **Update and restart…** and **Quit and update**. HeLab
 knows it was installed this way from what pip and uv record in the venv (the repository, the tag and its
 commit); there is nothing to set. Each update builds a new venv beside the old one (a few minutes, so `uv`
 must be installed): the new release, pinned to the versions in its own `requirements.lock`, and any other
@@ -123,6 +123,15 @@ Only `GET` requests to `api.github.com` (its releases, tags, branch comparisons 
 GitHub allows 60 requests an hour from one network address; HeLab reuses its previous answers, which don't
 count, so a lab sharing one address stays well below that.
 
+## If a tagged version does not appear in Check for Updates
+
+A Git tag can be used for a source checkout or a pip install even when no GitHub Release is published
+under that tag. HeLab offers only published releases with version tags it can read; it does not treat
+an `untagged-…` release as an update. Turn on **Include pre-releases** if you want alpha, beta or
+release-candidate updates. If the release is still missing, check that the download on GitHub's
+Releases page is attached to the expected version tag. A source install from that version tag and
+an installer download from a published release are separate paths.
+
 ## Do it by hand
 
 A pip install, with HeLab closed: install the release you want again (as above), into the same venv.
@@ -130,7 +139,7 @@ A pip install, with HeLab closed: install the release you want again (as above),
 From a checkout, with HeLab closed:
 
 ```bash
-git fetch origin                   # or the remote that names TonyXTYan/HeLabCore
-git checkout v0.0.9                # a release; or: git merge --ff-only origin/dev/v0.0.9
-uv pip install -r requirements.lock -e .   # only if requirements.lock changed
+git fetch --tags origin                     # use your HeLabCore remote if it isn't origin
+git switch --detach v0.0.9a1                # example: use the version tag you want
+uv pip install -r requirements.lock -e .  # only if requirements.lock changed
 ```
