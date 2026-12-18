@@ -1,8 +1,8 @@
 # Keep HeLab up to date
 
-HeLab can tell you when a newer version is available, and a HeLab run from source (a git checkout with
-its venv, as on the lab PCs) can update itself and start again with one button. A compiled HeLab (the
-`HeLab-<os>.zip` from a release) only checks: it links the download.
+HeLab can tell you when a newer version is available. A HeLab run from source (a git checkout with its
+venv), or installed with pip or uv from a release tag into a venv, can update itself and start again with
+one button. A compiled HeLab (the `HeLab-<os>.zip` from a release) only checks: it links the download.
 
 ## See whether there is an update
 
@@ -30,7 +30,8 @@ The status is one of:
 Settings › General, **Updates from:**
 
 - **The repository**: `TonyXTYan/HeLabCore` (where HeLab is developed and released) or `HeBECANU/HeLab` (a research group's copy).
-  **Default** follows the repository the checkout's branch comes from, else `TonyXTYan/HeLabCore`.
+  **Default** follows the repository the checkout's branch comes from, or the one a pip install came
+  from, else `TonyXTYan/HeLabCore`.
 - **What to follow** (a checkout only):
   - **The branch HeLab runs from** (the default on a branch): HeLab moves forward along that branch, only
     to a commit whose automatic tests passed on macOS, Windows and Ubuntu. It never skips back, never
@@ -39,7 +40,7 @@ Settings › General, **Updates from:**
     it waits for the merge's own tests.
   - **Releases**: HeLab moves from release to release (the default when the checkout is on a release, not
     a branch). The checkout leaves its branch; to work on a branch there again, check it out by hand.
-  A compiled HeLab always follows releases.
+  A compiled HeLab and a pip install always follow releases.
 - **Include pre-releases**: offer alpha, beta and release-candidate versions too.
 
 **Check for updates at start (once a day)** turns the startup check off; Check for Updates… still works.
@@ -77,6 +78,34 @@ HeLab won't update, and says why, when:
 - the checkout isn't on the branch it follows, has commits the repository's branch doesn't, or the release
   isn't on the repository's `main`.
 
+## Update and restart (a pip install)
+
+HeLab installed with pip or uv from a release tag of the repository into a venv, for example with
+
+```bash
+uv venv .venv
+uv pip install "helab @ git+https://github.com/TonyXTYan/HeLabCore@v0.0.9a1" \
+    -c https://raw.githubusercontent.com/TonyXTYan/HeLabCore/v0.0.9a1/requirements.lock
+```
+
+updates the same way, from release to release, with **Update and restart…** and **Quit and update**. HeLab
+knows it was installed this way from what pip and uv record in the venv (the repository, the tag and its
+commit); there is nothing to set. Each update builds a new venv beside the old one (a few minutes, so `uv`
+must be installed): the new release, pinned to the versions in its own `requirements.lock`, and any other
+package you installed into the venv, at the version it has (one you installed from a wheel or folder on
+this PC is installed again from that file). HeLab checks that the new venv holds exactly
+the release it found before it swaps it in, keeps the old venv for Restore, and starts again from the
+folder that holds the venv. If the new version doesn't start, the old venv is put back.
+
+Whatever installed HeLab (a script, a `requirements.txt`) isn't changed: running it again installs the
+version it names. It won't update, and says why, when:
+
+- it was installed from a folder, a branch, another site or in editable mode (`-e`): that is a checkout;
+- updates are set to another repository than the one it was installed from (reinstall by hand to switch);
+- `uv` isn't installed, or the release isn't on the repository's `main`;
+- another package in the venv was installed from a file on this PC that is no longer there;
+- the same reasons as a checkout: SSH or administrator rights, another Python version, another HeLab running.
+
 ## Restore the previous version
 
 **Help › Restore previous version…** goes back to the version HeLab had before its last update, and to its
@@ -97,7 +126,9 @@ count, so a lab sharing one address stays well below that.
 
 ## Do it by hand
 
-From the checkout, with HeLab closed:
+A pip install, with HeLab closed: install the release you want again (as above), into the same venv.
+
+From a checkout, with HeLab closed:
 
 ```bash
 git fetch HeBECANU                 # or the remote that names the repository

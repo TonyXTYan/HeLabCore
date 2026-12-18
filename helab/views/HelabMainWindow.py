@@ -146,7 +146,8 @@ class HelabMainWindow(QMainWindow):
         # scheduled by ``main`` (never by a window a test makes), the manual one by Help › Check for Updates….
         self.update_check = UpdateCheck(APP_BUILD_INFO, app_folder(), self)
         self.update_window: UpdateWindow | None = None
-        # Update and restart, Restore previous version (a source checkout): the updater's dry run, then its start.
+        # Update and restart, Restore previous version (a source checkout or a pip install): the updater's dry run,
+        # then its start.
         self.update_launcher = update_launch.UpdateLauncher(APP_BUILD_INFO, app_folder(), self)
         self.update_launcher.planned.connect(self._update_planned)
         self.update_launcher.ready.connect(self._quit_for_update)
@@ -1000,7 +1001,7 @@ class HelabMainWindow(QMainWindow):
     def show_update_window(self) -> None:
         """The update window (one, modeless): what the last check found."""
         if self.update_window is None:
-            source = update_settings.is_source(APP_BUILD_INFO)
+            source = update_settings.can_update(APP_BUILD_INFO)
             self.update_window = UpdateWindow(self.update_check, self,
                                               update=self._update_from_window if source else None)
         self.update_window.show()
@@ -1014,7 +1015,8 @@ class HelabMainWindow(QMainWindow):
 
     def _asked(self, offer: Offer | None, stash: bool, mode: str = "") -> update_launch.Asked:
         chosen = self.update_check.settings()
-        return update_launch.Asked(offer, mode or chosen.mode, chosen.repository, APP_BUILD_INFO.branch, stash)
+        return update_launch.Asked(offer, mode or chosen.mode, chosen.repository, APP_BUILD_INFO.branch, stash,
+                                   update_settings.install_kind(APP_BUILD_INFO))
 
     def _update_from_window(self, offer: Offer, stash: bool, confirmed: bool) -> None:
         """Update and restart: the dry run first (the window shows it), then, confirmed, the updater itself."""
@@ -1058,7 +1060,7 @@ class HelabMainWindow(QMainWindow):
     def restore_previous_version(self) -> None:
         """Help › Restore previous version…: the dry run, a question, then the updater."""
         kept = update_launch.previous_kept(app_folder())
-        if not kept or not update_settings.is_source(APP_BUILD_INFO):
+        if not kept or not update_settings.can_update(APP_BUILD_INFO):
             QMessageBox.information(self, "Restore previous version", "No previous version of HeLab is kept.")
             return
         self._update_asked = self._asked(None, False, str(kept.get("mode", "")))
@@ -1067,7 +1069,7 @@ class HelabMainWindow(QMainWindow):
 
     def _update_restore_action(self) -> None:
         self.action_restore_previous.setEnabled(
-            update_settings.is_source(APP_BUILD_INFO) and bool(update_launch.previous_kept(app_folder())))
+            update_settings.can_update(APP_BUILD_INFO) and bool(update_launch.previous_kept(app_folder())))
 
     def _quit_for_update(self) -> None:
         """The updater holds HeLab's process: quit as File › Quit does (Live off, saves finished first)."""

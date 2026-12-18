@@ -203,10 +203,28 @@ Landed `ba22460` (the App Updates floor; Q65.1 (b), Q65.3, Q68.1–Q68.12; [plan
   deleted. The venv's renames are all or nothing (`_renames`, used by `swap_in`, `swap_back`, `swap_previous`);
   `rollback` returns whether it put everything back; a failed update puts the earlier `previous.json` back. Not
   durable across a kill between two renames (Q75.6); the update's log has a line for each rename.
+- **Pip installs** (`install: pip`; Tony 2026-12-18 "Add pip mode"; [plan](../../roadmaps/app-updates.md), "Pip
+  installs"): `helab/updates/install.py` tells one by the package's `direct_url.json` (PEP 610: a git URL of a
+  `REPOSITORIES` repo, not editable, this very package, `sys.prefix != sys.base_prefix`, not frozen);
+  `settings.install_kind`/`can_update` offer Update and restart and Restore for it, releases mode only, the
+  repository it was installed from by default. The request's `checkout` is the venv's parent (the pack folder:
+  HeLab's cwd on relaunch; no git there). The updater (`plan_pip`, `fetch_pip`, `build_pip_venv`) fetches the tag and
+  `main` into its own bare repo `updates/source-<token>.git` (deleted at the end), checks tag on `main` and = the
+  checked commit, then `uv venv --relocatable --seed` + `uv pip install -r requirements-<token>.txt -c
+  constraints-<token>.txt` (the tag's `helab @ git+https://github.com/<repo>@<tag>`, the old venv's packages HeLab
+  doesn't need kept at their versions (`INSPECT`; one from a local `file:` URL keeps that URL, and `missing_local`
+  refuses the update when the file is gone), the tag's `requirements.lock` as constraints), verifies the new
+  venv's `direct_url.json` names that commit, repo and version and imports HeLab from itself, then the same swap,
+  relaunch, rollback and Restore (`previous.json`'s `install`/`venv`). Refused: no venv, no `uv`, not a GitHub tag
+  install, another repo than the one installed from, branch mode, already on that version, a carried-over
+  package whose local file is gone. The lab pack's pin
+  isn't edited: it stays the baseline a new PC installs. The first release with this needs a hand bump of the pin.
 - **Test seams:** `HELAB_UPDATER_TEST_ROOT` (required under the guard), `HELAB_UPDATER_TEST_ELEVATED` (only under the
   guard; CI's Windows runners run elevated), `UpdateLauncher.start_detached`, `launch.checkout` / `venv_prefix`;
   `tests/test_updates_updater.py`'s `Lab` (bare remote, `insteadOf`, empty global config, `GIT_ALLOW_PROTOCOL=file`,
   fake uv, fake HeLab); `FAKE_UV_PAUSE` (the fake uv stops in `pip install` until that file is deleted).
+  `tests/test_updates_updater_pip.py`'s `PipLab` (the remote's GitHub URL rewritten in the global config; a fake uv
+  that installs the tag into site-packages with a `direct_url.json`; `FAKE_UV_REF` installs another ref).
 
 ## The manual's site
 
