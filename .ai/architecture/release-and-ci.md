@@ -107,10 +107,10 @@ release waits for all four, but only required matrices and version selection
 must succeed (compatibility skips/failures are non-blocking). A new package
 version on `main` creates an explicit tag and a draft
 release; tag pushes do not
-trigger releases. `python -m helab.release` validates/selects the version in CI.
+trigger releases. `python -m helab.release` validates/selects the version in CI. CI CD can also be run by hand (`workflow_dispatch`, any branch; Tony 2026-12-18): every test and build, the compatibility Pythons included (`enabled: github.event_name != 'push'`), and the release job runs only for a push.
 `python -m helab.release_draft` validates archives and resumes draft uploads; GitHub lists
 a draft under tag `untagged-<hash>`, so `get_release` also matches a draft by its name
-(`release_name`: "Automated Release <tag>"), and two such matches raise. Between writes, `_guard` reads the draft by its id (`get_release_by_id`, GET `releases/{id}`; a 404 or another tag's release is None), since the release list can lag behind a draft made a moment ago: HeLabCore's first push to `main` (2026-12-17, v0.0.8a1) made its draft, read the list about a second later, found nothing and stopped with an empty draft (inferred from the job's log). The list is still read and a second release of the tag still stops it. Each archive needs a regular
+(`release_name`: "Automated Release <tag>"), and two such matches raise. Once the draft is complete, `settle_tag` reads its tag by its id (`release_tag`) and, if it isn't the release's tag, PATCHes `tag_name`/`target_commitish` back once (`set_tag`); still wrong, the job raises before anyone publishes it. Published as "untagged-<hash>", GitHub makes a new tag of that name and releases it: v0.0.9a1 (2026-12-18) became a release of `untagged-64c267f920f907c1d5be`, which `parse_releases` skips and docs-site couldn't deploy (cause of the lost tag not found). Between writes, `_guard` reads the draft by its id (`get_release_by_id`, GET `releases/{id}`; a 404 or another tag's release is None), since the release list can lag behind a draft made a moment ago: HeLabCore's first push to `main` (2026-12-17, v0.0.8a1) made its draft, read the list about a second later, found nothing and stopped with an empty draft (inferred from the job's log). The list is still read and a second release of the tag still stops it. Each archive needs a regular
 `helab/_build_info.json` with the release's version and commit, built clean; a stamp stored as a
 symlink is followed and must lead to another stamp (the macOS zip keeps HeLab.app's links, and since
 the cython kernel ships, `Contents/Frameworks/helab/` links its data files to `Contents/Resources/`;
@@ -257,7 +257,11 @@ passed to `plan(…, page)` exactly when the plan sets it as the front page. No 
 `docs/publish/site_versions.py` skips with a notice and stays green. Concurrency group `helab-docs-site`, not
 cancelling; 15 min; `contents: write`. A `release` event runs the workflow file of the released tag's commit, so
 the first release whose tag contains `docs-site.yml` is the first to deploy. GitHub Pages must be turned on in
-the repo's settings, source `gh-pages` (M56.2).
+the repo's settings, source `gh-pages` (M56.2). **By hand** (`workflow_dispatch`, input `tag`; 2026-12-18): for a published release
+whose own run didn't deploy. Its first step, "Check the release's tag", stops a release whose tag isn't a version
+(`^v<major>.<minor>.<patch>…`, so never "untagged-…") with how to fix it, and stops a hand run unless `gh release
+view <tag>` finds a published release; the tag reaches shell only through `RELEASE_TAG`. v0.0.9a1's publish
+(2026-12-18) started no run at all, not even a failing one; why is unknown.
 
 The pages link their own repository: `{repo_url}` in a page becomes `repo_url` (`HELAB_DOCS_REPO_URL`, set to the
 building repo in CI; `mkdocs.yml`'s fallback for local builds), through `docs/hooks/repo_links.py`, which

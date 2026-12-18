@@ -45,6 +45,9 @@ class MemoryReleases:
         self.body_updates = 0
         self.fail_before: str | None = None
         self.fail_after: str | None = None
+        self.tag_name = TAG
+        self.tag_sets = 0
+        self.tag_sticks = True
 
     def get_release(self, tag: str) -> Draft | None:
         assert tag == TAG
@@ -85,6 +88,18 @@ class MemoryReleases:
         self.release = replace(self.release, assets=self.release.assets + (asset,))
         if self.fail_after == name:
             raise RuntimeError("Response lost after successful upload")
+
+    def release_tag(self, release_id: int) -> str:
+        assert self.release is not None and self.release.id == release_id
+        if not self.release.draft:
+            raise ValueError("Draft was published; refusing to change its tag")
+        return self.tag_name
+
+    def set_tag(self, release_id: int, tag: str, commit: str) -> None:
+        assert self.release is not None and self.release.id == release_id and self.release.draft and commit == SHA
+        self.tag_sets += 1
+        if self.tag_sticks:
+            self.tag_name = tag
 
 
 @pytest.mark.parametrize("response_lost", [False, True])
@@ -739,3 +754,80 @@ def test_the_release_job_passes_the_run_page_from_the_server_url() -> None:
     assert '--server-url "$SERVER_URL" --run-url "$RUN_URL"' in step
     assert job.index("pip install packaging") < job.index("python -m helab.release_draft")
     assert "fetch-depth: 0" in job  # tags_in_history needs the tags and history.
+
+
+def test_a_finished_draft_on_its_tag_is_left_alone(tmp_path: Path) -> None:
+    api = MemoryReleases()
+    publish_draft(api, TAG, SHA, True, archives(tmp_path), "Notes")
+    assert api.tag_sets == 0 and api.tag_name == TAG
+
+
+def test_a_draft_left_untagged_is_put_back_on_its_tag(tmp_path: Path) -> None:
+    """Published as "untagged-<hash>", a draft becomes a release of a new tag of that name (v0.0.9a1,
+    2026-12-18), which the update check can't read as a version: the finished draft is put back on its tag."""
+    api = MemoryReleases()
+    api.tag_name = "untagged-64c267f920f907c1d5be"
+    publish_draft(api, TAG, SHA, True, archives(tmp_path), "Notes")
+    assert api.tag_sets == 1 and api.tag_name == TAG
+
+
+def test_a_draft_that_stays_untagged_stops_the_job_before_anyone_publishes_it(tmp_path: Path) -> None:
+    api = MemoryReleases()
+    api.tag_name = "untagged-64c267f920f907c1d5be"
+    api.tag_sticks = False
+    with pytest.raises(ValueError, match="choose the existing tag v0.0.5a1"):
+        publish_draft(api, TAG, SHA, True, archives(tmp_path), "Notes")
+    assert api.release is not None and release_complete(api.release, SHA)
+
+
+def test_a_published_release_is_never_moved_to_another_tag(tmp_path: Path) -> None:
+    api = MemoryReleases()
+    api.release = Draft(1, False, manifest_body("Notes", Manifest(SHA, {})), ())
+    api.tag_name = "untagged-64c267f920f907c1d5be"
+    publish_draft(api, TAG, SHA, True, archives(tmp_path), "Notes")
+    assert api.tag_sets == 0
+
+
+def test_the_api_reads_and_sets_a_releases_tag_by_its_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    api = GitHubReleases("owner/repo")
+    calls: list[tuple[str, str, object]] = []
+    draft = True
+
+    def request(method: str, endpoint: str, payload: dict[str, object] | None = None,
+                file: Path | None = None) -> object:
+        calls.append((method, endpoint, payload))
+        return {"tag_name": "untagged-1", "id": 7, "draft": draft} if method == "GET" else {}
+    monkeypatch.setattr(api, "_request", request)
+    assert api.release_tag(7) == "untagged-1"
+    api.set_tag(7, TAG, SHA)
+    assert calls == [("GET", "repos/owner/repo/releases/7", None),
+                     ("PATCH", "repos/owner/repo/releases/7", {"tag_name": TAG, "target_commitish": SHA})]
+    draft = False
+    with pytest.raises(ValueError, match="published"):
+        api.release_tag(7)
+
+
+def test_a_draft_published_just_before_its_tag_is_settled_is_left_alone(tmp_path: Path) -> None:
+    """Published between the last upload's check and the tag read: its tag is not changed."""
+    class PublishedAtTheEnd(MemoryReleases):
+        def release_tag(self, release_id: int) -> str:
+            assert self.release is not None
+            self.release = replace(self.release, draft=False)
+            return super().release_tag(release_id)
+    api = PublishedAtTheEnd()
+    api.tag_name = "untagged-64c267f920f907c1d5be"
+    with pytest.raises(ValueError, match="published"):
+        publish_draft(api, TAG, SHA, True, archives(tmp_path), "Notes")
+    assert api.tag_sets == 0
+
+
+def test_ci_can_be_run_by_hand_with_every_test_and_build_but_never_releases() -> None:
+    """Actions › CI CD › Run workflow (Tony, 2026-12-18): the compatibility Pythons run as for a PR, and only a
+    push to main reaches the release job."""
+    workflow = (ROOT / ".github" / "workflows" / "dev-cicd.yml").read_text(encoding="utf-8")
+    on = "\n" + workflow.split("\non:\n", 1)[1].split("\n\n", 1)[0]
+    assert "\n  push:" in on and "\n  pull_request:" in on and "\n  workflow_dispatch:" in on
+    assert workflow.count("enabled: ${{ github.event_name != 'push' }}") == 2
+    assert "github.event_name == 'pull_request' }}" not in workflow.replace("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", "")
+    release = workflow.split("\n  release:\n", 1)[1].split("runs-on:", 1)[0]
+    assert "github.event_name == 'push' &&" in release

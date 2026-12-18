@@ -9,10 +9,19 @@ name: Docs site
 # candidate, removed by a newer stable release until the next pre-release; until there is a stable release the front page says so and links to the newest pre-release.
 # No dev channel: a development manual is built locally (README). Help › User manual opens
 # <owner>.github.io/<repo>/<version>/, the running version's page.
+# Run by hand (Actions › Docs site › Run workflow, with a version tag) for a published release whose own run
+# didn't deploy: v0.0.9a1 was published on a stray "untagged-…" tag (2026-12-18) and no deploy ran. A hand run
+# checks the tag is a version tag and its release is published, so a draft still never reaches the site.
 
 on:
   release:
     types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "A published release's version tag, such as v0.0.9a1"
+        required: true
+        type: string
 
 permissions:
   contents: write  # mike pushes to gh-pages
@@ -28,13 +37,34 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      RELEASE_TAG: ${{ github.event.release.tag_name }}
+      RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
       HELAB_DOCS_REPO_URL: ${{ github.server_url }}/${{ github.repository }}
     steps:
+      # A release on a tag that isn't a version (GitHub's "untagged-…") has no version to deploy: stop and say how
+      # to fix it. A hand run deploys only a published release's tag.
+      - name: Check the release's tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.+-]*$ ]]; then
+            echo "::error::This release is on tag '$RELEASE_TAG', not a version tag. Edit the release on GitHub, choose its version tag (such as v0.0.9a1) and save, then run this workflow by hand (Actions › Docs site › Run workflow) with that tag."
+            exit 1
+          fi
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            if ! draft=$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft); then
+              echo "::error::No published release is on tag $RELEASE_TAG."
+              exit 1
+            fi
+            if [ "$draft" != "false" ]; then
+              echo "::error::The release of $RELEASE_TAG is still a draft: publish it first."
+              exit 1
+            fi
+          fi
+
       - name: Checkout the released tag
         uses: actions/checkout@v7
         with:
-          ref: refs/tags/${{ github.event.release.tag_name }}
+          ref: refs/tags/${{ env.RELEASE_TAG }}
           fetch-depth: 0
 
       # A release of a commit from before the manual (an older tag's draft published late) has
