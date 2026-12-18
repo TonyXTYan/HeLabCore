@@ -59,6 +59,8 @@ import subprocess
 import sys
 import time
 from typing import Any
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
 
 if sys.platform == "win32":
     import ctypes
@@ -830,7 +832,7 @@ for name, dist in sorted(found.items()):
             line = "-e " + url
         elif isinstance(vcs, dict) and vcs.get("commit_id"):
             line = f"{dist.metadata['Name']} @ {vcs.get('vcs', 'git')}+{url}@{vcs['commit_id']}"
-        elif not url.startswith("file:"):
+        else:
             line = f"{dist.metadata['Name']} @ {url}"
     others.append(line)
 print(json.dumps({"version": helab.version if helab else "", "location": str(helab.locate_file("helab")) if helab
@@ -948,6 +950,9 @@ def plan_pip(job: Job, log: Log, found: Plan, *, running: bool) -> Plan:
     source = pip_source(job)
     if found.target == found.previous:
         refuse("This HeLab is already on that version.")
+    if gone := missing_local(now.get("others") or []):
+        refuse("These packages were installed here from local files that are gone, so the new venv can't carry them "
+               "over: " + "; ".join(gone[:4]) + ". Put the files back, or reinstall or remove those packages by hand.")
     if why := python_refusal(job, found.target, source):
         refuse(why)
     found.target_version = target_version(job, found.target, source)
@@ -961,6 +966,21 @@ def plan_pip(job: Job, log: Log, found: Plan, *, running: bool) -> Plan:
                           if others else "")
                        + " (a few minutes); the current venv is kept for Restore")
     return found
+
+
+def missing_local(lines: list[str]) -> list[str]:
+    """Of ``INSPECT``'s carried-over lines, those installed from a local wheel, archive or folder (a ``file:`` URL)
+    that isn't there any more, as "name (path)": the new venv installs them from the same place, never an index."""
+    gone = []
+    for line in lines:
+        editable = line.startswith("-e ")
+        name, sep, url = line.partition(" @ ")
+        url = line[3:].strip() if editable else url.strip() if sep else ""
+        if url.startswith("file:"):
+            path = Path(url2pathname(urlsplit(url).path))
+            if not path.exists():
+                gone.append(f"{path.name if editable else name.strip()} ({path})")
+    return gone
 
 
 def requirement_name(line: str) -> str:

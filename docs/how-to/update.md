@@ -92,7 +92,8 @@ updates the same way, from release to release, with **Update and restart…** an
 knows it was installed this way from what pip and uv record in the venv (the repository, the tag and its
 commit); there is nothing to set. Each update builds a new venv beside the old one (a few minutes, so `uv`
 must be installed): the new release, pinned to the versions in its own `requirements.lock`, and any other
-package you installed into the venv, at the version it has. HeLab checks that the new venv holds exactly
+package you installed into the venv, at the version it has (one you installed from a wheel or folder on
+this PC is installed again from that file). HeLab checks that the new venv holds exactly
 the release it found before it swaps it in, keeps the old venv for Restore, and starts again from the
 folder that holds the venv. If the new version doesn't start, the old venv is put back.
 
@@ -102,6 +103,7 @@ version it names. It won't update, and says why, when:
 - it was installed from a folder, a branch, another site or in editable mode (`-e`): that is a checkout;
 - updates are set to another repository than the one it was installed from (reinstall by hand to switch);
 - `uv` isn't installed, or the release isn't on the repository's `main`;
+- another package in the venv was installed from a file on this PC that is no longer there;
 - the same reasons as a checkout: SSH or administrator rights, another Python version, another HeLab running.
 
 ## Restore the previous version

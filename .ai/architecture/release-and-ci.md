@@ -212,10 +212,12 @@ Landed `ba22460` (the App Updates floor; Q65.1 (b), Q65.3, Q68.1–Q68.12; [plan
   `main` into its own bare repo `updates/source-<token>.git` (deleted at the end), checks tag on `main` and = the
   checked commit, then `uv venv --relocatable --seed` + `uv pip install -r requirements-<token>.txt -c
   constraints-<token>.txt` (the tag's `helab @ git+https://github.com/<repo>@<tag>`, the old venv's packages HeLab
-  doesn't need kept at their versions (`INSPECT`), the tag's `requirements.lock` as constraints), verifies the new
+  doesn't need kept at their versions (`INSPECT`; one from a local `file:` URL keeps that URL, and `missing_local`
+  refuses the update when the file is gone), the tag's `requirements.lock` as constraints), verifies the new
   venv's `direct_url.json` names that commit, repo and version and imports HeLab from itself, then the same swap,
   relaunch, rollback and Restore (`previous.json`'s `install`/`venv`). Refused: no venv, no `uv`, not a GitHub tag
-  install, another repo than the one installed from, branch mode, already on that version. The lab pack's pin
+  install, another repo than the one installed from, branch mode, already on that version, a carried-over
+  package whose local file is gone. The lab pack's pin
   isn't edited: it stays the baseline a new PC installs. The first release with this needs a hand bump of the pin.
 - **Test seams:** `HELAB_UPDATER_TEST_ROOT` (required under the guard), `HELAB_UPDATER_TEST_ELEVATED` (only under the
   guard; CI's Windows runners run elevated), `UpdateLauncher.start_detached`, `launch.checkout` / `venv_prefix`;

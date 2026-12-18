@@ -265,7 +265,8 @@ repo into its own venv (`helab @ git+https://github.com/TonyXTYan/HeLabCore@v0.0
 - **Same safety as a checkout.** The updater runs from its copy outside the venv; it fetches the tag and `main`
   into its own bare repo, checks the tag is on `main` and is the commit the check found; builds a new venv beside
   the old one with the tag pinned to its own lock (other packages in the venv that HeLab doesn't need are kept at
-  their versions); refuses the swap unless the new venv's `direct_url.json` names that commit and version and it
+  their versions, and one installed from a local wheel or folder is installed again from that file, never from an
+  index; the update is refused if the file is gone); refuses the swap unless the new venv's `direct_url.json` names that commit and version and it
   imports HeLab from itself; then swaps, relaunches, rolls back if the new version doesn't start, and keeps the
   old venv for Restore. Every update rebuilds the venv (a few minutes; `uv` required).
 - **The pack's pin isn't edited.** The pin is the baseline a new PC installs; the PC's own venv records what it

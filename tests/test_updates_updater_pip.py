@@ -262,3 +262,32 @@ def test_another_repos_release_is_refused(lab: PipLab) -> None:
     target = lab.publish("0.0.2", tag=True)
     plan = lab.dry_run(target=target, repository="HeBECANU/HeLab")
     assert not plan["ok"] and "installed from TonyXTYan/HeLabCore" in " ".join(plan["refusals"])
+
+
+def test_a_package_from_a_local_file_is_carried_over_from_that_file(lab: PipLab) -> None:
+    wheel = lab.base / "wheels" / "labtool-1.0-py3-none-any.whl"
+    wheel.parent.mkdir()
+    wheel.write_bytes(b"")
+    site = next(lab.pip_venv.rglob("site-packages"))
+    info = site / "labtool-1.0.dist-info"
+    info.mkdir()
+    (info / "METADATA").write_text("Metadata-Version: 2.1\nName: labtool\nVersion: 1.0\n")
+    (info / "direct_url.json").write_text(json.dumps({"url": wheel.as_uri(), "archive_info": {}}))
+    target = lab.publish("0.0.2", tag=True)
+    assert lab.run(target=target)["outcome"] == "updated"
+    build = [call for call in lab.uv_entries() if call["argv"][:2] == ["pip", "install"]]
+    # The wheel itself, never ``labtool==1.0`` from an index.
+    assert f"labtool @ {wheel.as_uri()}" in build[0]["requirements"]
+
+
+def test_a_package_whose_local_file_is_gone_is_refused(lab: PipLab) -> None:
+    gone = lab.base / "wheels" / "labtool-1.0-py3-none-any.whl"
+    site = next(lab.pip_venv.rglob("site-packages"))
+    info = site / "labtool-1.0.dist-info"
+    info.mkdir()
+    (info / "METADATA").write_text("Metadata-Version: 2.1\nName: labtool\nVersion: 1.0\n")
+    (info / "direct_url.json").write_text(json.dumps({"url": gone.as_uri(), "archive_info": {}}))
+    target = lab.publish("0.0.2", tag=True)
+    plan = lab.dry_run(target=target)
+    assert not plan["ok"] and "from local files that are gone" in " ".join(plan["refusals"]), plan["refusals"]
+    assert "labtool (" in " ".join(plan["refusals"])
