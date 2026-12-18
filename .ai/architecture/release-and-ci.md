@@ -171,7 +171,9 @@ Landed `ba22460` (the App Updates floor; Q65.1 (b), Q65.3, Q68.1–Q68.12; [plan
   releases + tag refs + one compare to `main`; branch: a compare and up to 5 check-run lookups.
 - **Modes and defaults** (Q65.3, Q68.1): a checkout on a branch updates from that branch, fast-forward only; on a
   tag, from releases; the repository is the one the branch tracks when it is a known one
-  (`build_info.upstream_repository`), else `HeBECANU/HeLab`; no free-text repo.
+  (`build_info.upstream_repository`), else the default; no free-text repo. Since 18 Dec 2026 the known list
+  (`github.REPOSITORIES`) is `TonyXTYan/HeLabCore` alone (Tony dropped `HeBECANU/HeLab`), so every default is it;
+  the list stays a tuple so a second source can come back without new code.
 - **Branch mode's candidates** (`github.branch_line`, AU-2): the branch's own first-parent line from its tip down to
   the running commit; never a commit merged in from a side branch; the updater refuses a target not in
   `git rev-list --first-parent <tip> ^HEAD`. The target is the newest commit whose own CI is green (Q68.2).

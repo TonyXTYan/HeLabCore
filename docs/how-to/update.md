@@ -29,9 +29,9 @@ The status is one of:
 
 Settings › General, **Updates from:**
 
-- **The repository**: `TonyXTYan/HeLabCore` (where HeLab is developed and released) or `HeBECANU/HeLab` (a research group's copy).
-  **Default** follows the repository the checkout's branch comes from, or the one a pip install came
-  from, else `TonyXTYan/HeLabCore`.
+- **The repository**: `TonyXTYan/HeLabCore`, where HeLab is developed and released. It is the only one, so
+  **Default** names it too. A checkout of a copy of it under another name updates from it all the same; a pip
+  install from anywhere else isn't updated in place (update it by hand).
 - **What to follow** (a checkout only):
   - **The branch HeLab runs from** (the default on a branch): HeLab moves forward along that branch, only
     to a commit whose automatic tests passed on macOS, Windows and Ubuntu. It never skips back, never
@@ -84,8 +84,7 @@ HeLab installed with pip or uv from a release tag of the repository into a venv,
 
 ```bash
 uv venv .venv
-uv pip install "helab @ git+https://github.com/TonyXTYan/HeLabCore@v0.0.9a1" \
-    -c https://raw.githubusercontent.com/TonyXTYan/HeLabCore/v0.0.9a1/requirements.lock
+uv pip install "helab @ git+{repo_url}@v0.0.9a1" -c {repo_url}/raw/v0.0.9a1/requirements.lock
 ```
 
 updates the same way, from release to release, with **Update and restart…** and **Quit and update**. HeLab
@@ -131,7 +130,7 @@ A pip install, with HeLab closed: install the release you want again (as above),
 From a checkout, with HeLab closed:
 
 ```bash
-git fetch HeBECANU                 # or the remote that names the repository
-git checkout v0.0.9                # a release; or: git merge --ff-only HeBECANU/dev/v0.0.9
+git fetch origin                   # or the remote that names TonyXTYan/HeLabCore
+git checkout v0.0.9                # a release; or: git merge --ff-only origin/dev/v0.0.9
 uv pip install -r requirements.lock -e .   # only if requirements.lock changed
 ```

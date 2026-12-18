@@ -27,8 +27,9 @@ Both ways of running HeLab must work the same way:
 
 ## Shared rules
 
-- **Repos.** `HeBECANU/HeLab` by default. A hard-coded list of known repos
-  (`HeBECANU/HeLab`, `TonyXTYan/HeLab`) can be chosen in Settings → General;
+- **Repos.** `TonyXTYan/HeLabCore` only (18 Dec 2026, Tony: "Drop HeBECANU"; the list was
+  `HeBECANU/HeLab`, `TonyXTYan/HeLab`, then `TonyXTYan/HeLabCore`, `HeBECANU/HeLab`). A hard-coded list of
+  known repos (`github.REPOSITORIES`) is what Settings → General offers;
   no free-text repo, so a typo or a stranger's fork can never become the
   update source. Source checkouts find the chosen repo among their remotes by
   URL, never by remote name (Tony's Mac has `HeBECANU` and `TonyXTYan`, no
