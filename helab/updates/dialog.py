@@ -1,6 +1,7 @@
 """The update window (Help › Check for Updates…, the status-bar mark, Help's "is available" entry): the status,
 what was found (a release's notes, or a branch's newer commits with their CI), links, and per run Download
-(a compiled build) or Update and restart (a source checkout, ``helab.updates.launch``), Skip this version.
+(a compiled build) or Update and restart (a source checkout or a pip install, ``helab.updates.launch``), Skip this
+version.
 
 Modeless and one per main window; it reads the check's memory only and never waits.
 """
@@ -51,9 +52,9 @@ UpdateCall = Callable[[Offer, bool, bool], None]
 
 
 class UpdateWindow(QDialog):
-    """``update`` is called by Update and restart (a source checkout; None: not offered): first unconfirmed, for
-    the updater's dry run, whose result ``show_plan`` shows; then, if nothing refused, confirmed ("Quit and
-    update")."""
+    """``update`` is called by Update and restart (a source checkout or a pip install; None: not offered): first
+    unconfirmed, for the updater's dry run, whose result ``show_plan`` shows; then, if nothing refused, confirmed
+    ("Quit and update")."""
 
     def __init__(self, check: UpdateCheck, parent: QWidget | None = None, *, update: UpdateCall | None = None) -> None:
         super().__init__(parent)
@@ -87,7 +88,7 @@ class UpdateWindow(QDialog):
         self.download_button = identify(QPushButton("Download…"), "update_download",
                                         description="Open this OS's download in your web browser")
         self.update_button = identify(QPushButton("Update and restart…"), "update_and_restart",
-                                      description="Update this checkout, then quit HeLab and start it again")
+                                      description="Update this HeLab, then quit it and start it again")
         self.skip_button = identify(QPushButton("Skip this version"), "update_skip",
                                     description="Don't remind me of this version at start")
         self.close_button = identify(QPushButton("Close"), "update_close")
@@ -108,7 +109,7 @@ class UpdateWindow(QDialog):
         check = self.check
         found = check.status
         chosen = check.settings()
-        source = update_settings.is_source(check.build)
+        source = update_settings.can_update(check.build)
         lines = [f"<b>{html.escape(found.text)}</b> · updates from "
                  f"{html.escape(update_settings.mode_words(check.build, chosen))}"]
         if check.running:
@@ -159,7 +160,7 @@ class UpdateWindow(QDialog):
         confirmed = self.planned is not None and bool(self.planned.get("ok")) and self.planned_for == offer.key
         if not confirmed:
             self.planning, self.planned_for = True, offer.key
-            self.show_plan("Checking this checkout and fetching the update…")
+            self.show_plan("Checking this HeLab and fetching the update…")
             self.refresh()
         self.update_action(offer, self.stash_box.isChecked(), confirmed)
 

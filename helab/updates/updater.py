@@ -1,5 +1,5 @@
-"""HeLab's updater for a source checkout (``roadmaps/app-updates.md``, stage 2). Standard library only: it imports
-nothing from HeLab, because HeLab copies this one file out of the checkout it replaces (to
+"""HeLab's updater for a source checkout or a pip install (``roadmaps/app-updates.md``, stage 2). Standard library
+only: it imports nothing from HeLab, because HeLab copies this one file out of the checkout or venv it replaces (to
 ``<app folder>/updates/updater-<token>.py``) and runs it with the base Python, outside the venv.
 
     python updater-<token>.py REQUEST.json [--check]
@@ -32,6 +32,15 @@ JSON line, changing nothing else. Without it, the updater:
    before marking its start is rolled back (code and venv), once its helpers have gone too, and the old one
    started. A slow one is never killed.
 
+**A pip install** (``install: pip``: ``helab`` installed into a venv from a known repo's tag, as the lab pack does)
+has no checkout: steps 1 to 3 and 5 are the same, and step 4 fetches the tag into a bare repo of its own in the
+updates folder (``source-<token>.git``), checks it is on the repo's ``main`` and is the commit the check found,
+builds a new venv beside the old one (``uv venv``, then ``uv pip install "helab @ git+https://github.com/<repo>@<tag>"``
+constrained by that tag's ``requirements.lock``, with the other packages the old venv had that HeLab didn't need),
+checks the new venv holds that very commit and imports HeLab from itself, and swaps it in, the old one kept for
+Restore. Nothing outside the venv changes: the lab pack's ``requirements.txt`` pin stays as it is (what a new PC
+installs); this PC's venv records what it runs (``direct_url.json``).
+
 Any refusal or failure leaves the previous version in place and starts it again (unless the old HeLab never
 quit); ``last.json`` and the log say what happened, and the next HeLab shows it (the new one, on the start it
 concerns: it waits for this outcome after writing its mark). ``action: restore`` goes back to ``previous.json``'s commit and venv
@@ -63,6 +72,12 @@ BRANCH = "branch"
 RELEASES = "releases"
 UPDATE = "update"
 RESTORE = "restore"
+# What is updated (``helab.updates.install``): a git checkout, or a pip install of a release tag in a venv.
+CHECKOUT = "checkout"
+PIP = "pip"
+# A pip install's new venv: never carried over from the old one (uv venv --seed installs its own).
+SEEDS = ("pip", "setuptools", "wheel")
+GITHUB_HTTPS = re.compile(r"https://github\.com/(?P<owner>[A-Za-z0-9-]+)/(?P<name>[A-Za-z0-9._-]+?)(?:\.git)?/?")
 # Seconds: for HeLab to quit (it may be in its quit window, finishing saves), then for its helpers and locks, and
 # for the new HeLab to mark its start.
 TIMEOUTS = {"helab": 1800.0, "others": 120.0, "started": 180.0, "ready": 15.0}
@@ -112,6 +127,7 @@ class Job:
     python: str  # The base interpreter (``uv venv --python``).
     relaunch: list[str]
     timeouts: dict[str, float] = field(default_factory=lambda: dict(TIMEOUTS))
+    install: str = CHECKOUT  # CHECKOUT, or PIP: ``checkout`` is then the folder holding the venv (no git there).
 
     @property
     def updates(self) -> Path:
@@ -136,11 +152,14 @@ def read_job(path: Path) -> Job:
               branch=str(data.get("branch", "")), tag=str(data.get("tag", "")), target=str(data.get("target", "")),
               stash=bool(data.get("stash", False)), git=_strings(data.get("git")) or ["git"],
               uv=_strings(data.get("uv")), python=str(data.get("python", "")),
-              relaunch=_strings(data.get("relaunch")), timeouts=timeouts)
+              relaunch=_strings(data.get("relaunch")), timeouts=timeouts,
+              install=str(data.get("install", CHECKOUT)))
     if not re.fullmatch(r"[0-9a-f]{8,64}", job.token):
         raise ValueError("bad token")
     if job.action not in (UPDATE, RESTORE):
         raise ValueError(f"unknown action {job.action!r}")
+    if job.install not in (CHECKOUT, PIP):
+        raise ValueError(f"unknown install {job.install!r}")
     return job
 
 
@@ -419,7 +438,9 @@ def running_from(job: Job) -> list[str]:
         environments = _processes(["ps", "-A", "-ww", "-E", "-o", "pid=,command="]) if sys.platform == "darwin" else {}
     except (OSError, subprocess.SubprocessError):
         return ["the process list couldn't be read (ps)"]
-    places = sorted(set(folders) | {str(job.checkout), str(job.checkout.resolve())})
+    # (A pip install's ``checkout`` is only the folder holding its venv: its code is all in the venv.)
+    places = sorted(set(folders) | ({str(job.checkout), str(job.checkout.resolve())} if job.install == CHECKOUT
+                                    else set()))
     launchers = [f"{LAUNCHER_ENV}={folder.rstrip(os.sep)}{os.sep}" for folder in folders]
     # (As for the plain match, a process counts when its command names HeLab: a helper re-exec'd as Python.app still
     # runs ``-m helab.io_helper``; a REPL, Jupyter or pytest run from the venv doesn't hold up the update.)
@@ -559,16 +580,18 @@ if sys.platform == "win32":
 
 # -- Git ----------------------------------------------------------------------------------------------
 
-def git(job: Job, *arguments: str, check: bool = True, timeout: float = 600) -> subprocess.CompletedProcess[str]:
+def git(job: Job, *arguments: str, check: bool = True, timeout: float = 600,
+        where: Path | None = None) -> subprocess.CompletedProcess[str]:
+    """git in the checkout, or in ``where`` (a pip update's own fetch of its tag)."""
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="", SSH_ASKPASS="")
-    done = _run([*job.git, "-C", str(job.checkout), *arguments], timeout=timeout, env=env)
+    done = _run([*job.git, "-C", str(where or job.checkout), *arguments], timeout=timeout, env=env)
     if check and done.returncode != 0:
         raise Failed(f"git {' '.join(arguments)} failed: {(done.stderr or done.stdout).strip()[:500]}")
     return done
 
 
-def out(job: Job, *arguments: str) -> str:
-    return git(job, *arguments).stdout.strip()
+def out(job: Job, *arguments: str, where: Path | None = None) -> str:
+    return git(job, *arguments, where=where).stdout.strip()
 
 
 def source_for(job: Job) -> str:
@@ -630,24 +653,47 @@ class Plan:
     stash: bool = False  # Local changes would be stashed.
     refusals: list[str] = field(default_factory=list)
     steps: list[str] = field(default_factory=list)
+    previous_version: str = ""  # (A pip install: the versions, for its record.)
+    target_version: str = ""
 
 
-def python_minor(job: Job, commit: str) -> str:
+def python_minor(job: Job, commit: str, where: Path | None = None) -> str:
     """The one Python a commit's lock was made for, if it names one: the ``--python-version`` in uv's header.
     Locks up to 0.0.8 were compiled for the release's Python alone. From HeLab's 3.12-and-up support on, the
     lock has no header (``--no-header``): one lock covers every supported Python, and its ``--python-version``
     was only the oldest. Every updater up to then reads that number as the one Python allowed (this function),
     and each runs from the checkout it updates, so a header there would refuse every other Python."""
-    shown = git(job, "show", f"{commit}:requirements.lock", check=False).stdout
+    shown = git(job, "show", f"{commit}:requirements.lock", check=False, where=where).stdout
     match = re.search(r"--python-version[ =](\d+\.\d+)", shown)
     return match[1] if match else ""
 
 
-def python_oldest(job: Job, commit: str) -> tuple[int, int] | None:
+def python_oldest(job: Job, commit: str, where: Path | None = None) -> tuple[int, int] | None:
     """The oldest Python a commit supports, from its ``setup.py`` (``python_requires='>=3.12'``)."""
-    shown = git(job, "show", f"{commit}:setup.py", check=False).stdout
+    shown = git(job, "show", f"{commit}:setup.py", check=False, where=where).stdout
     match = re.search(r"""python_requires\s*=\s*['"]>=\s*(\d+)\.(\d+)""", shown)
     return (int(match[1]), int(match[2])) if match else None
+
+
+def running_refusals(job: Job, found: Plan) -> None:
+    """The dry run, while HeLab runs. (The real run has waited for these, ``wait_for_helab``, and waits again before
+    each change, ``check_quiet``: a start that honours ``update.lock`` holds its own lock for a moment.)"""
+    for held in helab_locks(job.app_dir, job.pid):
+        found.refusals.append(f"Not while {held}.")
+    if lock_held(job.app_dir / UPDATE_LOCK):
+        found.refusals.append("Not while another update of HeLab is running.")
+
+
+def python_refusal(job: Job, commit: str, where: Path | None = None) -> str:
+    """Why the running Python can't run ``commit`` (its lock's one Python, or ``setup.py``'s oldest), or ""."""
+    have = f"{sys.version_info[0]}.{sys.version_info[1]}"
+    if wanted := python_minor(job, commit, where):  # (A lock for one Python: up to 0.0.8.)
+        if wanted != have:
+            return f"The new version needs Python {wanted}; HeLab's is {have}. Rebuild its venv by hand."
+    elif (oldest := python_oldest(job, commit, where)) and sys.version_info[:2] < oldest:
+        return (f"The new version needs Python {oldest[0]}.{oldest[1]} or newer; HeLab's is {have}. "
+                "Rebuild its venv by hand.")
+    return ""
 
 
 def plan(job: Job, log: Log, *, running: bool) -> Plan:
@@ -661,6 +707,8 @@ def plan(job: Job, log: Log, *, running: bool) -> Plan:
     if not shutil.which(job.git[0]) and not Path(job.git[0]).is_file():
         refuse("git isn't installed (or HeLab can't find it).")
         return found
+    if job.install == PIP:
+        return plan_pip(job, log, found, running=running)
     if git(job, "rev-parse", "--show-toplevel", check=False).returncode != 0:
         refuse(f"{job.checkout} isn't a git checkout.")
         return found
@@ -669,12 +717,7 @@ def plan(job: Job, log: Log, *, running: bool) -> Plan:
         refuse(f"{job.checkout} isn't the top of its git checkout.")
         return found
     if running:
-        # (The dry run. The real run has waited for these, ``wait_for_helab``, and waits again before each
-        # change, ``check_quiet``: a start that honours ``update.lock`` holds its own lock for a moment.)
-        for held in helab_locks(job.app_dir, job.pid):
-            refuse(f"Not while {held}.")
-        if lock_held(job.app_dir / UPDATE_LOCK):
-            refuse("Not while another update of HeLab is running.")
+        running_refusals(job, found)
     found.previous = out(job, "rev-parse", "HEAD")
     head = git(job, "symbolic-ref", "-q", "HEAD", check=False).stdout.strip()
     found.previous_branch = head.removeprefix("refs/heads/") if head.startswith("refs/heads/") else ""
@@ -729,13 +772,8 @@ def plan(job: Job, log: Log, *, running: bool) -> Plan:
     untracked = set(out(job, "ls-files", "--others", "--exclude-standard").splitlines())
     if added & untracked:
         refuse("Files the update adds exist here untracked: " + ", ".join(sorted(added & untracked)[:8]) + ".")
-    have = f"{sys.version_info[0]}.{sys.version_info[1]}"
-    if wanted := python_minor(job, found.target):  # (A lock for one Python: up to 0.0.8.)
-        if wanted != have:
-            refuse(f"The new version needs Python {wanted}; HeLab's is {have}. Rebuild its venv by hand.")
-    elif (oldest := python_oldest(job, found.target)) and sys.version_info[:2] < oldest:
-        refuse(f"The new version needs Python {oldest[0]}.{oldest[1]} or newer; HeLab's is {have}. "
-               "Rebuild its venv by hand.")
+    if why := python_refusal(job, found.target):
+        refuse(why)
     found.rebuild = git(job, "diff", "--quiet", found.previous, found.target, "--", *REBUILD_FILES,
                         check=False).returncode != 0
     if found.rebuild:
@@ -750,6 +788,231 @@ def plan(job: Job, log: Log, *, running: bool) -> Plan:
     found.steps.append("Build a new venv for the new requirements first (a few minutes); the old one is kept"
                        if found.rebuild else "Keep the venv (the requirements didn't change)")
     return found
+
+
+# -- A pip install -------------------------------------------------------------------------------------
+
+# Run by a venv's own Python (``-I``: no PYTHON* variables, no user site, not the working folder): HeLab's
+# distribution there, its ``direct_url.json``, and every other distribution the venv has that HeLab doesn't need
+# (its requirements followed from ``helab``, an extra's left out), as requirement lines to carry over.
+INSPECT = r"""
+import importlib.metadata as metadata, json, re
+def norm(name):
+    return re.sub(r"[-_.]+", "-", name).lower()
+found = {}
+for dist in metadata.distributions():
+    name = dist.metadata["Name"]
+    if name and norm(name) not in found:
+        found[norm(name)] = dist
+helab = found.get("helab")
+needed, todo = set(), ["helab"]
+while todo:
+    name = norm(todo.pop())
+    if name in needed or name not in found:
+        continue
+    needed.add(name)
+    for line in found[name].requires or []:
+        match = re.match(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)", line)
+        if match and "extra ==" not in line.replace("extra==", "extra =="):
+            todo.append(match[1])
+others = []
+for name, dist in sorted(found.items()):
+    if name in needed or name in SEEDS:
+        continue
+    try:
+        direct = json.loads(dist.read_text("direct_url.json") or "null")
+    except ValueError:
+        direct = None
+    line = f"{dist.metadata['Name']}=={dist.version}"
+    if isinstance(direct, dict) and isinstance(direct.get("url"), str):
+        url, vcs = direct["url"], direct.get("vcs_info")
+        if isinstance(direct.get("dir_info"), dict) and direct["dir_info"].get("editable"):
+            line = "-e " + url
+        elif isinstance(vcs, dict) and vcs.get("commit_id"):
+            line = f"{dist.metadata['Name']} @ {vcs.get('vcs', 'git')}+{url}@{vcs['commit_id']}"
+        elif not url.startswith("file:"):
+            line = f"{dist.metadata['Name']} @ {url}"
+    others.append(line)
+print(json.dumps({"version": helab.version if helab else "", "location": str(helab.locate_file("helab")) if helab
+                  else "", "direct_url": (helab.read_text("direct_url.json") or "") if helab else "",
+                  "others": others}))
+"""
+
+
+def python_env() -> dict[str, str]:
+    """The environment for a venv's Python the updater runs: none of a venv's or a launcher's variables."""
+    return {key: value for key, value in os.environ.items()
+            if key not in ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV", LAUNCHER_ENV)}
+
+
+def inspect_venv(job: Job, folder: Path) -> dict[str, Any]:
+    """What ``INSPECT`` says of the venv ``folder``, with HeLab's ``repository``, ``revision`` and ``commit`` from
+    its ``direct_url.json`` ("" when it isn't a git install from GitHub); {} when it can't be read."""
+    script = INSPECT.replace("SEEDS", repr(SEEDS))
+    try:
+        done = _run([str(venv_python(folder)), "-I", "-c", script], timeout=120, cwd=job.updates, env=python_env())
+        found = json.loads(done.stdout.strip().splitlines()[-1]) if done.returncode == 0 and done.stdout.strip() else {}
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+        return {}
+    if not isinstance(found, dict) or not found.get("version"):
+        return {}
+    found.update(repository="", revision="", commit="")
+    try:
+        direct = json.loads(str(found.get("direct_url") or "null"))
+    except ValueError:
+        direct = None
+    vcs = direct.get("vcs_info") if isinstance(direct, dict) else None
+    match = GITHUB_HTTPS.fullmatch(str(direct.get("url", ""))) if isinstance(direct, dict) else None
+    if isinstance(vcs, dict) and vcs.get("vcs") == "git" and match and SHA.fullmatch(str(vcs.get("commit_id", ""))):
+        found.update(repository=f"{match['owner']}/{match['name']}", revision=str(vcs.get("requested_revision", "")),
+                     commit=str(vcs["commit_id"]))
+    return found
+
+
+def source_url(job: Job) -> str:
+    """Where a pip install comes from: the chosen known repo on GitHub, as the lab pack names it."""
+    return f"https://github.com/{job.repository}"
+
+
+def pip_source(job: Job) -> Path:
+    """This run's own bare repo, holding the tag and the repo's ``main`` (deleted when the run ends)."""
+    return job.updates / f"source-{job.token}.git"
+
+
+def fetch_pip(job: Job, log: Log) -> str:
+    """The release tag fetched into ``pip_source``, checked as a checkout's is: on the repo's ``main``, and the
+    commit the check found. Its commit."""
+    if not TAG.fullmatch(job.tag):
+        raise Refused(f"{job.tag!r} isn't a release tag.")
+    source = pip_source(job)
+    shutil.rmtree(source, ignore_errors=True)
+    job.updates.mkdir(parents=True, exist_ok=True)
+    git(job, "init", "-q", "--bare", str(source), where=job.updates)
+    log(f"Fetching {job.tag} and main from {source_url(job)}")
+    done = git(job, "fetch", "-q", "--no-tags", source_url(job), f"refs/tags/{job.tag}:refs/tags/{job.tag}",
+               "refs/heads/main:refs/heads/main", check=False, where=source)
+    if done.returncode != 0:
+        raise Refused(f"Couldn't fetch {job.tag} from {job.repository}: {done.stderr.strip()[:300]}")
+    commit = out(job, "rev-parse", f"refs/tags/{job.tag}^{{commit}}", where=source)
+    if git(job, "merge-base", "--is-ancestor", commit, "refs/heads/main", check=False, where=source).returncode != 0:
+        raise Refused(f"{job.tag} isn't on {job.repository}'s main: HeLab only updates to releases made there.")
+    if job.target and commit != job.target:
+        raise Refused(f"The repo's {job.tag} is now {commit[:7]}, not the {job.target[:7]} the check found. Check "
+                      "for updates again.")
+    return commit
+
+
+def plan_pip(job: Job, log: Log, found: Plan, *, running: bool) -> Plan:
+    """``plan`` for a pip install: every refusal, and what the update (or Restore) would do."""
+    refuse = found.refusals.append
+    if not (job.venv / "pyvenv.cfg").is_file():
+        refuse(f"HeLab isn't installed in a virtual environment ({job.venv}): update it by hand.")
+        return found
+    if not job.uv or not (shutil.which(job.uv[0]) or Path(job.uv[0]).is_file()):
+        refuse("uv isn't installed (or HeLab can't find it): a pip install is updated by building a new venv with it.")
+    if running:
+        running_refusals(job, found)
+    now = inspect_venv(job, job.venv)
+    if not now.get("commit"):
+        refuse(f"HeLab in {job.venv} wasn't installed with pip from a GitHub repo's tag (its direct_url.json says "
+               "otherwise): update it by hand.")
+        return found
+    found.previous, found.previous_version = str(now["commit"]), str(now["version"])
+    if job.action != RESTORE and str(now["repository"]).lower() != job.repository.lower():
+        # (Another repo's release is another project: switching is a reinstall by hand, not an update.)
+        refuse(f"This HeLab was installed from {now['repository']}, and updates are set to {job.repository}: "
+               f"choose {now['repository']} in Settings › General, or reinstall HeLab by hand.")
+        return found
+    if job.action == RESTORE:
+        previous = read_json(job.updates / "previous.json")
+        if not previous or previous.get("install") != PIP or not _same(Path(str(previous.get("venv", ""))), job.venv):
+            refuse("No previous version of this HeLab is kept.")
+            return found
+        if previous.get("to") != found.previous:
+            refuse("HeLab's venv changed since the update: Restore would leave that out. Restore it by hand.")
+            return found
+        found.target, found.target_version = str(previous.get("from", "")), str(previous.get("from_version", ""))
+        found.rebuild = True
+        if not Path(str(venv_real(job)) + ".previous").is_dir():
+            refuse("The previous venv isn't there any more.")
+        found.steps.append(f"Go back to HeLab {found.target_version} ({found.target[:7]}) and its venv")
+        return found
+    if job.mode != RELEASES:
+        refuse("A pip install updates from release to release only.")
+        return found
+    try:
+        found.target = fetch_pip(job, log)
+    except (Refused, Failed) as refused:
+        refuse(str(refused))
+        return found
+    source = pip_source(job)
+    if found.target == found.previous:
+        refuse("This HeLab is already on that version.")
+    if why := python_refusal(job, found.target, source):
+        refuse(why)
+    found.target_version = target_version(job, found.target, source)
+    found.rebuild = True
+    lock = git(job, "cat-file", "-e", f"{found.target}:requirements.lock", check=False, where=source).returncode == 0
+    others = len(now.get("others") or [])
+    found.steps.append(f"Fetch {job.tag} from {job.repository} and check it is on main ({found.target[:7]})")
+    found.steps.append(f"Build a new venv beside this one with HeLab {found.target_version or job.tag}"
+                       + (", pinned to that release's requirements.lock" if lock else "")
+                       + (f", keeping the {others} other package{'' if others == 1 else 's'} installed here"
+                          if others else "")
+                       + " (a few minutes); the current venv is kept for Restore")
+    return found
+
+
+def requirement_name(line: str) -> str:
+    match = re.match(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)", line)
+    return re.sub(r"[-_.]+", "-", match[1]).lower() if match and not line.lstrip().startswith(("-", "#")) else ""
+
+
+def build_pip_venv(job: Job, found: Plan, log: Log) -> Path:
+    """``<venv>.new`` with HeLab from the release tag (``pip_source``'s commit) and the old venv's other packages,
+    checked to hold that very commit and to import HeLab from itself. Its own leftover first goes."""
+    real = venv_real(job)
+    new = Path(str(real) + ".new")
+    if new.exists():
+        shutil.rmtree(new)  # (This updater's own half-built folder from an earlier attempt.)
+    source = pip_source(job)
+    before = inspect_venv(job, job.venv)
+    lock = git(job, "show", f"{found.target}:requirements.lock", check=False, where=source)
+    pinned = {requirement_name(line) for line in lock.stdout.splitlines()} if lock.returncode == 0 else set()
+    # The old venv's other packages: as they were, but those the release's lock pins (the lock decides).
+    others = [name if (name := requirement_name(line)) in pinned else line
+              for line in before.get("others") or [] if requirement_name(line) not in ("helab", *SEEDS)]
+    requirements = job.updates / f"requirements-{job.token}.txt"
+    constraints = job.updates / f"constraints-{job.token}.txt"
+    requirements.write_text("\n".join([f"helab @ git+{source_url(job)}@{job.tag}", *others]) + "\n", encoding="utf-8")
+    if lock.returncode == 0:
+        constraints.write_text(lock.stdout, encoding="utf-8")
+    try:
+        for command in ([*job.uv, "venv", "--relocatable", "--seed", "--python", job.python, str(new)],
+                        [*job.uv, "pip", "install", "--python", str(venv_python(new)), "-r", str(requirements),
+                         *(["-c", str(constraints)] if lock.returncode == 0 else [])]):
+            log("Running " + " ".join(command))
+            done = _run(command, timeout=1800, cwd=job.updates)
+            if done.returncode != 0:
+                raise Failed(f"Building the new venv failed: {(done.stderr or done.stdout).strip()[-800:]}")
+    finally:
+        requirements.unlink(missing_ok=True)
+        constraints.unlink(missing_ok=True)
+    got = inspect_venv(job, new)
+    if got.get("commit") != found.target or str(got.get("repository", "")).lower() != job.repository.lower():
+        raise Failed(f"The new venv holds HeLab {got.get('version', '?')} from {got.get('repository') or '?'} at "
+                     f"{str(got.get('commit', ''))[:7] or '?'}, not {job.tag} ({found.target[:7]}).")
+    if found.target_version and got.get("version") != found.target_version:
+        raise Failed(f"The new venv holds HeLab {got.get('version')}, not {found.target_version}.")
+    check = ("import helab, helab._version, helab.build_info, helab.utils.settings_defaults, PyQt6.QtCore; "
+             "print(helab._version.__version__); print(helab.__file__)")
+    done = _run([str(venv_python(new)), "-I", "-c", check], timeout=300, cwd=job.updates, env=python_env())
+    lines = done.stdout.strip().splitlines()
+    imported = Path(lines[-1]) if done.returncode == 0 and lines else None
+    if imported is None or not _under(str(imported.resolve()), [str(new.resolve())]):
+        raise Failed(f"The new venv doesn't import HeLab from itself: {(done.stderr or done.stdout).strip()[-800:]}")
+    log(f"New venv imports HeLab {lines[0]} ({found.target[:7]}) from {imported}")
+    return new
 
 
 # -- The venv ------------------------------------------------------------------------------------------
@@ -778,8 +1041,8 @@ def _rename(source: Path, destination: Path, log: Log) -> None:
             time.sleep(0.25)
 
 
-def target_version(job: Job, commit: str) -> str:
-    shown = git(job, "show", f"{commit}:helab/_version.py", check=False).stdout
+def target_version(job: Job, commit: str, where: Path | None = None) -> str:
+    shown = git(job, "show", f"{commit}:helab/_version.py", check=False, where=where).stdout
     match = re.search(r"__version__\s*=\s*[\"']([^\"']+)[\"']", shown)
     return match[1] if match else ""
 
@@ -954,7 +1217,7 @@ def wait_quiet(job: Job) -> list[str]:
 def record(job: Job, outcome: str, reason: str, previous: str, target: str, log: Log, **extra: Any) -> None:
     write_json(job.updates / "last.json", {
         "token": job.token, "action": job.action, "outcome": outcome, "reason": reason, "from": previous,
-        "to": target, "checkout": str(job.checkout), "log": str(log.path),
+        "to": target, "checkout": str(job.checkout), "install": job.install, "log": str(log.path),
         "time": datetime.now(timezone.utc).isoformat(timespec="seconds"), **extra})
     log(f"Outcome: {outcome}" + (f" ({reason})" if reason else ""))
 
@@ -1023,6 +1286,7 @@ def update(job: Job, log: Log) -> int:
         code, start_previous = _update(job, log, lock)
     finally:
         lock.release()
+        shutil.rmtree(pip_source(job), ignore_errors=True)  # (A pip update's own fetch; nothing else has it.)
     if start_previous:
         relaunch(job, None, log)
     return code
@@ -1041,7 +1305,7 @@ def _update(job: Job, log: Log, lock: UpdateLock) -> tuple[int, bool]:
             if found.refusals:
                 raise Refused(" ".join(found.refusals))
         except Refused as refused:
-            record(job, "refused", str(refused), found.previous, found.target, log)
+            record(job, "refused", str(refused), found.previous, found.target, log, **versions(job, found))
             if handle.wait(0):
                 return 2, True
             # (It never quit: a second one would only find it running.)
@@ -1061,26 +1325,27 @@ def _update(job: Job, log: Log, lock: UpdateLock) -> tuple[int, bool]:
             stash_message = f"HeLab update {found.previous[:7]} → {found.target[:7]}"
             git(job, "stash", "push", "-m", stash_message)
             log(f"Stashed this checkout's changes as \"{stash_message}\" (git stash list; git stash apply to get them back)")
-        moved = True
-        move_code(job, found, log)
+        if job.install != PIP:  # (A pip install's code is its venv: nothing else moves.)
+            moved = True
+            move_code(job, found, log)
         if job.action == RESTORE and found.rebuild:
             swap_previous(job, log)
             swapped = True
         elif found.rebuild:
-            new = build_venv(job, found.target, log)
+            new = build_pip_venv(job, found, log) if job.install == PIP else build_venv(job, found.target, log)
             check_quiet(job, "the update was undone.")
             older = swap_in(job, new, log)
             swapped = True
         write_json(job.updates / "previous.json", {
             "checkout": str(job.checkout), "from": found.previous, "to": found.target,
             "branch": found.previous_branch, "mode": job.mode, "tag": job.tag if job.mode == RELEASES else "",
-            "rebuilt": found.rebuild, "stash": stash_message,
-            "time": datetime.now(timezone.utc).isoformat(timespec="seconds")})
+            "rebuilt": found.rebuild, "stash": stash_message, "install": job.install, "venv": str(job.venv),
+            **versions(job, found), "time": datetime.now(timezone.utc).isoformat(timespec="seconds")})
     except Exception as failed:  # (Anything once a file may have changed: put it all back.)
         log(f"Failed: {failed!r}")
         undone = rollback(job, found, moved, swapped, older, previous_record, log)
-        record(job, "failed", str(failed) + ("" if undone else NOT_UNDONE.format(checkout=job.checkout)),
-               found.previous, found.target, log, stash=stash_message)
+        record(job, "failed", str(failed) + ("" if undone else not_undone(job)),
+               found.previous, found.target, log, stash=stash_message, **versions(job, found))
         return 1, True
     process = relaunch(job, job.token, log)  # (Under the lock: its token lets it, and only it, start.)
     state = wait_started(job, process, job.token)
@@ -1091,15 +1356,16 @@ def _update(job: Job, log: Log, lock: UpdateLock) -> tuple[int, bool]:
         if busy:
             record(job, "failed", "The new version exited before it started, and its helpers still ran ("
                    + "; ".join(busy[:3]) + "), so it was left in place. Once they have gone, use Help › Restore "
-                   f"previous version, or by hand: git -C \"{job.checkout}\" checkout {found.previous[:12]}",
-                   found.previous, found.target, log, stash=stash_message)
+                   "previous version" + (f", or by hand: git -C \"{job.checkout}\" checkout {found.previous[:12]}"
+                                         if job.install != PIP else ""),
+                   found.previous, found.target, log, stash=stash_message, **versions(job, found))
             return 1, False
         if rollback(job, found, moved, swapped, older, previous_record, log):
             record(job, "rolled back", "The new version didn't start, so the previous one was put back.",
-                   found.previous, found.target, log, stash=stash_message)
+                   found.previous, found.target, log, stash=stash_message, **versions(job, found))
         else:
-            record(job, "failed", "The new version didn't start" + NOT_UNDONE.format(checkout=job.checkout),
-                   found.previous, found.target, log, stash=stash_message)
+            record(job, "failed", "The new version didn't start" + not_undone(job),
+                   found.previous, found.target, log, stash=stash_message, **versions(job, found))
         return 1, True
     if state == "started":
         # (A restore says what it left, so the startup reminder skips it: design §7.)
@@ -1108,18 +1374,33 @@ def _update(job: Job, log: Log, lock: UpdateLock) -> tuple[int, bool]:
         # Recorded first: the new HeLab is polling for it (``UPDATE_OUTCOME_WAIT_S``), and deleting the older venv
         # can take a while on a slow disk; the deletion never changes the outcome (its errors are ignored).
         record(job, "restored" if job.action == RESTORE else "updated", "", found.previous, found.target, log,
-               stash=stash_message, **left)
+               stash=stash_message, **left, **versions(job, found))
         lock.release()  # (The code and the venv stay as they are: the older venv is nothing HeLab runs from.)
         discard_older(older, log)
     else:
         record(job, "unconfirmed", "The new version is still starting: it wasn't stopped.", found.previous,
-               found.target, log, stash=stash_message)
+               found.target, log, stash=stash_message, **versions(job, found))
     return 0, False
 
 
-# After a failure's reason, when putting the previous version back failed as well.
-NOT_UNDONE = (", and putting the previous version back failed too (see the log). Check the checkout by hand: "
-              "git -C \"{checkout}\" status")
+def by_hand(job: Job) -> str:
+    """What to look at when putting the previous version back failed as well."""
+    if job.install == PIP:
+        venv = venv_real(job)
+        return f"Check HeLab's venv by hand: {venv} (the venv before is {venv}.previous, or this update's {venv}.new)"
+    return f"Check the checkout by hand: git -C \"{job.checkout}\" status"
+
+
+def not_undone(job: Job) -> str:
+    """After a failure's reason, when putting the previous version back failed as well."""
+    return ", and putting the previous version back failed too (see the log). " + by_hand(job)
+
+
+def versions(job: Job, found: Plan) -> dict[str, str]:
+    """A pip install's versions, for ``previous.json`` and ``last.json`` (its commits alone say little)."""
+    if job.install != PIP:
+        return {}
+    return {"from_version": found.previous_version, "to_version": found.target_version}
 
 
 def rollback(job: Job, found: Plan, moved: bool, swapped: bool, older: Path | None,
@@ -1141,10 +1422,10 @@ def rollback(job: Job, found: Plan, moved: bool, swapped: bool, older: Path | No
             move_code_back(job, found, log)
         if previous_record:
             write_json(job.updates / "previous.json", previous_record)
-        elif moved:
+        elif moved or swapped:  # (A pip update moves no code: its swap is the change.)
             (job.updates / "previous.json").unlink(missing_ok=True)
     except Exception as failed:
-        log(f"Rolling back failed too: {failed!r}. Fix the checkout by hand: git -C {job.checkout} status")
+        log(f"Rolling back failed too: {failed!r}. {by_hand(job)}")
         return False
     return True
 
@@ -1157,9 +1438,12 @@ def check(job: Job, log: Log) -> dict[str, Any]:
         found = Plan(refusals=[str(refused)])
     except (OSError, subprocess.SubprocessError) as failed:
         found = Plan(refusals=[f"The check failed: {failed}"])
+    finally:
+        shutil.rmtree(pip_source(job), ignore_errors=True)
     changes_only = bool(found.refusals) and all(r.startswith("This checkout has changes") for r in found.refusals)
     return {"ok": not found.refusals, "refusals": found.refusals, "steps": found.steps, "target": found.target,
-            "previous": found.previous, "rebuild": found.rebuild, "stashable": changes_only}
+            "previous": found.previous, "rebuild": found.rebuild, "stashable": changes_only,
+            "previous_version": found.previous_version, "target_version": found.target_version}
 
 
 def main(argv: list[str]) -> int:

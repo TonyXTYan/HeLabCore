@@ -1,5 +1,6 @@
-"""HeLab's side of an update or a Restore (stage 2, source only): the updater copied out of the checkout, its
-request, the dry run, the detached start and the handshake, the started mark, the last outcome, and tidying.
+"""HeLab's side of an update or a Restore (stage 2: a source checkout, or a pip install): the updater copied out of
+the checkout or venv it changes, its request, the dry run, the detached start and the handshake, the started mark,
+the last outcome, and tidying.
 
 Nothing here waits: the dry run is a ``QProcess`` (its output read on ``finished``), the start is
 ``QProcess.startDetached``, and the updater's ``ready-<token>`` file is polled with a ``QTimer``. HeLab quits only
@@ -22,6 +23,7 @@ from PyQt6.QtCore import QObject, QProcess, QTimer, pyqtSignal
 
 from helab.build_info import PACKAGE_DIR, BuildInfo
 from helab.updates import updater
+from helab.updates.install import CHECKOUT, PIP
 from helab.updates.versions import RELEASES, Offer, parse_version
 
 TOKEN_ENV = "HELAB_UPDATE_TOKEN"
@@ -38,6 +40,12 @@ def updates_dir(app_dir: str) -> Path:
 
 def checkout() -> Path:
     return PACKAGE_DIR.parent
+
+
+def install_home(install: str) -> Path:
+    """The folder the updater names as ``checkout``: a checkout's top; for a pip install, the folder holding its venv
+    (the lab pack's), where HeLab is started again. The updater runs git there only for a checkout."""
+    return Path(venv_prefix()).parent if install == PIP else checkout()
 
 
 def venv_prefix() -> str:
@@ -91,6 +99,7 @@ class Asked:
     repository: str
     branch: str
     stash: bool = False
+    install: str = CHECKOUT  # ``install.CHECKOUT`` or ``install.PIP`` (``settings.install_kind``)
 
     @property
     def action(self) -> str:
@@ -103,7 +112,8 @@ def write_request(app_dir: str, asked: Asked, token: str) -> Path:
     folder = updates_dir(app_dir)
     folder.mkdir(parents=True, exist_ok=True)
     data: dict[str, Any] = {
-        "token": token, "action": asked.action, "checkout": str(checkout()), "venv": venv_prefix(),
+        "token": token, "action": asked.action, "install": asked.install, "checkout": str(install_home(asked.install)),
+        "venv": venv_prefix(),
         "app_dir": app_dir, "pid": os.getpid(), "mode": asked.mode, "repository": asked.repository,
         "branch": asked.branch, "tag": f"v{offer.release.version}" if offer and offer.release else "",
         "target": offer.commit.sha if offer and offer.commit else "", "stash": asked.stash,
@@ -111,13 +121,15 @@ def write_request(app_dir: str, asked: Asked, token: str) -> Path:
         "python": base_python(), "relaunch": [venv_python(windowed=True), "-m", "helab"]}
     if asked.offer is not None and asked.offer.release is not None and asked.mode != RELEASES:
         raise ValueError("a release is updated to in releases mode")
+    if asked.install == PIP and asked.mode != RELEASES:
+        raise ValueError("a pip install updates to releases only")
     path = folder / f"request-{token}.json"
     path.write_text(json.dumps(data, indent=2), encoding="utf-8")
     return path
 
 
 def copy_updater(app_dir: str, token: str) -> Path:
-    """The updater, copied outside the checkout it changes."""
+    """The updater, copied outside the checkout or venv it changes."""
     folder = updates_dir(app_dir)
     folder.mkdir(parents=True, exist_ok=True)
     copy = folder / f"updater-{token}.py"
@@ -269,6 +281,11 @@ def outcome_words(found: dict[str, Any]) -> tuple[bool, str]:
     """(fine, text) for the last outcome: a status notice when fine, else a message."""
     outcome = str(found.get("outcome", ""))
     to, before = str(found.get("to", ""))[:6].upper(), str(found.get("from", ""))[:6].upper()
+    # (A pip update records the versions too: "0.0.10 (ABC123)".)
+    if found.get("to_version"):
+        to = f"{found['to_version']} ({to})"
+    if found.get("from_version") and before:
+        before = f"{found['from_version']} ({before})"
     stash = str(found.get("stash", ""))
     kept = f' Your changes were stashed as "{stash}" (git stash list).' if stash else ""
     if outcome == "updated":
@@ -286,11 +303,16 @@ def outcome_words(found: dict[str, Any]) -> tuple[bool, str]:
 
 
 def previous_kept(app_dir: str) -> dict[str, Any]:
-    """``previous.json`` when it is this checkout's: what Restore previous version goes back to."""
+    """``previous.json`` when it is this checkout's, or (a pip install's) this venv's: what Restore previous version
+    goes back to."""
     found = updater.read_json(updates_dir(app_dir) / "previous.json")
-    if not found or os.path.normcase(str(found.get("checkout", ""))) != os.path.normcase(str(checkout())):
+    if not found:
         return {}
-    return found
+    if found.get("install") == PIP:
+        same = os.path.normcase(str(found.get("venv", ""))) == os.path.normcase(venv_prefix())
+    else:
+        same = os.path.normcase(str(found.get("checkout", ""))) == os.path.normcase(str(checkout()))
+    return found if same else {}
 
 
 def tidy(app_dir: str, now: float | None = None) -> list[str]:
@@ -301,7 +323,8 @@ def tidy(app_dir: str, now: float | None = None) -> list[str]:
         return []
     now = time.time() if now is None else now
     removed = []
-    for pattern in ("updater-*.py", "request-*.json", "ready-*", "started-*"):
+    for pattern in ("updater-*.py", "request-*.json", "ready-*", "started-*", "requirements-*.txt",
+                    "constraints-*.txt"):
         for path in folder.glob(pattern):
             try:
                 if path.is_file() and not path.is_symlink() and now - path.stat().st_mtime > TIDY_AGE_S:
@@ -309,6 +332,13 @@ def tidy(app_dir: str, now: float | None = None) -> list[str]:
                     removed.append(path.name)
             except OSError:
                 pass
+    for path in folder.glob("source-*.git"):  # (A pip update's fetch of its tag, left by a killed updater.)
+        try:
+            if path.is_dir() and not path.is_symlink() and now - path.stat().st_mtime > TIDY_AGE_S:
+                shutil.rmtree(path, ignore_errors=True)
+                removed.append(path.name)
+        except OSError:
+            pass
     logs = sorted(folder.glob("update-*.log"), key=lambda path: path.stat().st_mtime, reverse=True)
     for path in logs[LOGS_KEPT:]:
         try:
