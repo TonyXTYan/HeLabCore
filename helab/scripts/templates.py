@@ -45,3 +45,24 @@ class MeanArrivalTime(DatasetAnalysis):
         # GUI thread. Replace this with your own widget for a custom display.
         return series_plot(result.data, "Shot number", "Mean T (ms)", parent)
 '''
+
+MATLAB = """% selected.csv columns: shot ID, time (s), X (m), Y (m)
+% shots.csv includes empty shots as [shot ID, event count].
+data = readmatrix("selected.csv");
+ids = unique(data(:, 1), "stable");
+values = zeros(size(ids));
+for k = 1:numel(ids)
+    values(k) = mean(data(data(:, 1) == ids(k), 2)) * 1000;
+end
+writematrix([ids values], "curve.csv");
+writelines(["Shot number"; "Mean T (ms)"], "labels.txt");
+"""
+
+WOLFRAM = """(* selected.csv columns: shot ID, time (s), X (m), Y (m)
+   shots.csv includes empty shots as {shot ID, event count}. *)
+data = Import["selected.csv", "CSV"];
+groups = GatherBy[data, First];
+series = ({First[First[#]], 1000.0 Mean[#[[All, 2]]]} &) /@ groups;
+Export["curve.csv", series, "CSV"];
+Export["labels.txt", "Shot number\\nMean T (ms)", "Text"];
+"""

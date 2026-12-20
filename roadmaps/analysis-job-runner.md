@@ -53,12 +53,11 @@ capabilities reported by the adapter, not assumed on every lab PC.
 
 ## Candidate language adapters
 
-**Draft · 2026-12-20.** Explore MATLAB, Wolfram Language and Julia. Other candidates
-include R for statistical analyses, GNU Octave for suitable existing scripts, and
-compiled programs such as C, C++ or Rust behind a wrapper. Choose the first trial
-based on a real analysis, access to its runtime and a reference result. No language
-or delivery order is committed. [Quick Scripts A and B](quick-scripts.md) can ship
-independently in Python.
+**Local trial · 2026-12-20.** [MATLAB and Wolfram scripts](../docs/how-to/write-a-script.md#run-matlab-or-wolfram-language)
+use manual runs, per-shot CSV data and a single plotted series. Additional parameters,
+runtime version capture, persistent kernels and richer plots are open questions.
+Julia, R, GNU Octave and compiled adapters remain draft ideas. The interactive
+Python workspace in [Quick Scripts C](quick-scripts.md) remains a separate draft.
 
 For a first local trial, pass selected shot IDs, event arrays with explicit units
 and the originating tab’s effective parameters to a trusted wrapper in a separate

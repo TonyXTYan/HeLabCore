@@ -546,6 +546,21 @@ def activity_window(cache: FolderCache, path: Path) -> QWidget:
     return window
 
 
+@covers("ExternalScriptDialog")
+def test_external_script_window(qtbot: QtBot, tmp_path: Path) -> None:
+    from helab.views.plots.external import ExternalScriptDialog
+
+    parent = QWidget()
+    qtbot.addWidget(parent)
+    dialog = ExternalScriptDialog(tmp_path / "analysis.m", lambda: None, parent)
+    dialog.show()
+    qtbot.wait(50)
+    walk = Walk()
+    walk(dialog, "external script")
+    walk.check(covered_by("test_external_script_window"))
+    dialog.close()
+
+
 def update_window(cache: FolderCache, path: Path) -> QWidget:
     """The update window, its buttons for an offered release shown (a transport that never answers)."""
     from helab.build_info import BuildInfo

@@ -2,6 +2,7 @@
 
 You can write a small Python function for a single curve or a `DatasetAnalysis`
 class for a custom plot. Both run on the data shown in the current tab.
+For a local `.m` or `.wls` file, see [Run MATLAB or Wolfram Language](#run-matlab-or-wolfram-language).
 
 ## Try one file
 
@@ -44,6 +45,47 @@ Try replacing the return line with `return [(s.id, len(s.t_seconds)) for s in sh
 and changing the vertical label to `Events`. With all shots selected, expect 12,
 24 and 18. Give the decorator an explicit `analysis_id` and `version` for a shared
 analysis. The default ID uses the filename stem and function name.
+
+## Run MATLAB or Wolfram Language
+
+These optional scripts need a working local installation and any required
+licence. Python scripts and built-in plots work without either runtime.
+
+1. Open [the example data](../getting-started/example.md). Use the arrow beside
+   **Load Scripts…** and choose **New MATLAB Script…** or **New Wolfram Script…**.
+   Save the template in a local folder. **Load File…** opens an existing
+   `.m` or `.wls` script that follows the same file conventions.
+2. Review the code. The command runs with your user permissions. HeLab reads the
+   saved file when you click **Run on current tab**. Editing or opening a file,
+   starting Live and switching tabs do not trigger a run.
+3. Leave **Executable** blank for automatic detection or browse to the full
+   path of the [MATLAB executable](https://www.mathworks.com/help/matlab/ref/matlabwindows.html)
+   or [wolframscript](https://reference.wolfram.com/language/ref/program/wolframscript.html).
+   HeLab remembers the choice on this computer after a successful run.
+4. Click **Run on current tab**. Expect mean arrival times of 100, 120 and
+   110 ms. Set the first shot to 2 and run again for 120 and 110 ms.
+   **Cancel** stops the job. A failed run leaves the previous curve visible.
+
+The window takes the active tab's loaded data and the inclusive shot range
+at each click. Zero in either box means the first or last available shot.
+The script and input files go into a fresh temporary working directory.
+Write a self-contained script. HeLab copies only the selected file, under the
+name `helab_analysis.m` or `helab_analysis.wls`. Do not rely on neighbouring
+files, an open desktop session or a notebook. Save your edits in the original
+file before running again.
+
+| File | Contents |
+| --- | --- |
+| `selected.csv` | One row per event with shot ID, time (s), X (m), Y (m) |
+| `shots.csv` | Shot ID and event count, including shots with zero events |
+| `curve.csv` | Required output with one finite numeric X,Y pair per row, in display order |
+| `labels.txt` | Optional UTF-8 output with the X and Y labels on two lines, including units |
+
+CSV files use commas and no header. At least one selected event is required.
+The initial limits are 1 MiB of source, 2 million input events, 120 seconds of
+runtime, and 100,000 output points within 8 MiB. Keep labels within 512 bytes.
+External jobs run one at a time. The window shows the last successful curve
+and a short hash of its source. Keep your original scripts and data for later use.
 
 ## Load and reload your scripts
 

@@ -207,6 +207,7 @@ store-v3 for one release (Q50.14).
   results (`tests/test_basic_plots_v2_v1_frozen.py`); changes go to v2 (`helab/scripts/standard_v2/`).
 - `compute` runs on the worker thread, `render` and `update` on the GUI thread. A hook that
   raises is logged and HeLab goes on.
+- MATLAB and Wolfram files run only on explicit request in the external script window. Never auto-run them on save or Live.
 - A reload of the user's scripts never runs while a `compute` of them is queued or running
   (`AnalysisRunner.in_flight`), and never touches HeLab's bundled analyses or installed modules.
 - A user script folder is test-imported in a separate process before each import (`helab.scripts.probe`,

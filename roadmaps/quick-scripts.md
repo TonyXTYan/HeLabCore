@@ -57,5 +57,4 @@ shared with a project or lab or included in a [paper snapshot](lab-packs/07-pape
 
 Explore a MATLAB-style Python workspace with preloaded `x`, `y`, `t` and `shots`.
 Variable lifetime, tab isolation, units and replay of interactive steps remain open.
-Running actual MATLAB, Wolfram Language or Julia code is a separate
-[language adapter proposal](analysis-job-runner.md#candidate-language-adapters).
+The [manual MATLAB and Wolfram trial](analysis-job-runner.md#candidate-language-adapters) is independent of C.
