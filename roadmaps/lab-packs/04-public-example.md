@@ -1,4 +1,4 @@
-# Draft 4 · A public example another lab can adapt
+# Draft 4 · Public examples for a lab, a project and a paper
 
 **Possible teaching material.** Test whether a researcher can reproduce a plot with
 a colleague using only public instructions and synthetic data.
@@ -18,6 +18,15 @@ any real calibration, address, credential or private repository.
 
 A manifest example would only make sense if draft 3 is adopted. A separate template
 repository is another option if users need its own release cycle.
+
+## One example at three scales
+
+Try sharing the profile and diagnostic as a lab example. A project example could
+select two synthetic shots and compute their mean arrival times separately. Include
+the selection, units and expected values so the project can run without the lab
+folder. For a [paper example](07-paper-packs.md), preserve that exact selection and
+the recipe for one figure. Ask a reader to regenerate it after the project example
+has moved on. Would one annotated ZIP teach all three uses?
 
 ## Evidence to collect
 
