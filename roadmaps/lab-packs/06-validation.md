@@ -51,9 +51,13 @@ a separate upgrade trial with representative existing preferences.
 
 ## Possible future trials for drafts 3, 5 and 7
 
-- Open a standalone project without a lab folder. Switch between two projects
-  that use different revisions of one profile. Check for settings or scripts
-  left over from the previous project and compare both results after a restart.
+- Open the same synthetic shots in two tabs with one project each. Run the same
+  [Quick Script](../quick-scripts.md) with shots 2–3 in one and shot 2 in the other.
+  Expect 120 and 110 ms in the first plot and only 120 ms in the second. Save an
+  edit while the other tab has focus. Check both selections survive reload.
+- Clear the first tab’s project and try standalone analysis. Check that the second
+  tab is unchanged. Repeat with different profile revisions on suitable raw inputs
+  and compare both results after a restart.
 - Update the lab profile, then remove the revision a project requested. Check
   whether a user can distinguish a missing dependency from a deliberate change.
 - Give a second researcher only the [paper example](07-paper-packs.md) and its

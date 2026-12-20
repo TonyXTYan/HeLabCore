@@ -5,9 +5,14 @@
 Try opening the example without lab access, then compare the built-in counts and
 the script’s mean arrival times with known values on another installation.
 
-**3, 5 and 7 remain draft ideas.** No pack format, loader, lab rollout or publication
+**3, 5 and 7 remain drafts.** One decision for draft 3 is settled. Each tab can have
+one active project or none. No pack format, loader, lab rollout or publication
 workflow has been chosen. The numbering groups related questions. Scope, names,
 order and release plans remain open.
+
+[Quick Scripts](../quick-scripts.md) will work with or without a project. The initial
+plan covers single Python files and a lightweight function interface. Support for
+[other languages](../analysis-job-runner.md#candidate-language-adapters) is a separate proposal.
 
 ## What works now
 

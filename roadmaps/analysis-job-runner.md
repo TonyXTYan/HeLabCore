@@ -12,8 +12,8 @@ Priority and completion: [overview](_readme.md).
 ## Purpose
 
 One runner accepts analysis jobs from the GUI and headless clients, reports
-their progress, and keeps results readable by both. It supports analyses written
-in Python, MATLAB, Julia, C or other languages through registered adapters.
+their progress, and keeps results readable by both. The plan is to support Python and
+[other analysis languages](#candidate-language-adapters) through registered adapters.
 Existing lab scripts may remain in their own projects behind thin wrappers.
 The GUI, CLI and agents use the same job, result and provenance definitions.
 
@@ -50,6 +50,28 @@ script identity for reproducibility. Define time, memory, concurrency, logging
 and cancellation limits per job without assuming computation uses the source-I/O
 queue's limits. MATLAB licensing and installed runtime availability are
 capabilities reported by the adapter, not assumed on every lab PC.
+
+## Candidate language adapters
+
+**Draft · 2026-12-20.** Explore MATLAB, Wolfram Language and Julia. Other candidates
+include R for statistical analyses, GNU Octave for suitable existing scripts, and
+compiled programs such as C, C++ or Rust behind a wrapper. Choose the first trial
+based on a real analysis, access to its runtime and a reference result. No language
+or delivery order is committed. [Quick Scripts A and B](quick-scripts.md) can ship
+independently in Python.
+
+For a first local trial, pass selected shot IDs, event arrays with explicit units
+and the originating tab’s effective parameters to a trusted wrapper in a separate
+process. Return named numerical series with units for HeLab to plot. Keep runtime
+paths and credentials local. Show missing runtime, licence or package requirements
+only for the affected analyses. A standalone installation should need no extra runtime.
+
+Use the [three synthetic shots](../docs/getting-started/example.md) to compare
+Python and one adapter. Expect mean arrival times of 100, 120 and 110 ms within
+0.001 ms, then verify that selecting shots 2–3 drops only the first value. Try a
+missing runtime, cancellation, malformed output and a changed wrapper. Check that
+a failed run leaves the previous result identifiable and that a changed runtime
+or wrapper cannot silently reuse stale results.
 
 ## Script catalogue and compatibility direction (2026-10-14)
 

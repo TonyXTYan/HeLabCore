@@ -1,7 +1,23 @@
 # Draft 3 · Optional lab, project and paper packs
 
-**Design sketch only.** Today a group can use a reviewed folder of Python files and
-import detector JSON separately. Is a single selection worth maintaining another format?
+## One active project per tab
+
+**Design decision · 2026-12-20.** Each tab can select one project or leave it unset.
+Two tabs can analyse the same data under different projects. A new user can work
+without any pack. The loader and configuration format remain drafts.
+
+For example, open the synthetic shots twice. One project selects shots 2 and 3,
+the other selects only shot 2. Run the same [Quick Script](../quick-scripts.md)
+in each tab. Changing the first tab’s project must leave the second tab alone.
+
+Proposed behaviour for existing plots and jobs
+
+- Show the tab’s project alongside its script choices. Capture the project, input
+  selection and effective settings when a run starts, including runs with no project.
+- Keep a plot tied to that context when another tab gains focus or a script reloads.
+  Applying a different project to the same data should be an explicit new run.
+- If a project is unavailable on reopen, identify it and offer to locate it.
+  Avoid rerunning a saved plot with unrelated defaults.
 
 ## Would a project need its own pack?
 
@@ -68,7 +84,7 @@ defaults and unrelated projects intact.
 
 ## Decisions to revisit
 
-One active pack or several? How should duplicate analysis IDs, missing dependencies,
+Can tabs use different lab revisions? How should duplicate analysis IDs, missing dependencies,
 incompatible versions and unavailable folders appear? Can the last working selection
 be restored atomically? Would a GUI alone suffice? Any CLI flags, automatic reload
 rules and version constraints are undecided. No package installation is assumed.
