@@ -25,6 +25,7 @@ on:
 
 permissions:
   contents: write  # mike pushes to gh-pages
+  pages: write     # explicitly build the branch after the final push
 
 # One deploy at a time: each pushes a commit to gh-pages.
 concurrency:
@@ -97,3 +98,30 @@ jobs:
           git fetch origin gh-pages:gh-pages || echo "No gh-pages branch yet: mike creates it."
           # Its version, "latest" or "pre-release" when it is the newest of its kind, and the front page.
           python docs/publish/site_versions.py "$version"
+
+      # Pushes by GITHUB_TOKEN do not trigger a Pages build. Build once after
+      # mike has written the version, aliases and landing page.
+      - name: Publish the generated branch and verify its revision
+        if: steps.manual.outputs.present == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/pages"
+          source=$(gh api "$api" --jq '.source.branch + ":" + .source.path')
+          if [[ "$source" != "gh-pages:/" ]]; then
+            echo "::error::Set Settings > Pages to Deploy from a branch, gh-pages / (root)."
+            exit 1
+          fi
+          expected=$(git rev-parse gh-pages)
+          gh api --method POST "$api/builds" --silent
+          for _ in {1..60}; do
+            build=$(gh api "$api/builds/latest" --jq '.commit + ":" + .status')
+            case "$build" in
+              "$expected:built") echo "Pages published $expected"; exit 0 ;;
+              "$expected:errored") echo "::error::Pages failed to build $expected"; exit 1 ;;
+            esac
+            sleep 5
+          done
+          echo "::error::Pages did not publish $expected within five minutes. Last build was $build."
+          exit 1

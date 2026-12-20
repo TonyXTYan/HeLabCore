@@ -1,13 +1,27 @@
 # Install and open your first folder
 
-This page takes you from nothing to a first plot of your data. You do it once; after that you
-only start HeLab.
+## Download a release build
+
+HeLab works with your own data and built-in plots. No private repository, Git or separate
+Python installation is needed for the packaged app.
+
+1. Open [Releases]({repo_url}/releases). Pick a version and expand **Assets**.
+   An alpha is a pre-release. Choose an app archive rather than the source code.
+2. Extract the entire ZIP. Keep the files in the extracted folder together.
+
+    | System | Download | Launch |
+    | --- | --- | --- |
+    | macOS | `HeLab-macos.zip` | Move `HeLab.app` to Applications and open it. |
+    | Windows | `HeLab-windows.zip` | Open `HeLab.exe` inside the extracted folder. |
+    | Ubuntu | `HeLab-ubuntu.zip` | Run `./HeLab` in the extracted HeLab folder. If needed, run `chmod +x HeLab` first. |
+
+3. Check the version under **Help › About HeLab**, then [open a data folder](#find-your-data-folder).
+   Quit any running copy before switching installations.
 
 ## Install from source
 
-HeLab runs on Python 3.11, 3.12, 3.13 and 3.14 (the steps below use 3.13, which the released app is built
-with). The simplest way to get it is [uv](https://docs.astral.sh/uv/), which installs Python by
-itself: you don't need a system Python, conda or admin rights.
+For development or extra Python packages, install Git and [uv](https://docs.astral.sh/uv/).
+HeLab supports Python 3.11 through 3.14. These steps use the release build's Python 3.13.
 
 1. Install uv (once per computer), then open a **new** terminal so `uv` is found:
 
@@ -30,38 +44,35 @@ itself: you don't need a system Python, conda or admin rights.
     uv venv --seed --python 3.13 venv
     ```
 
-3. Activate the environment and install HeLab with the pinned versions:
+3. Install and run the checkout using the commands for your platform.
+
+    **macOS or Linux**
 
     ```bash
-    source venv/bin/activate       # macOS / Linux
-    venv\Scripts\activate          # Windows
-    uv pip install -r requirements.lock -e .
+    uv pip install --python venv/bin/python -r requirements.lock -e .
+    venv/bin/helab --version
+    venv/bin/python -m helab
     ```
 
-4. Start it:
+    **Windows PowerShell**
 
-    ```bash
-    helab
+    ```powershell
+    uv pip install --python .\venv\Scripts\python.exe -r requirements.lock -e .
+    .\venv\Scripts\helab.exe --version
+    .\venv\Scripts\python.exe -m helab
     ```
 
-Next time, activate `venv` and run `helab`, or run `venv/bin/helab` (macOS and Linux) or
-`venv\Scripts\helab` (Windows) without activating.
-
-!!! note
-    On a lab computer, a bare `python` may be a much older interpreter. Always use the one in
-    `venv`. On Windows, start HeLab from the desktop, not over SSH: an administrator SSH session
-    can leave cache folders that a normal start can't write to.
-
-## Or download a release build
-
-Each release on the [releases page]({repo_url}/releases) has a
-ready-built HeLab for macOS (`HeLab.app`), Windows and Linux. Download the archive for your
-system, unpack it and open HeLab. You don't need Python for a release build.
-
-Only one HeLab runs on a computer at a time. If you start a second one, it says "HeLab is
-already running on this computer" and closes; use the window that is already open.
+Repeat the last command from the checkout next time. For a tagged Python install, see
+[Update and restart](../how-to/update.md#update-and-restart-a-pip-install).
+On Windows, launch on the desktop. An elevated SSH session can create cache folders that
+a normal launch cannot write to.
 
 ## Find your data folder
+
+Start with a folder of TXY shots such as `d_txy_forc1.txt`, one event per line
+(time in seconds, X and Y in metres). For raw `d<N>.txt` files, first check your detector
+profile and [convert to TXY](../how-to/convert-txy.md). Verify the [lab parameters](../reference/settings.md#lab-parameters)
+for your experiment before interpreting physical quantities.
 
 The window has three parts: the folder panel on the left, the plot area in the middle, and the
 plot settings and **Scripts** panel on the right. With nothing loaded, the plot area says

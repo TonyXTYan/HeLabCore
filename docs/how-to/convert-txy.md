@@ -100,8 +100,19 @@ A backend that can't run on this computer makes the conversion say why.
 
 ## Which TXY HeLab reads
 
-!!! note "To be written"
-    HeLab reads each shot from the first entry of an ordered list that has a usable TXY: HeLab's
-    TXY of a profile, or **External (MATLAB converter)**, the MATLAB converter's
-    `d_txy_forc<N>.txt`. Settings › TXY converter sets the list; this section will describe how to
-    set it for a folder or a plot.
+A folder can contain several reconstructions of one shot. HeLab checks the list in order
+**for each shot**. For example, with External first and a detector profile second,
+a shot with an external TXY uses it. Another shot without one can use that profile's TXY.
+
+- **Settings › TXY converter › Tabs and Live read › Edit…** changes the default for
+  subsequent loads. **External** means `d_txy_forc<N>.txt`. **Conversion** follows the
+  profile chosen for conversions. Select a specific profile to keep that choice fixed.
+- Right-click a folder and choose **TXY for this folder…** to override the default for
+  that folder. Choose **As Settings** to inherit the default again.
+- Use a plot's **TXY** button to change its input. **As the folder's tab** follows the tab.
+
+A single entry restricts the input to that source. With several entries, HeLab can fall
+back to the folder list for a plot, then the settings list, External and finally the most
+recent current HeLab conversion. A file still being written blocks fallback for that shot.
+Check **Folder details** for fallback shots. If an analysis requires just one calibration,
+choose only that profile and check the loaded shot count.

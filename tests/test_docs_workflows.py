@@ -122,6 +122,16 @@ def test_the_workflow_deploys_through_the_site_versions_plan() -> None:
     assert "[ -f docs/publish/site_versions.py ]" in text
 
 
+def test_pages_build_follows_the_final_manual_push_and_checks_the_commit() -> None:
+    text = (WORKFLOWS / "docs-site.yml").read_text(encoding="utf-8")
+    assert "pages: write" in text
+    publish = text.split('python docs/publish/site_versions.py "$version"', 1)[1]
+    assert 'gh-pages:/' in publish
+    assert 'expected=$(git rev-parse gh-pages)' in publish
+    assert 'gh api --method POST "$api/builds"' in publish
+    assert '"$api/builds/latest"' in publish and '"$expected:built"' in publish
+
+
 def test_until_a_stable_release_the_front_page_says_so_and_links_the_newest_pre_release() -> None:
     """Q56.3: each pre-release is a version; the newest takes ``pre-release``; with no stable release the
     front page is the "No stable release yet" template, linking to ``pre-release``."""

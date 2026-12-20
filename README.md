@@ -19,15 +19,40 @@ HeLab was written for a metastable helium BEC experiment, whose detector records
   MATLAB converter the group used before (`helab convert`, also headless);
 - runs analysis scripts as interactive plots, and lets you write your own.
 
-It runs on macOS, Windows and Linux. The [user manual](docs/index.md) covers everything below
-in more detail.
+## Start here
+
+[Download HeLab](https://github.com/TonyXTYan/HeLabCore/releases) ·
+[User manual](https://tonyxtyan.github.io/HeLabCore/) ·
+[First plot](docs/getting-started/install.md#open-your-first-plot)
+
+HeLab runs on its own. The packaged app includes Python, built-in analyses and an offline
+manual. You can open your data without Git, an account or a lab repository.
+
+1. Choose a release and expand **Assets**. An alpha is a pre-release. Download the ZIP for
+   your system and extract the whole archive. The **Source code** links are for developers.
+2. On macOS, open `HeLab.app`. On Windows, open `HeLab.exe` in the extracted folder.
+   On Ubuntu, run `./HeLab` inside the extracted HeLab folder. Keep its supporting files together.
+3. Use **File › Open** to select a folder with TXY shots. Once it loads, choose
+   **Scripts › Basic Plots › Counts per shot › Plot**. For raw pulses, start with the
+   [converter guide](docs/how-to/convert-txy.md).
+
+### Use your own experiment settings
+
+- Check **Settings › Lab parameters** and **Settings › TXY converter** before interpreting
+  results. A detector profile controls conversion. Lab parameters affect analysis.
+- Choose **Load Scripts…** in the Scripts panel to add a trusted local folder. The
+  [example analysis](docs/how-to/write-a-script.md) plots mean arrival time per shot.
+- For a group, see [Share scripts and detector profiles](docs/how-to/share-scripts.md).
+  A shared folder or private repository is optional.
 
 HeLab's defaults (detector constants, conversion profiles, the analyses in `helab/scripts/`) are
-those of the helium BEC group it was written for. They are a working example: another DLD setup
-needs its own profile, and the manual's [settings reference](docs/reference/settings.md) and
-[converter guide](docs/how-to/convert-txy.md) say where those live.
+examples from a helium BEC experiment. For another DLD setup, check the
+[settings reference](docs/reference/settings.md) and choose or create a profile appropriate
+to your detector.
 
-## Install
+## Install from source
+
+Use this route to develop HeLab or install additional Python dependencies. Install Git first.
 
 HeLab runs on Python 3.11, 3.12, 3.13 and 3.14; CI tests all four on macOS, Windows and Linux, and the
 released app is built with 3.13. These steps use [uv](https://docs.astral.sh/uv/), which installs
@@ -54,37 +79,39 @@ Python by itself, so you don't need a system Python, conda or admin rights.
     uv venv --seed --python 3.13 venv
     ```
 
-    `--seed` puts `pip` inside the venv, so a bare `pip install` can't fall through to another
-    Python on your `PATH`.
+    `--seed` installs `pip` inside the environment. The commands below explicitly select
+    this environment, so they also work without activation.
 
-3. Activate the environment and install HeLab:
+3. From the checkout, install the locked dependencies and the editable application.
+   Choose the commands for your platform below.
 
-    ```bash
-    source venv/bin/activate       # macOS / Linux
-    venv\Scripts\activate          # Windows (cmd or PowerShell)
-    uv pip install -r requirements.lock -e .
-    python native/build.py         # optional: the converter's compiled backend (needs a C compiler)
-    ```
-
-    `requirements.lock` pins every package to the versions CI tests on macOS, Windows and Linux;
-    `requirements.txt` lists only the direct dependencies, unpinned.
-
-4. Run it:
+    **macOS and Linux**
 
     ```bash
-    helab                                                # or: python -m helab
-    helab convert --watch FOLDER [--once] [--output temp|cache|beside]   # headless TXY converter
-    helab --version                                      # version and build details, no window
+    uv pip install --python venv/bin/python -r requirements.lock -e .
+    venv/bin/helab --version
+    venv/bin/python -m helab
     ```
 
-    Next time, activate `venv` and run `helab`, or run `venv/bin/helab` (`venv\Scripts\helab` on
-    Windows) without activating.
+    **Windows PowerShell**
+
+    ```powershell
+    uv pip install --python .\venv\Scripts\python.exe -r requirements.lock -e .
+    .\venv\Scripts\helab.exe --version
+    .\venv\Scripts\python.exe -m helab
+    ```
+
+Repeat the last command to launch again. To use short commands such as `helab` or `pytest`,
+activate this environment with `source venv/bin/activate` (macOS/Linux),
+`.\venv\Scripts\Activate.ps1` (PowerShell) or `venv\Scripts\activate.bat` (cmd).
+For the optional compiled converter, run `python native/build.py` in that environment
+with a C compiler installed. For headless conversion see the [CLI reference](docs/reference/command-line.md).
 
 Notes:
 
 - Without uv: with Python 3.11, 3.12, 3.13 or 3.14 already installed, `python3.13 -m venv venv` (or that
-  version's `python3.x`) then
-  `pip install -r requirements.lock -e .` works too.
+  version's `python3.x`), activate the environment, then run
+  `python -m pip install -r requirements.lock -e .`.
 - On a shared lab PC, the bare `python` may be an old interpreter. Use the one in `venv`.
 - On Windows, start HeLab from the desktop rather than over SSH: an administrator's SSH session
   runs elevated and can leave cache folders a normal launch can't write to.
@@ -139,7 +166,8 @@ run its own scratch folder: `pytest --basetemp="$env:TEMP/helab-pytest-fresh"`.
 
 ## User manual
 
-The manual is in [`docs/`](docs/index.md), built with [MkDocs](https://www.mkdocs.org/) and the
+Read the [published manual](https://tonyxtyan.github.io/HeLabCore/) for released versions.
+For changes on this branch, see [`docs/`](docs/index.md). It uses [MkDocs](https://www.mkdocs.org/) and the
 Material theme. Its tools are separate from the app's:
 
 ```bash
@@ -149,6 +177,12 @@ mkdocs build --strict                         # as CI builds it: any warning fai
 ```
 
 ## Versioning and releases
+
+The Docs site workflow publishes the tagged manual to `gh-pages`. In **Settings › Pages**,
+select **Deploy from a branch**, `gh-pages`, `/ (root)`. After publishing, check the
+[version list](https://tonyxtyan.github.io/HeLabCore/versions.json) and open the version's
+installation guide. A README at the site root with missing version URLs usually means Pages
+is serving the source branch.
 
 The version lives only in `helab/_version.py` (PEP 440, no leading `v`, for example `0.0.9a1`).
 Development happens on `dev/v<version>` branches; a squash merge to `main` makes CI build every

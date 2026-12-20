@@ -4,9 +4,9 @@ The product overview, priority list and index of the feature plans in this folde
 Horizons describe sequencing, not promised dates. Feature scope and implementation
 details remain drafts until resolved during design.
 
-Manual work lives in [.ai/MANUAL_TODO.md](../.ai/MANUAL_TODO.md) and known issues in
-[known-issues.md](known-issues.md); review history and
-validation evidence live in `.ai/sessions/`; settled decisions live in `.ai/memory/results/`.
+See [known issues](known-issues.md) for problems and workarounds. Older entries refer
+to session records and manual checklists from before the split. Those files are outside
+this repository.
 
 How to use it:
 
@@ -16,7 +16,12 @@ How to use it:
 - Keep each item to one or two lines; link substantial features to a document
   in this folder. Keep priority/completion here rather than duplicating task lists.
 
-## Now: v0.0.9
+## Ideas under discussion
+
+- 2026-12-20 · [Standalone use and optional lab packs](lab-packs/README.md) — drafts 2–6.
+  Scope and sequence are open. No implementation or release is scheduled.
+
+## Historical planning for v0.0.9
 
 v0.0.8a1 went to `main` by PR on 2026-11-04 (HeLab PR #11, squash `a0c7f5c`, tag `v0.0.8a1`), the first
 release with zips; Tony published it the same day as a full GitHub release, not a pre-release, on purpose (GitHub's

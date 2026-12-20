@@ -15,6 +15,7 @@ It runs on macOS, Windows and Linux.
   [following a folder live](how-to/live.md),
   [converting raw files to TXY](how-to/convert-txy.md) and
   [writing your own analysis script](how-to/write-a-script.md).
+- **Working in a group?** [Share scripts and detector profiles](how-to/share-scripts.md) using a folder or your own repository.
 - **Looking something up?** See the [command line](reference/command-line.md), the
   [settings](reference/settings.md), the [`.hlb` file format](hlb-format.md) and the
   [API for script writers](reference/api/index.md).
