@@ -50,6 +50,10 @@ class MemoryReleases:
         assert tag == TAG
         return self.release
 
+    def get_release_by_id(self, release_id: int, tag: str) -> Draft | None:
+        assert tag == TAG
+        return self.release if self.release is not None and self.release.id == release_id else None
+
     def verify_tag(self, tag: str, commit: str) -> None:
         assert tag == TAG
         if self.tag_sha != commit:
@@ -276,6 +280,58 @@ def test_publication_during_recovery_stops_further_writes(tmp_path: Path) -> Non
     with pytest.raises(ValueError, match="published"):
         publish_draft(api, TAG, SHA, True, archives(tmp_path), "Notes")
     assert api.uploads == [ASSET_NAMES[0]]
+
+
+def test_a_new_draft_the_release_list_does_not_show_yet_is_still_filled(tmp_path: Path) -> None:
+    """HeLabCore's v0.0.8a1 (2026-12-17): the draft was made, the release list read a moment later didn't
+    show it, and the job stopped with an empty draft. The draft is read by its id, so a list that lags
+    behind doesn't stop the upload."""
+    class ListLags(MemoryReleases):
+        def get_release(self, tag: str) -> Draft | None:
+            assert tag == TAG
+            return None
+    api = ListLags()
+    publish_draft(api, TAG, SHA, True, archives(tmp_path), "Notes")
+    assert api.creations == 1 and api.uploads == list(ASSET_NAMES)
+    assert release_complete(api.release, SHA)
+
+
+def test_a_second_release_of_the_tag_still_stops_the_upload(tmp_path: Path) -> None:
+    class Replaced(MemoryReleases):
+        def get_release(self, tag: str) -> Draft | None:
+            assert tag == TAG
+            return None if self.release is None else replace(self.release, id=2)
+    api = Replaced()
+    with pytest.raises(ValueError, match="replaced"):
+        publish_draft(api, TAG, SHA, True, archives(tmp_path), "Notes")
+    assert api.uploads == []
+
+
+def test_a_release_read_by_its_id_is_none_when_gone_or_another_tags(monkeypatch: pytest.MonkeyPatch) -> None:
+    api = GitHubReleases("owner/repo")
+    answers: dict[str, object] = {
+        "repos/owner/repo/releases/1": {"tag_name": TAG, "id": 1, "draft": True, "body": "Notes"},
+        "repos/owner/repo/releases/2": {"tag_name": "v0.0.4", "id": 2, "draft": True, "body": ""},
+        "repos/owner/repo/releases/3": {"tag_name": "untagged-ab12", "id": 3, "draft": True, "body": "",
+                                        "name": f"Automated Release {TAG}"},
+    }
+
+    def request(method: str, endpoint: str, payload: dict[str, object] | None = None,
+                file: Path | None = None) -> object:
+        if endpoint.endswith("assets?per_page=100&page=1"):
+            return []
+        if endpoint == "repos/owner/repo/releases/404":
+            raise subprocess.CalledProcessError(1, "gh api", stderr="gh: Not Found (HTTP 404)")
+        if endpoint == "repos/owner/repo/releases/500":
+            raise subprocess.CalledProcessError(1, "gh api", stderr="gh: Server Error (HTTP 500)")
+        return answers[endpoint]
+    monkeypatch.setattr(api, "_request", request)
+    assert api.get_release_by_id(1, TAG) == Draft(1, True, "Notes", ())
+    assert api.get_release_by_id(2, TAG) is None
+    assert api.get_release_by_id(3, TAG) == Draft(3, True, "", ())
+    assert api.get_release_by_id(404, TAG) is None
+    with pytest.raises(subprocess.CalledProcessError):  # Only a 404 means gone.
+        api.get_release_by_id(500, TAG)
 
 
 def mock_git(monkeypatch: pytest.MonkeyPatch, *, version: str = "0.0.5a1", ancestor: bool = True) -> None:

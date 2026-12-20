@@ -83,7 +83,7 @@ class Velocities:
 
     @property
     def valid(self) -> npt.NDArray[np.bool_]:
-        return np.all(np.isfinite(self.values), axis=1)
+        return np.asarray(np.all(np.isfinite(self.values), axis=1), dtype=np.bool_)
 
     def in_recoils(self, recoil: float) -> Array:
         """The velocities in units of ``recoil`` (``recoil_velocity``), a new read-only array."""

@@ -83,7 +83,7 @@ jobs:
             source venv/bin/activate
           fi
           python -m pip install --upgrade pip
-          # The lock covers Python 3.12 to 3.14 (uv pip compile --universal --python-version 3.12 --no-header), so
+          # The lock covers Python 3.11 to 3.14 (uv pip compile --universal --python-version 3.11 --no-header), so
           # every supported Python installs the same pins; a tag older than the lock installs requirements.txt.
           if [ -f requirements.lock ]; then
             pip install -r requirements.lock
@@ -127,7 +127,7 @@ jobs:
     # The suite in groups, each a job of its own (Q16.2): every test is in exactly one, by a hash of
     # its node ID (tests/conftest.py, --test-group), and the caller's result (the release gate's needs)
     # is a failure if any group fails. All keep running if one fails. Three for every required job
-    # (Python 3.12, 3.13 and 3.14, on every OS): with two, Windows' groups took 20.3 and 21.1 min of
+    # (Python 3.11 to 3.14, on every OS): with two, Windows' groups took 20.3 and 21.1 min of
     # pytest (Ground CI 41476107464, ~9150 tests and growing) against its 30-min limit. An experimental
     # job (none at present) keeps two.
     strategy:
@@ -194,7 +194,7 @@ jobs:
             source venv/bin/activate
           fi
           python -m pip install --upgrade pip
-          # Every supported Python (3.12 to 3.14) installs the pinned lock, which covers them all; a
+          # Every supported Python (3.11 to 3.14) installs the pinned lock, which covers them all; a
           # recovery build of a tag older than the lock installs requirements.txt unpinned. Both without
           # the converter's optional backends and their build tools: the backends job tests those,
           # and this suite runs in the environment it had before they shipped (their tests skip).

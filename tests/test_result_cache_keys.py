@@ -60,11 +60,37 @@ def test_every_part_of_the_key_changes_the_lookup(part: str) -> None:
 def test_the_key_names_the_environment_and_not_the_folder_or_found(monkeypatch: pytest.MonkeyPatch) -> None:
     key = result_cache.lookup_key(BASE)
     assert "root_key" not in key and "found" not in key
-    assert set(key["environment"]) == {"python", "numpy", "scipy", "helab"}
+    assert set(key["environment"]) == {"python", "numpy", "scipy", "helab", "txy_reader"}
     monkeypatch.setattr(result_cache, "environment", lambda: {**key["environment"], "numpy": "0.0"})
     other = result_cache.lookup_key(BASE)
     assert result_cache.digest(other) != result_cache.digest(key)
     assert result_cache.outdated_reasons(key, other) == (f"numpy {key['environment']['numpy']} → 0.0",)
+
+
+def test_a_result_saved_before_the_txy_reader_was_keyed_is_outdated() -> None:
+    """A result made from data read before HeLab dropped NUL-damaged TXY lines (no ``txy_reader`` in its
+    environment) may hold a number cut at its first NUL: never an exact match, shown as outdated."""
+    from helab.io_ops.infra import TXY_READER
+    key = result_cache.lookup_key(BASE)
+    older = {**key, "environment": {name: value for name, value in key["environment"].items() if name != "txy_reader"}}
+    assert result_cache.digest(older) != result_cache.digest(key)
+    assert result_cache.outdated_reasons(older, key) == (f"txy_reader ? → {TXY_READER}",)
+
+
+def test_an_older_readers_data_shown_from_the_cache_keys_its_results_by_that_reader() -> None:
+    """Codex on PR #6: data an older TXY reader made, shown from the disk cache before a load reads it again, has
+    the same fingerprints as the data read again; a result made from it is keyed by that reader, never found for
+    the data read again (and the other way round)."""
+    from helab.io_ops.infra import TXY_READER
+    data = {shot: np.full((4, 3), float(shot)) for shot in (1, 2, 3)}
+    prints = [[shot, 10 + shot, 100 + shot] for shot in data]  # (As ``view()``'s: only the reader differs.)
+    older = build_view(Dataset("/data/root/run", "sig-None", data,
+                               {"fingerprint": prints, "verified": False, "txy_reader": 1}, 0))
+    assert older.provenance.txy_reader == 1 and view().provenance.txy_reader is None
+    key, older_key = result_cache.lookup_key(BASE), result_cache.lookup_key(context(older))
+    assert older_key["environment"]["txy_reader"] == "1" and key["environment"]["txy_reader"] == str(TXY_READER)
+    assert result_cache.digest(older_key) != result_cache.digest(key)
+    assert result_cache.outdated_reasons(older_key, key) == (f"txy_reader 1 → {TXY_READER}",)
 
 
 def test_outdated_reasons_name_what_changed() -> None:

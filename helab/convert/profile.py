@@ -352,7 +352,9 @@ def builtin_files() -> dict[str, DetectorProfile]:
     """The built-in profiles as their packaged JSON files hold them, by name (A10.3)."""
     from importlib import resources
     found: dict[str, DetectorProfile] = {}
-    for entry in resources.files(__package__).joinpath(BUILTIN_FOLDER).iterdir():
+    # This module's package, by name: Python 3.11's ``files`` takes no ``None``, which ``__package__``
+    # may be to a type checker.
+    for entry in resources.files(__name__.rpartition(".")[0]).joinpath(BUILTIN_FOLDER).iterdir():
         if entry.name.endswith(".json"):
             profile = DetectorProfile.from_json(entry.read_text(encoding="utf-8"))
             found[profile.name] = profile

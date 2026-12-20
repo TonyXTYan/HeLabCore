@@ -23,7 +23,7 @@ from helab.views.CacheDialogs import CacheDialogs, legacy_text, room_items, room
 from test_cache_tab import admin_request, finish, frozen_cache, inventory, make_tab, pending, hold
 
 MB = 10**6
-pytestmark = pytest.mark.no_auto_data_root
+pytestmark = [pytest.mark.no_auto_data_root, pytest.mark.usefixtures("v0_0_8_read_through")]
 
 
 def two_stores(tmp_path: Path) -> Path:

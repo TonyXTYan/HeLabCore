@@ -98,7 +98,7 @@ jobs:
             source venv/bin/activate
           fi
           python -m pip install --upgrade pip
-          # The lock covers Python 3.12 to 3.14, so every build installs the same pins; a recovery
+          # The lock covers Python 3.11 to 3.14, so every build installs the same pins; a recovery
           # build of a tag older than the lock installs requirements.txt unpinned.
           if [ -f requirements.lock ]; then
             pip install -r requirements.lock

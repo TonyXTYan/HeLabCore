@@ -193,17 +193,17 @@ def test_a_compiled_build_downloads_and_a_source_checkout_updates(qtbot: QtBot, 
 
 def test_branch_mode_offers_the_newest_green_commit(qtbot: QtBot, tmp_path: Path,
                                                     monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(build_info, "upstream_repository", lambda root, branch: "HeBECANU/HeLab")
+    monkeypatch.setattr(build_info, "upstream_repository", lambda root, branch: "TonyXTYan/HeLabCore")
     update_settings._upstream.cache_clear()
     build = BuildInfo(version="0.0.8a1", commit=C_OLD, branch="dev/v0.0.9", dirty=False)
     green, red = "2" * 40, "3" * 40
-    fake = FakeGitHub(replies("HeBECANU/HeLab", **{
-        f"/repos/HeBECANU/HeLab/compare/{C_OLD}...dev/v0.0.9": compare("ahead", [green, red]),
-        f"/repos/HeBECANU/HeLab/commits/{red}/check-runs": runs({"macos Build": "cancelled"}),
-        f"/repos/HeBECANU/HeLab/commits/{green}/check-runs": runs()}))
+    fake = FakeGitHub(replies("TonyXTYan/HeLabCore", **{
+        f"/repos/TonyXTYan/HeLabCore/compare/{C_OLD}...dev/v0.0.9": compare("ahead", [green, red]),
+        f"/repos/TonyXTYan/HeLabCore/commits/{red}/check-runs": runs({"macos Build": "cancelled"}),
+        f"/repos/TonyXTYan/HeLabCore/commits/{green}/check-runs": runs()}))
     check = made(qtbot, tmp_path, build, fake)
     chosen = check.settings()
-    assert (chosen.repository, chosen.mode) == ("HeBECANU/HeLab", BRANCH)
+    assert (chosen.repository, chosen.mode) == ("TonyXTYan/HeLabCore", BRANCH)
     with qtbot.waitSignal(check.finished, timeout=5000):
         check.start(manual=True)
     offer = check.status.offer
@@ -251,18 +251,22 @@ def test_the_default_mode_follows_what_the_checkout_is_on(monkeypatch: pytest.Mo
 
 
 def test_only_a_known_repository_is_used(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(build_info, "upstream_repository", lambda root, branch: "hebecanu/helab")
+    monkeypatch.setattr(build_info, "upstream_repository", lambda root, branch: "tonyxtyan/helabcore")
     update_settings._upstream.cache_clear()
     settings = app_settings()
     on_branch = BuildInfo(commit=C_OLD, branch="dev/v0.0.9")
-    assert update_settings.read(settings, on_branch).repository == "HeBECANU/HeLab"  # (Q~1: its upstream's.)
+    assert update_settings.read(settings, on_branch).repository == "TonyXTYan/HeLabCore"  # (Q~1: as listed.)
     settings.setValue(UPDATES_REPOSITORY_SETTING, "someone/HeLab")
-    assert update_settings.read(settings, on_branch).repository == "HeBECANU/HeLab"
-    settings.setValue(UPDATES_REPOSITORY_SETTING, "TonyXTYan/HeLabCore")
+    assert update_settings.read(settings, on_branch).repository == "TonyXTYan/HeLabCore"
+    # The lab's old copy isn't a source any more: its checkout and its stamped build follow the default.
+    monkeypatch.setattr(build_info, "upstream_repository", lambda root, branch: "HeBECANU/HeLab")
+    update_settings._upstream.cache_clear()
+    settings.setValue(UPDATES_REPOSITORY_SETTING, "HeBECANU/HeLab")
     assert update_settings.read(settings, on_branch).repository == "TonyXTYan/HeLabCore"
     stamped = BuildInfo(commit=C_OLD, built_at="2026-11-01T00:00:00+00:00", repository="HeBECANU/HeLab")
     settings.remove(UPDATES_REPOSITORY_SETTING)
-    assert update_settings.read(settings, stamped).repository == "HeBECANU/HeLab"
+    assert update_settings.read(settings, stamped).repository == "TonyXTYan/HeLabCore"
+    assert update_settings.read(settings, on_branch).repository == "TonyXTYan/HeLabCore"
     assert update_settings.read(settings, BuildInfo(commit=C_OLD, branch="detached")).repository == "TonyXTYan/HeLabCore"
     update_settings._upstream.cache_clear()
 
@@ -293,13 +297,14 @@ def test_settings_rows_save_and_load(qtbot: QtBot, monkeypatch: pytest.MonkeyPat
     assert rows.check_at_start.isChecked() and not rows.prereleases.isChecked()
     assert rows.mode.currentData() == BRANCH and rows.mode.isEnabled()
     rows.mode.setCurrentIndex(rows.mode.findData(RELEASES))
-    rows.repository.setCurrentIndex(rows.repository.findData("HeBECANU/HeLab"))
+    assert rows.repository.findData("HeBECANU/HeLab") == -1  # (TonyXTYan/HeLabCore is the only source.)
+    rows.repository.setCurrentIndex(rows.repository.findData("TonyXTYan/HeLabCore"))
     rows.prereleases.setChecked(True)
     rows.check_at_start.setChecked(False)
     rows.save(settings)
     chosen = update_settings.read(settings, build)
     assert (chosen.mode, chosen.repository, chosen.prereleases, chosen.check_at_start) == (
-        RELEASES, "HeBECANU/HeLab", True, False)
+        RELEASES, "TonyXTYan/HeLabCore", True, False)
     rows.mode.setCurrentIndex(rows.mode.findData(BRANCH))
     rows.save(settings)
     assert settings.value(UPDATES_MODE_SETTING) is None  # (The default keeps following the checkout.)

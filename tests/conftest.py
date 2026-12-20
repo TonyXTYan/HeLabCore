@@ -691,3 +691,13 @@ def no_file_manager(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, list[str
         return True
     monkeypatch.setattr(file_manager, "launch", launch)
     return launched
+
+
+@pytest.fixture
+def v0_0_8_read_through(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep's store-v3 read-through as in v0.0.8 (V~3). It ends when v0.0.9 starts, so from 0.0.9a1 this
+    checkout's own version turns it off; the tests of the read-through use this fixture to run as v0.0.8
+    would. A version named in the call is still honoured, and a test of v0.0.9's behaviour sets it off itself."""
+    from helab.utils import cache_store
+    real = cache_store.legacy_read_through
+    monkeypatch.setattr(cache_store, "legacy_read_through", lambda version=None: real(version or "0.0.8"))

@@ -163,11 +163,39 @@ How to use it:
   (77), `test_typing` (33), `test_store_v3_question` (15). New since v0.0.7: 3.11's Converter backends fail 3
   (`test_convert_helab`'s cache-move and WAL tests). Not looked into; the required 3.13 jobs were green with no
   RERUN.
-- [ ] **pandas is held below 3.1** (`setup.py`, `requirements.txt`; 2026-12-16, HeLabCore Python range PR). pandas
-  3.1.2's `read_csv` raises `ValueError: could not convert string to float: '\x00\x00\x00\x00'` on a TXY that ends in
-  NUL bytes (an interrupted write), where 3.0.6 reads a NaN row that HeLab drops and flags; under 3.1 the whole shot
-  fails (`test_txy_files.py`'s `[zeros]` cases, on 3.12 and 3.13 alike). The readers are `io_ops/infra.py` and
-  `io_ops/txy_cache.py`. Likely fix: strip trailing NULs before parsing (keeping the flag), then lift the cap.
+- [x] **Python 3.11 wasn't supported** (2026-12-16, HeLabCore). Two causes, both fixed 2026-12-16 (3.11 PR):
+  `sqlite3.Connection.setconfig` (3.12+), which stops a read checkpointing a WAL store on close, and NumPy 2.5 /
+  SciPy 1.18, which need 3.12. 3.11 reads stores with `mode=ro` instead (`helab/utils/sqlite_read.py`): tested on
+  3.11 with SQLite 3.45 and 3.53, a normal `query_only` connection closing last rewrote `records.sqlite` and
+  deleted the `-wal`, `mode=ro` left both byte for byte, and `immutable=1` missed committed WAL rows
+  (`tests/test_sqlite_read.py` keeps the check, the 3.11 path on every Python). `legacy_store` drops its
+  `mode=rw` fallback on 3.11, so a WAL store-v3 without its `-shm` in a read-only folder isn't read there. The lock
+  pins NumPy 2.4.6, SciPy 1.17.1 and contourpy 1.3.3 (their last 3.11 releases) for 3.11 alone; every 3.12+ pin
+  is as before. Before: 60 failures on 3.11, about 50 of them `setconfig`.
+- [x] **pandas was held below 3.1** (2026-12-16, HeLabCore Python range PR). pandas 3.1.2's `read_csv` raises
+  `ValueError: could not convert string to float: '\x00\x00\x00\x00'` on a TXY with NUL bytes in it (an
+  interrupted write), so the whole shot failed. pandas 3.0.6 was worse in one case: it cut a field at its first NUL,
+  so `0.2,0.0\x00\x00,0.005` (a number written as far as `0.0`) read as a complete, wrong row. Fixed 2026-12-16
+  (NUL-tail PR): `io_ops/infra.txy_frame`, used by both readers (`infra._read_txy_file`, `txy_cache.txy_array`),
+  turns every line holding a NUL into `,,` (three NaN, dropped and flagged as before) and the cap is gone; lock
+  pandas 3.1.2. `test_txy_files.py::test_a_line_with_nul_bytes_reads_as_one_nan_row` (9 cases) fails on the old
+  reader under pandas 3.0.6 and 3.1.2 and passes with the fix.
+- [x] **Data cached before the NUL fix kept its cut numbers** (2026-12-16, Codex and Copilot on the NUL-tail and
+  3.11 PRs). Checked under pandas 3.0.6: `2.25\x0079,2,3` read as the row (2.25, 2, 3) and `0.2,0.0\x00\x00,0.005`
+  as (0.2, 0.0, 0.005), in a shot not flagged problematic; a NUL at a line's end left NaN there, flagged as
+  now. The fix changes what a file reads as without changing its fingerprint (size, mtime), so a disk cache,
+  data held from a cached read, and a disk-cached analysis result made before it kept those rows. Fixed
+  2026-12-16 (PR #6): a saved dataset's or store-v4 view's `info` records the reader (`txy_reader`,
+  `infra.TXY_READER` = 2). A cache without it serves a cached read as before (unchecked, as always), but its
+  quick check doesn't apply and the next load reads every shot again from its TXY file, held shots too unless a
+  load of this session read them (`memory_check`), and saves them, store-v4's layer entries replaced even where
+  the shot's key and flag are unchanged (`Access.write(replace=)`). The result cache's environment names the
+  reader, so a result saved before is shown as outdated ("txy_reader ? → 2") and run again. A cached read of an
+  older reader's data says which reader made it (the loaded event's `txy_reader`, `Provenance.txy_reader`), and
+  a result made from it offline is keyed by that reader, so it is never found for the data read again under the
+  same fingerprints (Codex on PR #6; `test_result_cache_keys.py`). Each folder is
+  read in full once after the update. `test_txy_loading.py::test_a_cache_an_older_txy_reader_saved_is_read_again_once`
+  (store-v3 and store-v4) fails without the fix.
 - [x] **Four tests failed at teardown on Python 3.12 or 3.14 only** (`test_folder_icons`, `test_live_check`,
   `test_gui_responsiveness`, `test_test_isolation`): `no_real_data`'s teardown globbed the refusal folder while the
   test's failing `os.stat`/`os.scandir` fakes were still patched in, and `Path.glob` calls them on 3.12 and 3.14 but

@@ -4,8 +4,8 @@ HeLab (Helium Experiment Lab Analysis Board) is a PyQt6 desktop app for real-tim
 helium BEC experiment's delay-line-detector data. It browses data folders, loads and caches TXY
 files, follows new shots live and runs pluggable analysis scripts as interactive plots.
 
-`TonyXTYan/HeLabCore` (this repository) is where HeLab is developed and released; a research
-group may keep its own copy (for example `HeBECANU/HeLab`), which the in-app updater also knows.
+`TonyXTYan/HeLabCore` (this repository) is where HeLab is developed and released, and the only
+repository the in-app updater takes updates from (`helab/updates/github.py`'s `REPOSITORIES`).
 
 **This file holds the rules every change follows, plus a map**, for people and coding agents
 alike (`CLAUDE.md` points here). The detail of each area is in
@@ -37,9 +37,10 @@ repository. Read those IDs as labels; the text around them carries the decision.
 
 ## Setup and commands
 
-Python 3.12, 3.13 and 3.14 are supported (`setup.py`: `>=3.12`; 3.12's `sqlite3.Connection.setconfig`
-is the floor). 3.13 is the default: the release is built with it. One `requirements.lock`, compiled
-for 3.12 (`--universal`), serves all three. Use uv, as in the README's "Install":
+Python 3.11 to 3.14 are supported (`setup.py`: `>=3.11`). 3.13 is the default: the release is built
+with it. One `requirements.lock`, compiled for 3.11 (`--universal`), serves all four; it pins NumPy,
+SciPy and contourpy separately for 3.11 (their last 3.11 releases) and nothing else differs. 3.11 has
+no `sqlite3.Connection.setconfig`, so store reads there use `mode=ro` (`helab/utils/sqlite_read.py`). Use uv, as in the README's "Install":
 
 ```bash
 uv python install 3.13
@@ -167,8 +168,9 @@ Each rule names the area file with the detail.
   - session-only lists drop their oldest entries;
   - an update that rebuilt the venv deletes the venv kept before the previous one
     (`<venv>.previous-<UTC>`) once the new version has started (`updater.DELETE_OLDER_VENV`, Q68.8); the
-    updater's own `venv.new`/`venv.failed`/`pycache-<token>`, and at start its copies, requests and marks
-    over an hour old and update logs beyond 20 (`launch.tidy`);
+    updater's own `venv.new`/`venv.failed`/`pycache-<token>`, a pip update's `source-<token>.git` and
+    requirement files, and at start its copies, requests, marks and those leftovers over an hour old and update
+    logs beyond 20 (`launch.tidy`);
   - the RAM budget evicts datasets and releases plots (never closes them);
   - a beside conversion deletes its own leftover temporary TXY in that source folder, names
     matching exactly `io_ops.convert.partial()` (`.d_txy_helab_<tag>_<N>.txt.<16 hex>.partial`),
@@ -242,7 +244,8 @@ that needs Python uses `weakref.finalize` (`tests/test_destroyed_connections.py`
 - The version bump goes on the PR branch.
 - Never modify a published release or move a tag.
 - HeLab never changes its own code while it or a helper runs: only the updater
-  (`helab/updates/updater.py`, a standard-library copy run by the base Python) changes a checkout, after
+  (`helab/updates/updater.py`, a standard-library copy run by the base Python) changes a checkout or a pip
+  install's venv, after
   HeLab, its helpers and its locks are gone; never from an SSH or elevated session.
 
 ## Code map
@@ -266,4 +269,4 @@ that needs Python uses `weakref.finalize` (`tests/test_destroyed_connections.py`
 | `helab/utils/app_log.py`, `gui_watchdog.py`, `events.py`, `dash_server.py` | logging, stall dumps, notifications, the Plotly server | [app-runtime-and-ui](.ai/architecture/app-runtime-and-ui.md), [plots-and-scripts](.ai/architecture/plots-and-scripts.md) |
 | `docs/`, `mkdocs.yml`; `helab/utils/user_manual.py` | the user manual (MkDocs Material, API reference by mkdocstrings); Help › User manual's targets | [release-and-ci](.ai/architecture/release-and-ci.md), [plots-and-scripts](.ai/architecture/plots-and-scripts.md), [app-runtime-and-ui](.ai/architecture/app-runtime-and-ui.md) |
 | `tests/conftest.py` | isolation: data guard, private store, settings, folders | [testing](.ai/architecture/testing.md) |
-| `.github/workflows/` | CI: 3.13 on macOS, Windows, Ubuntu; 3.12 and 3.14 too on PRs (required) | [release-and-ci](.ai/architecture/release-and-ci.md) |
+| `.github/workflows/` | CI: 3.13 on macOS, Windows, Ubuntu; 3.11, 3.12 and 3.14 too on PRs (required) | [release-and-ci](.ai/architecture/release-and-ci.md) |

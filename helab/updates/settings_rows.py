@@ -1,8 +1,8 @@
 """Settings › General's update rows, one line each: "Check for updates at start (once a day)", and "Updates
 from:" with the repo, the mode (Q65.3: the branch HeLab runs from, or releases) and "Include pre-releases".
 
-A compiled build shows releases only (the mode disabled, its tooltip says why); a checkout off a branch can't
-pick the branch mode. Saved only with Settings' Save, like the other rows.
+A compiled build and a pip install show releases only (the mode disabled, its tooltip says why); a checkout off
+a branch can't pick the branch mode. Saved only with Settings' Save, like the other rows.
 """
 from __future__ import annotations
 
@@ -37,7 +37,10 @@ class UpdateSettingsRows:
         if source and branch:
             self.mode.addItem(f"The branch HeLab runs from ({build.branch})", BRANCH)
         self.mode.addItem("Releases", RELEASES)
-        if not source:
+        if update_settings.pip_install(build) is not None:
+            self.mode.setEnabled(False)
+            self.mode.setToolTip("HeLab was installed with pip from a release tag: it updates from release to release")
+        elif not source:
             self.mode.setEnabled(False)
             self.mode.setToolTip("A compiled HeLab only checks releases; download them from the release page")
         elif not branch:

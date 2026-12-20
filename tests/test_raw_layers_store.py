@@ -25,7 +25,7 @@ A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 RUN, X, Y, Z = (f"root://{A}/{name}" for name in ("run", "x", "y", "z"))
 RECORD: DatasetRecord = {"ram_bytes": 1, "rows": 1, "shots": 1, "fingerprint": [], "problematic": [], "info": {}}
-pytestmark = pytest.mark.no_auto_data_root
+pytestmark = [pytest.mark.no_auto_data_root, pytest.mark.usefixtures("v0_0_8_read_through")]
 
 
 def raw_text(shot: int, rows: int = 200) -> bytes:

@@ -45,7 +45,7 @@ def test_the_request_names_the_checkout_its_venv_this_process_and_the_relaunch(t
 
 
 def test_a_restore_request_has_no_target(tmp_path: Path) -> None:
-    data = json.loads(launch.write_request(str(tmp_path), launch.Asked(None, BRANCH, "HeBECANU/HeLab", "dev"),
+    data = json.loads(launch.write_request(str(tmp_path), launch.Asked(None, BRANCH, "TonyXTYan/HeLabCore", "dev"),
                                            "0123456789abcdef").read_text())
     assert (data["action"], data["tag"], data["target"]) == ("restore", "", "")
 

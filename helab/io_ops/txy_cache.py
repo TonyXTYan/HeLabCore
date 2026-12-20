@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import os
 import time
-from typing import Any, Callable, Iterable, Mapping, Sequence, TYPE_CHECKING
+from typing import Any, Callable, Collection, Iterable, Mapping, Sequence, TYPE_CHECKING
 
 from helab.io_ops.infra import Emit, _entry_stat
 from helab.utils import txy_sources
@@ -116,12 +116,11 @@ def convert_raw_file(filename: str, shot: int, size: int, mtime_ns: int, profile
 def txy_array(text: bytes) -> Any:
     """HeLab's TXY text as a load's array, parsed as a TXY file is, so a shot converted in memory equals its
     text exactly."""
-    import io
     import numpy as np
-    import pandas as pd
+    from helab.io_ops.infra import txy_frame
     if not text:
         return np.empty((0, 3), dtype=np.float64)
-    frame = pd.read_csv(io.BytesIO(text), sep=",", names=["t", "x", "y"], dtype=np.float64)
+    frame = txy_frame(text)
     return np.asarray(frame.dropna(), dtype=np.float64)
 
 
@@ -367,10 +366,11 @@ class Access:
         self.store.confirm_view(path, *self.key, view, info, txy_guard, raw_times=raw_times)
 
     def lacking(self, path: str, shots: set[int], keys: Mapping[int, tuple[int, int, str]],
-                origins: Mapping[int, str]) -> set[int]:
+                origins: Mapping[int, str], *, every: bool = False) -> set[int]:
         """Of ``shots`` (held by the caller, not in the load's data), those a save must read again: all of them
-        in store-v3 (a dataset is written whole); in store-v4 only those no layer holds under their key."""
-        if not self.layered:
+        in store-v3 (a dataset is written whole); in store-v4 only those no layer holds under their key, or all
+        of them when the layers' data may be another TXY reader's (``every``: the view was saved by one)."""
+        if not self.layered or every:
             return set(shots)
         held = self.store.txy_layers(path).value or {}
         missing: set[int] = set()
@@ -404,10 +404,11 @@ class Access:
               problematic: Sequence[int], info: dict[str, Any], keys: Mapping[int, tuple[int, int, str]],
               origins: Mapping[int, str], raw_times: list[list[int]], txy_record: Mapping[str, Any],
               cache_options: Mapping[str, Any], send: Emit, *, hold: bool = True,
-              seen_at: float | None = None) -> None:
+              seen_at: float | None = None, replace: Collection[int] = ()) -> None:
         """store-v4's save of one load or Live save (design addendum §5): a part per layer with the shots it
         lacks, and the view; the same events as a dataset save (``cache_saved``, or the pending question).
-        Raises on failure (``_save_failed``)."""
+        ``replace``: shots written even where a layer holds them under their key (read again because that
+        entry may be another TXY reader's data). Raises on failure (``_save_failed``)."""
         from helab.convert import txy_layer
         from helab.utils import store_v4
         from helab.utils.cache_store import TxyPart, TxyShot, ViewRecord
@@ -421,7 +422,7 @@ class Access:
             layer = layer_of(origins.get(shot, ""))
             entry = held[layer].entries.get(shot) if layer in held else None
             if entry is not None and (entry.size, entry.mtime_ns, entry.kind) == keys[shot] and (
-                    entry.problematic == (shot in flagged)):
+                    entry.problematic == (shot in flagged)) and shot not in replace:
                 continue  # (Already kept under its key.)
             groups.setdefault(layer, {})[shot] = data[shot]
         tag = str(txy_record.get("profile_tag") or "")

@@ -70,10 +70,11 @@ release or force-move a tag. See `roadmaps/app-versioning.md`.
 macOS, Windows and Ubuntu for every branch push and PR to `main`. A push to a
 branch with an open PR to `main` runs only the detection job, since the PR's own
 run tests the same commit (if the PR lookup fails, everything runs). The other
-supported Pythons, 3.12 and 3.14, run the same tests only on PRs to `main` and are
+supported Pythons, 3.11, 3.12 and 3.14, run the same tests only on PRs to `main` and are
 required there (their builds stay soft: the release ships 3.13). Every job installs
-the one `requirements.lock`, compiled for Python 3.12 and up, so a failure on one
-Python is that Python's, not a newer dependency's. A new push to a PR cancels its
+the one `requirements.lock`, compiled for Python 3.11 and up, so a failure on one
+Python is that Python's, not a newer dependency's (3.11 alone gets older NumPy, SciPy
+and contourpy, their last 3.11 releases). A new push to a PR cancels its
 previous run (`concurrency` in `dev-cicd.yml`); branch pushes are never cancelled. `ci-test.yml` has two independent jobs per OS and Python (converter stage 4,
 2026-10-29): "Converter backends" (20 min) builds and requires cython (`native/build.py --ci`,
 `HELAB_REQUIRE_BACKENDS=cython`) and runs the converter tests that use a backend, listed by hand
@@ -109,7 +110,7 @@ release; tag pushes do not
 trigger releases. `python -m helab.release` validates/selects the version in CI.
 `python -m helab.release_draft` validates archives and resumes draft uploads; GitHub lists
 a draft under tag `untagged-<hash>`, so `get_release` also matches a draft by its name
-(`release_name`: "Automated Release <tag>"), and two such matches raise. Each archive needs a regular
+(`release_name`: "Automated Release <tag>"), and two such matches raise. Between writes, `_guard` reads the draft by its id (`get_release_by_id`, GET `releases/{id}`; a 404 or another tag's release is None), since the release list can lag behind a draft made a moment ago: HeLabCore's first push to `main` (2026-12-17, v0.0.8a1) made its draft, read the list about a second later, found nothing and stopped with an empty draft (inferred from the job's log). The list is still read and a second release of the tag still stops it. Each archive needs a regular
 `helab/_build_info.json` with the release's version and commit, built clean; a stamp stored as a
 symlink is followed and must lead to another stamp (the macOS zip keeps HeLab.app's links, and since
 the cython kernel ships, `Contents/Frameworks/helab/` links its data files to `Contents/Resources/`;
@@ -170,7 +171,9 @@ Landed `ba22460` (the App Updates floor; Q65.1 (b), Q65.3, Q68.1–Q68.12; [plan
   releases + tag refs + one compare to `main`; branch: a compare and up to 5 check-run lookups.
 - **Modes and defaults** (Q65.3, Q68.1): a checkout on a branch updates from that branch, fast-forward only; on a
   tag, from releases; the repository is the one the branch tracks when it is a known one
-  (`build_info.upstream_repository`), else `HeBECANU/HeLab`; no free-text repo.
+  (`build_info.upstream_repository`), else the default; no free-text repo. Since 18 Dec 2026 the known list
+  (`github.REPOSITORIES`) is `TonyXTYan/HeLabCore` alone (Tony dropped `HeBECANU/HeLab`), so every default is it;
+  the list stays a tuple so a second source can come back without new code.
 - **Branch mode's candidates** (`github.branch_line`, AU-2): the branch's own first-parent line from its tip down to
   the running commit; never a commit merged in from a side branch; the updater refuses a target not in
   `git rev-list --first-parent <tip> ^HEAD`. The target is the newest commit whose own CI is green (Q68.2).
@@ -202,10 +205,28 @@ Landed `ba22460` (the App Updates floor; Q65.1 (b), Q65.3, Q68.1–Q68.12; [plan
   deleted. The venv's renames are all or nothing (`_renames`, used by `swap_in`, `swap_back`, `swap_previous`);
   `rollback` returns whether it put everything back; a failed update puts the earlier `previous.json` back. Not
   durable across a kill between two renames (Q75.6); the update's log has a line for each rename.
+- **Pip installs** (`install: pip`; Tony 2026-12-18 "Add pip mode"; [plan](../../roadmaps/app-updates.md), "Pip
+  installs"): `helab/updates/install.py` tells one by the package's `direct_url.json` (PEP 610: a git URL of a
+  `REPOSITORIES` repo, not editable, this very package, `sys.prefix != sys.base_prefix`, not frozen);
+  `settings.install_kind`/`can_update` offer Update and restart and Restore for it, releases mode only, the
+  repository it was installed from by default. The request's `checkout` is the venv's parent (the pack folder:
+  HeLab's cwd on relaunch; no git there). The updater (`plan_pip`, `fetch_pip`, `build_pip_venv`) fetches the tag and
+  `main` into its own bare repo `updates/source-<token>.git` (deleted at the end), checks tag on `main` and = the
+  checked commit, then `uv venv --relocatable --seed` + `uv pip install -r requirements-<token>.txt -c
+  constraints-<token>.txt` (the tag's `helab @ git+https://github.com/<repo>@<tag>`, the old venv's packages HeLab
+  doesn't need kept at their versions (`INSPECT`; one from a local `file:` URL keeps that URL, and `missing_local`
+  refuses the update when the file is gone), the tag's `requirements.lock` as constraints), verifies the new
+  venv's `direct_url.json` names that commit, repo and version and imports HeLab from itself, then the same swap,
+  relaunch, rollback and Restore (`previous.json`'s `install`/`venv`). Refused: no venv, no `uv`, not a GitHub tag
+  install, another repo than the one installed from, branch mode, already on that version, a carried-over
+  package whose local file is gone. The lab pack's pin
+  isn't edited: it stays the baseline a new PC installs. The first release with this needs a hand bump of the pin.
 - **Test seams:** `HELAB_UPDATER_TEST_ROOT` (required under the guard), `HELAB_UPDATER_TEST_ELEVATED` (only under the
   guard; CI's Windows runners run elevated), `UpdateLauncher.start_detached`, `launch.checkout` / `venv_prefix`;
   `tests/test_updates_updater.py`'s `Lab` (bare remote, `insteadOf`, empty global config, `GIT_ALLOW_PROTOCOL=file`,
   fake uv, fake HeLab); `FAKE_UV_PAUSE` (the fake uv stops in `pip install` until that file is deleted).
+  `tests/test_updates_updater_pip.py`'s `PipLab` (the remote's GitHub URL rewritten in the global config; a fake uv
+  that installs the tag into site-packages with a `direct_url.json`; `FAKE_UV_REF` installs another ref).
 
 ## The manual's site
 

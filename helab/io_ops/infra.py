@@ -12,6 +12,7 @@ import errno
 import functools
 import json
 import os
+import re
 import sys
 import time
 from typing import Any, Callable, Iterator, TYPE_CHECKING
@@ -306,12 +307,9 @@ def _read_marker(folder: str, reason: str) -> Marker:
 
 
 def _read_txy_file(filename: str, reason: str) -> Any:
-    """A whole TXY file, parsed: read in one go, then ``pandas.read_csv`` of its bytes. Traced with the
+    """A whole TXY file, parsed: read in one go, then ``txy_frame`` of its bytes. Traced with the
     bytes actually read (``read``). (Its content isn't checked for a writer still at work: settled by
     age, it's read as it is, by Tony's decision; see ``SETTLE_SECONDS``.)"""
-    import io
-    import numpy as np
-    import pandas as pd
     _guard(filename)
     try:
         with open(filename, "rb") as stream:
@@ -320,9 +318,39 @@ def _read_txy_file(filename: str, reason: str) -> Any:
         _traced_error("read", filename, reason, exc)
         raise
     _trace("read", filename, reason, bytes=len(raw))
+    return txy_frame(raw)
+
+
+# Which reader made a shot's data from TXY text, kept in a saved dataset's (or store-v4 view's) ``info`` as
+# ``txy_reader``: 1 (none recorded) was pandas' own handling of NUL bytes, which kept a number cut at its
+# first NUL (``0.2579`` read as 0.25) as a valid row of an unflagged shot; 2 is ``txy_frame``'s, which drops
+# such a line and flags the shot. Data saved by another reader is read again from its TXY files
+# (``io_ops.loading``), and a disk-cached analysis result made from it is outdated (``result_cache``).
+TXY_READER = 2
+
+
+# A line holding a NUL byte, up to its line ends (\n, \r\n or \r). Anchored to a line's start, so each
+# line is scanned once: unanchored, a match was tried from every byte of every line, quadratic in its length.
+_NUL_LINE = re.compile(rb"(?:^|(?<=[\r\n]))[^\r\n]*\x00[^\r\n]*")
+
+
+def txy_frame(raw: bytes) -> Any:
+    """TXY bytes as a frame of t, x and y (``pandas.read_csv``), a row that isn't three numbers being NaN,
+    which the callers drop and flag.
+
+    A line with a NUL byte in it is such a row, whole: an interrupted write leaves zeros where its text
+    would have been, so none of that line's numbers can be trusted. pandas 3.0 cut a field at its first
+    NUL (``0.0047`` written as far as ``0.0`` read as 0.0) and pandas 3.1 refuses the file; here the line
+    reads as ``,,`` (three NaN), the same in either."""
+    import io
+    import numpy as np
+    import pandas as pd
+    if b"\x00" in raw:
+        raw = _NUL_LINE.sub(b",,", raw)
     # pandas would take a row's extra leading numbers as its index, silently shifting t, x and y,
     # so a file whose rows have more than three numbers fails as unreadable (a later row with more
-    # than the first already does). Shorter rows read as NaN, which the callers drop and flag.
+    # than the first already does). Checked after the NUL lines are blanked, so a damaged first line
+    # (its line end lost to zeros, say) is a NaN row like any other, not a file of four columns.
     first = next((part for line in io.BytesIO(raw) for part in line.split(b"\r") if part.strip()), b"")
     if (fields := first.count(b",") + 1) > 3:
         raise ValueError(f"TXY rows have 3 numbers (t, x, y); this file's first row has {fields}")

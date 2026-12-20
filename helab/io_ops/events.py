@@ -444,6 +444,9 @@ class CachedLoadedEvent(_LoadedBase):
     verified: bool
     raw_times: list[list[int]]
     data_root: NotRequired[DataRoot]
+    # The older TXY reader that made the data (``infra.TXY_READER``; 1: before readers were recorded), until a
+    # load reads it again; absent for this reader's. Results made from it are keyed by it.
+    txy_reader: NotRequired[int]
 
 
 class UnchangedCachedLoadedEvent(_LoadedBase):

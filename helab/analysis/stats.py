@@ -37,7 +37,7 @@ class CropBox:
 
     def contains(self, events: Events) -> npt.NDArray[np.bool_]:
         lower, upper = np.asarray(self.lower), np.asarray(self.upper)
-        return np.all((events >= lower) & (events <= upper), axis=1)
+        return np.asarray(np.all((events >= lower) & (events <= upper), axis=1), dtype=np.bool_)
 
 
 class _Face:

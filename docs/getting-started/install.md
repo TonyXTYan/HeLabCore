@@ -5,7 +5,7 @@ only start HeLab.
 
 ## Install from source
 
-HeLab runs on Python 3.12, 3.13 and 3.14 (the steps below use 3.13, which the released app is built
+HeLab runs on Python 3.11, 3.12, 3.13 and 3.14 (the steps below use 3.13, which the released app is built
 with). The simplest way to get it is [uv](https://docs.astral.sh/uv/), which installs Python by
 itself: you don't need a system Python, conda or admin rights.
 
@@ -24,7 +24,7 @@ itself: you don't need a system Python, conda or admin rights.
 2. Clone HeLab and create its Python 3.13 environment:
 
     ```bash
-    git clone {repo_url}.git
+    git clone {repo_url}.git HeLabCore
     cd HeLabCore
     uv python install 3.13
     uv venv --seed --python 3.13 venv

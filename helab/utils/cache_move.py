@@ -25,6 +25,7 @@ from __future__ import annotations
 import errno
 import json
 import os
+import pathlib
 import shutil
 import sqlite3
 import time
@@ -146,14 +147,18 @@ def dirname_for(layout: int | None) -> str | None:
 
 def _connect_read_only(cache_dir: str, dirname: str | None = None) -> sqlite3.Connection | None:
     """A store's database for reading only (the primary one unless ``dirname``), or None if there is
-    none (never created here). Opened normally with ``query_only``: a read-only open of a WAL database
-    fails without its shared-memory file, which a copy doesn't carry; and never checkpointing on
-    close, so reading never rewrites the database."""
+    none (never created here). On Python 3.12 and later, opened normally with ``query_only`` and never
+    checkpointing on close, so reading never rewrites the database. On 3.11, which can't say that,
+    opened with ``mode=ro`` (``utils/sqlite_read``): a copy carries no ``-shm``, and a read-only open
+    makes one where the folder is writable, as the copy's is."""
     database = _database(cache_dir, dirname or primary(cache_dir))
     if not os.path.isfile(database):
         return None
+    from helab.utils.sqlite_read import CAN_SKIP_CHECKPOINT, connect_read_only, skip_checkpoint_on_close
+    if not CAN_SKIP_CHECKPOINT:
+        return connect_read_only(pathlib.Path(os.path.abspath(database)).as_uri(), timeout=5)
     conn = sqlite3.connect(database, timeout=5)
-    conn.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
+    skip_checkpoint_on_close(conn)
     conn.execute("PRAGMA query_only = 1")
     return conn
 

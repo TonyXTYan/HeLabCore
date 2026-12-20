@@ -24,25 +24,30 @@ _PIN = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)==([^\s;]+)")
 
 def locked(text: str) -> dict[str, tuple[str, bool]]:
     """Each pinned package in a ``uv pip compile`` lock: its version, and whether it is direct
-    (listed in ``requirements.txt``). Names are normalised (PEP 503)."""
-    packages: dict[str, tuple[str, bool]] = {}
-    name = ""
+    (listed in ``requirements.txt``), by its name, normalised (PEP 503). A package the lock pins at
+    more than one version, one for some Pythons and another for the rest (NumPy for 3.11 and for
+    3.12 and later), is there once for each, as ``name@version``."""
+    pins: list[tuple[str, str]] = []  # (name, version), in the lock's order.
+    direct: set[int] = set()  # Indexes into pins.
+    reading = False  # In a pin's "# via" lines.
     for line in text.splitlines():
         if match := _PIN.match(line):
-            name = re.sub(r"[-_.]+", "-", match.group(1)).lower()
-            packages[name] = (match.group(2), False)
-        elif name and line.startswith(" ") and "-r requirements.txt" in line:
-            packages[name] = (packages[name][0], True)
+            pins.append((re.sub(r"[-_.]+", "-", match.group(1)).lower(), match.group(2)))
+            reading = True
         elif line and not line.startswith(" "):
-            name = ""
-    return packages
+            reading = False
+        elif pins and reading and line.startswith(" ") and "-r requirements.txt" in line:
+            direct.add(len(pins) - 1)
+    names = [name for name, _ in pins]
+    return {(name if names.count(name) == 1 else f"{name}@{version}"): (version, index in direct)
+            for index, (name, version) in enumerate(pins)}
 
 
 def snapshot(text: str, sha: str, ref: str, run_id: str, repository: str, scanned: str) -> dict[str, Any]:
     """The dependency submission API's snapshot of the lock."""
-    resolved = {name: {"package_url": f"pkg:pypi/{name}@{version}",
-                       "relationship": "direct" if direct else "indirect", "scope": "runtime"}
-                for name, (version, direct) in sorted(locked(text).items())}
+    resolved = {key: {"package_url": f"pkg:pypi/{key.split('@')[0]}@{version}",
+                      "relationship": "direct" if direct else "indirect", "scope": "runtime"}
+                for key, (version, direct) in sorted(locked(text).items())}
     return {"version": 0, "sha": sha, "ref": ref, "job": {"correlator": CORRELATOR, "id": run_id},
             "detector": {"name": "helab-dependency-snapshot", "version": "1",
                          "url": f"https://github.com/{repository}"},

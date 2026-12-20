@@ -1,6 +1,7 @@
 # App updates
 
-Added: 2026-10-13. **Status:** stage 1 and stage 2's source path done (v0.0.9): the App Updates floor, landed
+Added: 2026-10-13. **Status:** stage 1 and stage 2's source path done (v0.0.9); stage 2's pip path added
+(2026-12-18, [Pip installs](#pip-installs)): the App Updates floor, landed
 `ba22460` on `dev/v0.0.9` (Q65.1 (b), Q65.3, Q68.1–Q68.12; `.ai/sessions/2026-11-05-claude-app-updates/`, the
 mechanics in [release-and-ci](../.ai/architecture/release-and-ci.md#app-updates)). The frozen self-update, its signing and
 the lab self-check stay open below (A68.1). Decisions below are Tony's (2026-10-13) unless marked open.
@@ -26,8 +27,9 @@ Both ways of running HeLab must work the same way:
 
 ## Shared rules
 
-- **Repos.** `HeBECANU/HeLab` by default. A hard-coded list of known repos
-  (`HeBECANU/HeLab`, `TonyXTYan/HeLabCore`) can be chosen in Settings → General;
+- **Repos.** `TonyXTYan/HeLabCore` only (18 Dec 2026, Tony: "Drop HeBECANU"; the list was
+  `HeBECANU/HeLab` and the original development repository, then `TonyXTYan/HeLabCore`, `HeBECANU/HeLab`). A
+  hard-coded list of known repos (`github.REPOSITORIES`) is what Settings → General offers;
   no free-text repo, so a typo or a stranger's fork can never become the
   update source. Source checkouts find the chosen repo among their remotes by
   URL, never by remote name (Tony's Mac has `HeBECANU` and `TonyXTYan`, no
@@ -247,6 +249,37 @@ Safety needs, whichever is chosen:
 Leaning (not decided): our own updater for source checkouts first, since the
 lab runs from source and git + uv do most of the work; then choose Velopack or
 our own for frozen builds when lab PCs start using them.
+
+### Pip installs
+
+Asked 2026-12-18 (Tony: "Add pip mode"). The lab pack installs HeLab with pip or uv from a release tag of the app's
+repo into its own venv (`helab @ git+https://github.com/TonyXTYan/HeLabCore@v0.0.9a1` with the tag's
+`requirements.lock` as constraints), so there is no checkout to move. Mechanics: [release-and-ci](
+../.ai/architecture/release-and-ci.md#app-updates), "Pip installs".
+
+- **Detected, not configured.** pip and uv record a git install in the package's `direct_url.json` (PEP 610): URL,
+  requested tag, commit. A git URL of a known repo, for this very package, in a venv, not editable and not frozen,
+  makes it a pip install. Nothing to set on each PC; an editable install stays a checkout, anything else only
+  checks.
+- **Releases only, from the repo it came from.** A tag is all a pip install records, so branch mode isn't offered;
+  a check set to another repo is refused (switching repos is a reinstall by hand).
+- **Same safety as a checkout.** The updater runs from its copy outside the venv; it fetches the tag and `main`
+  into its own bare repo, checks the tag is on `main` and is the commit the check found; builds a new venv beside
+  the old one with the tag pinned to its own lock (other packages in the venv that HeLab doesn't need are kept at
+  their versions, and one installed from a local wheel or folder is installed again from that file, never from an
+  index; the update is refused if the file is gone); refuses the swap unless the new venv's `direct_url.json` names that commit and version and it
+  imports HeLab from itself; then swaps, relaunches, rolls back if the new version doesn't start, and keeps the
+  old venv for Restore. Every update rebuilds the venv (a few minutes; `uv` required).
+- **The pack's pin isn't edited.** The pin is the baseline a new PC installs; the PC's own venv records what it
+  runs. Rerunning the pack's install line goes back to the pin, so the pin is bumped (by hand, in the pack) when a
+  release should become every new PC's baseline. Editing a file in the pack would leave uncommitted changes on
+  each lab PC and assumes where the pack is.
+- **The first pip-capable release** can't reach PCs on an older one (their HeLab has no pip mode): bump the pack's
+  pin to it by hand once.
+- Tested: fake-uv tests on all three OSes (`tests/test_updates_updater_pip.py`), and on Linux end to end with real
+  uv and a real HeLab start (update, Restore, and rollback of a version that fails to start), 2026-12-18.
+- Open: the stage-1 status of a uv install reads "Development version" (its build stamp sees uv's cache checkout
+  as `master` and dirty); Windows and macOS untested end to end.
 
 ## Risks
 

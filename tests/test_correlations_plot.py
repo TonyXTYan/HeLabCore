@@ -83,7 +83,7 @@ def pair_velocities(seed: int, shots: int = 30, pairs: int = 150, background: in
 
     def sphere(n: int) -> Array:
         u = rng.normal(size=(n, 3))
-        return 0.3 * SCALE * u / np.linalg.norm(u, axis=1, keepdims=True)
+        return np.asarray(0.3 * SCALE * u / np.linalg.norm(u, axis=1, keepdims=True), dtype=np.float64)
     result = []
     for _ in range(shots):
         u = sphere(pairs)

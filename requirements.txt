@@ -22,8 +22,7 @@ numpy
 PyQt6-WebEngine
 matplotlib
 uncertainties
-# pandas 3.1 fails a TXY that ends in NUL bytes (an interrupted write); see setup.py.
-pandas<3.1
+pandas
 scipy
 pyarrow
 zstandard
