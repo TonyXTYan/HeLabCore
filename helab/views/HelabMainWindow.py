@@ -32,6 +32,7 @@ from helab.views.PresetsInspector import set_script_finder
 from helab.views.plots.script_tree import TreePanelWidget
 from helab.views.plots.workspace import PlotWorkspace
 from helab.resources.icons import ToolIcons
+from helab.scripts.standard_v2.counts_per_shot import CountsPerShot
 from helab.utils.constants import (
     APP_BUILD_INFO, APP_COMMIT_HASH, APP_VERSION, DEFAULT_LOAD_MODE, DIR_TEMPS, LOAD_MODE_LABELS,
     SYNTHETIC_SHOTS,
@@ -522,6 +523,11 @@ class HelabMainWindow(QMainWindow):
             self.action_example.triggered.connect(
                 lambda: self.add_new_folder_explorer_tab(target_path=SYNTHETIC_SHOTS))
             menu_file.addAction(self.action_example)
+            hint = self.plots.central_placeholder
+            hint.open_data.clicked.connect(open_action.trigger)
+            hint.try_example.clicked.connect(self.action_example.trigger)
+            hint.load_example.clicked.connect(self._load_example)
+            hint.plot_example.clicked.connect(self._plot_example)
 
             if platform.system() == "Windows":
                 self._drive_menu = QMenu("Open Drives", self)
@@ -1442,6 +1448,23 @@ class HelabMainWindow(QMainWindow):
         self.debug_icons_window = DebugIconsWindow()
         self.debug_icons_window.show()
 
+    def _load_example(self) -> None:
+        """Allow an explicit load without changing the user's Auto Load preference."""
+        explorer = self.current_explorer()
+        if (explorer is not None and self.action_example.isEnabled()
+                and explorer.selected_path_globally == SYNTHETIC_SHOTS and not explorer.loading):
+            explorer.load_to_ram_cache(SYNTHETIC_SHOTS, dwell=False, explicit=True)
+
+    def _plot_example(self) -> None:
+        """Use the normal plot runner. Recheck the selection in case it changed since the last hint."""
+        explorer = self.current_explorer()
+        if (explorer is None or not self.action_example.isEnabled()
+                or explorer.selected_path_globally != SYNTHETIC_SHOTS
+                or explorer.folder_opened_path != SYNTHETIC_SHOTS):
+            return
+        script = CountsPerShot()
+        self.panel_right_bottom_script_selector.run_analysis(script.get_metadata(), script, "Plot")
+
     def open_folder_path_dialog(self) -> None:
         # Native file dialogs can themselves block on remote mount metadata.
         # Direct path entry and the asynchronous tree perform no GUI filesystem I/O.
@@ -2187,12 +2210,21 @@ class HelabMainWindow(QMainWindow):
         if not self.folder_details.isHidden():
             self.folder_details.show_explorer(explorer, explorer.model.service if explorer else None)
         if explorer is None:
+            self.plots.central_placeholder.show_example_actions()
             self.plots.central_placeholder.set_hint("Select a data folder to begin")
             return
         for dock in self.plots.dock_widgets:
             PlotWorkspace._update_plot_source_label(dock, explorer)
         self.current_tracking_folder_path_is_loading = explorer.loading
         self.plots.central_placeholder.set_hint(*HelabMainWindow.central_hint(explorer))
+        path = explorer.selected_path_globally
+        available = explorer.live is None and not explorer.model.cache.offline
+        example = available and path == SYNTHETIC_SHOTS
+        loaded = explorer.folder_opened_path == path
+        self.plots.central_placeholder.show_example_actions(
+            start=available and path == os.path.dirname(SYNTHETIC_SHOTS),
+            load=example and not loaded and not explorer.auto_load_ram and not explorer.loading,
+            plot=example and loaded and not explorer.load_error)
 
     @staticmethod
     def central_hint(explorer: FolderExplorer) -> tuple[str, str]:
@@ -2227,12 +2259,12 @@ class HelabMainWindow(QMainWindow):
                     REFUSED_TOOLTIP if large[1] else LARGE_TOOLTIP)
         if explorer.folder_opened_path == path:
             if path == SYNTHETIC_SHOTS:
-                return "Synthetic shots loaded — choose Basic Plots › Counts per shot › Plot", ""
+                return "Synthetic shots loaded. Counts per shot should show 12, 24 and 18 events.", ""
             return f"Loaded {name} — run a script to plot it", ""
         if shown:
             return f"Showing previous data for {name} — see Folder details", ""
         if path == os.path.dirname(SYNTHETIC_SHOTS) and not explorer.model.cache.offline:
-            return "Select Synthetic shots to try HeLab, or use File › Open for your data", ""
+            return "Open your data or try Synthetic shots, a three-shot example.", ""
         node = explorer.model.nodes.get(path)
         if node is not None and node.report is not None and not node.error and not explorer.scan_message:
             if node.txy_count or node.report.d_txy_shots or explorer.on_read_count(path, node.report):

@@ -13,8 +13,13 @@ An ordinary first tab or new tab resolves only the bundled examples folder
 A configured Live launch still takes precedence. Work Offline retains the existing
 cache-only startup path. File › Try example data opens `SYNTHETIC_SHOTS` in a
 new tab via the usual helper. The action is disabled during Live and Work Offline.
-Both packaging recipes include the three TXY files. The online and offline manuals
+The plot area's CentralHint offers opening a data folder and trying the example,
+then an explicit load if auto-load is off, and a shortcut to the regular v2
+counts plot. Both packaging recipes include the three TXY files. The online and offline manuals
 build their ZIP from the same files and the script tutorial (`docs/hooks/first_plot.py`).
+The same file doubles as a standalone ZIP builder. The frozen check in
+`native/check_example.py` reads the bundled TXY via the executable, checks
+the ZIP and times two test imports. The Qt tests run the actual Plot action.
 
 ## Logging
 

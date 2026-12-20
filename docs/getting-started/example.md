@@ -6,15 +6,19 @@ and have no experimental interpretation.
 
 ## Count the events
 
-1. Choose **File › Try example data**. You can also select **Synthetic shots**
-   in the initial folder tree. If your version lacks the menu item, use
+1. Choose **Try example data** in the middle of the window or from the **File**
+   menu. You can also select **Synthetic shots** in the initial folder tree.
+   If your version lacks the menu item, use
    **File › Open** and paste the full path to the extracted `Synthetic shots` folder.
-2. Wait until three shots load. With automatic loading off, right-click the
-   folder in the tree and choose **Load data**. Keep **File › Work Offline**
+2. Wait until three shots load. If you just extracted the files, allow five
+   seconds for them to settle and choose **Retry** if prompted. With automatic
+   loading off, click **Load synthetic shots** or right-click the folder in
+   the tree and choose **Load data**. Keep **File › Work Offline**
    off for this exercise. That option restricts HeLab to cached data, even for
    local files. Finish any Live session before switching tabs.
-3. In **Scripts**, choose **Basic Plots** and click **Plot** beside
-   **Counts per shot**. Use all shots and the shot ID on the horizontal axis.
+3. Click **Plot counts per shot**. If the button is unavailable,
+   choose **Scripts › Basic Plots › Counts per shot › Plot**. Use all shots
+   and the shot ID on the horizontal axis.
 
 The line rises to twice the first count and then drops by six events.
 
@@ -49,6 +53,25 @@ Share the unchanged ZIP with a colleague and compare the values. HeLab remembers
 script folders. Use **Remove from the list** in the script folder menu before
 deleting the extracted example. If the first import times out, try **Reload**
 after startup.
+
+## Adapt and share the example
+
+Keep the original ZIP as a reference. Extract a working copy under any name.
+Put your own analysis in the copy’s `scripts` folder, give it a distinct
+`analysis_id` and record the settings and reference values you expect. Keep
+the working folder and any Python dependencies separate from acquisition data.
+
+For a simple check, make a copy of the original archive on a second computer.
+Load only its reviewed scripts and repeat the two-shot selection. Compare
+the values and units with the table. When updating a script, use **Reload**,
+check the plot’s script version and repeat with the original settings. If the
+result changes unexpectedly, restore the original files and reload again.
+
+If a script fails to load, inspect the error in **Scripts**. A missing local
+helper should travel with the script. For an extra Python package, use the
+Python installation of HeLab and install it in that environment. A separate
+Python environment cannot add packages to a compiled app. The built-in counts
+plot remains available while you resolve a script error.
 
 ## Optional profile exercise
 

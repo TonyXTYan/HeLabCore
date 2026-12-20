@@ -1,6 +1,7 @@
 """Build the downloadable example from the bundled shots and the actual script tutorial."""
 from __future__ import annotations
 
+import argparse
 from io import BytesIO
 import json
 from pathlib import Path
@@ -46,3 +47,16 @@ def on_page_markdown(markdown: str, page: Any, config: Any, files: Any) -> str:
         title, body = markdown.split("\n", 1)
         return title + "\n\n[Download the example ZIP](HeLab-example.zip) · Extract it before use.\n" + body
     return markdown
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Build the same synthetic example ZIP as the manual.")
+    parser.add_argument("destination", type=Path, help="New ZIP file to create")
+    destination = parser.parse_args().destination
+    content = example_zip()
+    try:
+        with destination.open("xb") as stream:
+            stream.write(content)
+    except OSError as error:
+        parser.error(str(error))
+    print(destination)
