@@ -269,7 +269,8 @@ def test_installed_packages_inside_a_script_folder_keep_their_usual_imports(tmp_
     assert scripts_manager._source_only_finder(str(tmp_path)) is not None
 
 
-def test_a_helper_imported_only_in_compute_counts_in_the_hash_once_seen(tmp_path: Path) -> None:
+@pytest.mark.parametrize("single_file", [False, True])
+def test_a_helper_imported_only_in_compute_counts_in_the_hash_once_seen(tmp_path: Path, single_file: bool) -> None:
     """L4: a lazily imported helper, seen in a run, is folded into the scripts' hash at the next reload,
     so editing it changes the hash."""
     helper = tmp_path / "lab_helper_h.py"
@@ -278,6 +279,8 @@ def test_a_helper_imported_only_in_compute_counts_in_the_hash_once_seen(tmp_path
         "return {helper}.VALUE", "import {helper}\n        return {helper}.VALUE").format(
         helper="lab_helper_h", base="DatasetAnalysis"))
     manager = ScriptsManager()
+    if single_file:
+        manager.select_files(str(tmp_path), ("uses.py",))
     manager.load_directory(str(tmp_path))
     assert value_of(manager, tmp_path) == 1  # (Imported now.)
     manager.reload()

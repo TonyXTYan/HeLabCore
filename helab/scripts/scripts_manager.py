@@ -261,6 +261,10 @@ class ScriptsManager:
         self._metadata: Dict[str, ScriptMetadata] = {}
         self._groups: Dict[str, List[str]] = {}  # group -> list of script paths
         self._folders: List[str] = []  # The user's folders, as added (normalised)
+        # A session-only selection limits every stage, including stale/missing probe reads.
+        self._selected: Dict[str, Tuple[str, ...]] = {}
+        self._preexisting_modules: Dict[str, set[str]] = {}
+        self._added_paths: set[str] = set()
         self._errors: Dict[str, LoadError] = {}  # File (or folder not found) -> why it didn't load
         # Each folder's files known as helper modules (by an import now or before): a helper whose script
         # fails to import isn't imported, and isn't a failure either.
@@ -278,6 +282,27 @@ class ScriptsManager:
     def normal(directory: str) -> str:
         """A folder's path as the manager records it."""
         return _normal(directory)
+
+    def select_files(self, directory: str, names: Tuple[str, ...]) -> None:
+        """Limit a directory to explicitly trusted Python entry points for this session."""
+        if not names or any(os.path.basename(name) != name or not name.endswith(".py") for name in names):
+            raise ValueError("Choose Python files directly inside the script folder")
+        key = os.path.normcase(_normal(directory))
+        # A file may live directly in a broad directory such as the user's home.
+        # Leave modules already there alone, but include later imports during compute.
+        if key not in self._selected:
+            self._preexisting_modules[key] = set(self.helper_modules(directory))
+        self._selected[key] = tuple(sorted(set(names)))
+
+    def selected_files(self, directory: str) -> Tuple[str, ...]:
+        """Selected entry points, or an empty tuple for a whole folder."""
+        return self._selected.get(os.path.normcase(_normal(directory)), ())
+
+    def _entries(self, directory: str, reads: Optional[FolderReads]) -> Tuple[str, ...]:
+        selected = self.selected_files(directory)
+        if selected:
+            return selected
+        return reads.names if reads is not None else tuple(os.listdir(directory))
 
     def folders(self) -> List[str]:
         """The user's script folders loaded (or tried) so far, in the order added."""
@@ -313,7 +338,10 @@ class ScriptsManager:
         it, never ``helab``'s, the standard library's or site-packages')."""
         directory = _normal(directory)
         found: Dict[str, str] = {}
+        preexisting = self._preexisting_modules.get(os.path.normcase(directory))
         for name, module in list(sys.modules.items()):
+            if preexisting is not None and name in preexisting:
+                continue
             if name == "helab" or name.startswith("helab."):
                 continue
             file = _source_file(module)
@@ -326,13 +354,10 @@ class ScriptsManager:
         its test import's, used instead of listing it while fresh."""
         directory = _normal(directory)
         fresh = _fresh(reads, directory)
-        if fresh is not None:
-            names: List[str] = list(fresh.names)
-        else:
-            try:
-                names = os.listdir(directory)
-            except OSError:
-                names = []
+        try:
+            names = self._entries(directory, fresh)
+        except OSError:
+            names = ()
         files = {os.path.join(directory, name) for name in names if name.endswith(".py")}
         known = self._helper_files.get(os.path.normcase(directory), {})
         return sorted(files | set(self.helper_modules(directory).values())
@@ -364,7 +389,7 @@ class ScriptsManager:
         ``FolderReads``; None if it can't be listed or has over ``READ_FILES`` files."""
         directory = _normal(directory)
         try:
-            names = sorted(name for name in os.listdir(directory) if name.endswith(".py"))
+            names = sorted(name for name in self._entries(directory, None) if name.endswith(".py"))
         except OSError:
             return None
         paths = [os.path.join(directory, name) for name in names] + self._know_helpers(directory)
@@ -423,8 +448,13 @@ class ScriptsManager:
         self._clear_errors(directory)
         self._folders = [folder for folder in self._folders if not _same(folder, directory)]
         self._helper_files.pop(os.path.normcase(directory), None)
-        sys.path[:] = [entry for entry in sys.path
-                       if not (isinstance(entry, str) and entry and _same(_normal(entry), directory))]
+        key = os.path.normcase(directory)
+        self._selected.pop(key, None)
+        self._preexisting_modules.pop(key, None)
+        if key in self._added_paths:
+            self._added_paths.remove(key)
+            sys.path[:] = [entry for entry in sys.path
+                           if not (isinstance(entry, str) and entry and _same(_normal(entry), directory))]
 
     def load_directory(self, directory: str, reads: Optional[FolderReads] = None) -> None:
         """Load all Python files from a directory that contain valid analysis scripts.
@@ -470,9 +500,10 @@ class ScriptsManager:
         invalidate_caches()  # (A helper file added since the last import is found.)
         if not any(isinstance(entry, str) and entry and _same(_normal(entry), directory) for entry in sys.path):
             sys.path.append(directory)
+            self._added_paths.add(os.path.normcase(directory))
 
         failed: Dict[str, str] = {}  # Logged once the folder's helper modules are known (they aren't failures).
-        for filename in sorted(fresh.names if fresh is not None else os.listdir(directory)):
+        for filename in sorted(self._entries(directory, fresh)):
             if not filename.endswith('.py'):
                 continue
 

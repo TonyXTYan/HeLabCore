@@ -80,18 +80,20 @@ def _say(handle: TextIO, **event: Any) -> None:
 
 
 def main(argv: List[str]) -> int:
-    """Probe ``argv`` = [FOLDER, RESPONSE_FILE]. It never returns after answering (``os._exit(0)``); 2 for
+    """Probe ``argv`` = [FOLDER, RESPONSE_FILE, optional JSON filenames]. It never returns after answering (``os._exit(0)``); 2 for
     wrong arguments."""
-    if len(argv) != 2:
+    if len(argv) not in (2, 3):
         sys.stderr.write("usage: python -m helab.scripts.probe FOLDER RESPONSE_FILE\n")
         return 2
-    folder, response = argv
+    folder, response = argv[:2]
     with open(response, "a", encoding="utf-8") as handle:
         application, ran = _application()
         from helab.scripts.scripts_manager import ScriptsManager
         _say(handle, kind=READY, application=ran, pid=os.getpid())
         started = time.monotonic()
         manager = ScriptsManager()
+        if len(argv) == 3:
+            manager.select_files(folder, tuple(json.loads(argv[2])))
         loaded = manager.add_folder(folder)
         _say(handle, kind=DONE, loaded=loaded, seconds=round(time.monotonic() - started, 3))
         # (After ``done``: the time limit is met; a slow share's stats only delay the exit, PROBE_EXIT_SECONDS.)
