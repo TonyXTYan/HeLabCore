@@ -833,6 +833,48 @@ def test_the_panels_polish_runs_no_python_code(qtbot: QtBot, monkeypatch: pytest
     assert scripts.start_note.palette().color(QPalette.ColorRole.WindowText).name().lower() == AMBER.lower()
 
 
+def _editor_replace(qtbot: QtBot, source: Path, destination: Path) -> None:
+    """Model an editor saving over a watched file during a brief Windows sharing conflict."""
+    # Only retry the OS rename, never the watcher, script load or plot assertions.
+    for attempt in range(21):
+        try:
+            source.replace(destination)
+            return
+        except PermissionError as error:
+            if getattr(error, "winerror", None) not in (5, 32, 33) or attempt == 20:
+                raise
+            qtbot.wait(50)  # Let Qt process pending directory/file events between attempts.
+
+
+@pytest.mark.parametrize("code", [5, 32, 33, None])
+def test_editor_replace_only_retries_windows_conflicts(qtbot: QtBot, tmp_path: Path,
+                                                       monkeypatch: pytest.MonkeyPatch,
+                                                       code: Optional[int]) -> None:
+    source, target = tmp_path / "editor.tmp", tmp_path / "live.py"
+    source.write_text("new")
+    target.write_text("old")
+    original = Path.replace
+    calls = 0
+
+    def replace(path: Path, dest: Path) -> Path:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            error = PermissionError("blocked")
+            setattr(error, "winerror", code)
+            raise error
+        return original(path, dest)
+
+    monkeypatch.setattr(Path, "replace", replace)
+    if code is None:
+        with pytest.raises(PermissionError):
+            _editor_replace(qtbot, source, target)
+        assert calls == 1
+    else:
+        _editor_replace(qtbot, source, target)
+        assert calls == 2 and target.read_text() == "new"
+
+
 def test_single_file_live_edit(qtbot: QtBot, cache: FolderCache, windows: Windows,
                                tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     window = new_window(qtbot, cache, windows)
@@ -855,11 +897,11 @@ def test_single_file_live_edit(qtbot: QtBot, cache: FolderCache, windows: Window
     good = path.read_text()
     replacement = tmp_path / "editor.tmp"
     replacement.write_text("def broken(:\n")
-    replacement.replace(path)
+    _editor_replace(qtbot, replacement, path)
     qtbot.waitUntil(lambda: "SyntaxError" in instance._script_note, timeout=10_000)
     assert shown_tag(instance) == "after edit"
     replacement.write_text(good.replace("qs_live_helper.TAG,", "'fixed',"))
-    replacement.replace(path)
+    _editor_replace(qtbot, replacement, path)
     qtbot.waitUntil(lambda: instance.shown is not None and shown_tag(instance) == "fixed", timeout=10_000)
     assert not instance._script_note and instance.values()["bins"] == 8
 
