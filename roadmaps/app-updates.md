@@ -28,8 +28,8 @@ Both ways of running HeLab must work the same way:
 ## Shared rules
 
 - **Repos.** `TonyXTYan/HeLabCore` only (18 Dec 2026, Tony: "Drop HeBECANU"; the list was
-  `HeBECANU/HeLab`, `TonyXTYan/HeLab`, then `TonyXTYan/HeLabCore`, `HeBECANU/HeLab`). A hard-coded list of
-  known repos (`github.REPOSITORIES`) is what Settings → General offers;
+  `HeBECANU/HeLab` and the original development repository, then `TonyXTYan/HeLabCore`, `HeBECANU/HeLab`). A
+  hard-coded list of known repos (`github.REPOSITORIES`) is what Settings → General offers;
   no free-text repo, so a typo or a stranger's fork can never become the
   update source. Source checkouts find the chosen repo among their remotes by
   URL, never by remote name (Tony's Mac has `HeBECANU` and `TonyXTYan`, no
@@ -61,12 +61,12 @@ so `HeBECANU/HeLab` waits for a later version (Q1.4.1). The heading keeps its ol
 that links to it still work.
 
 Both repos run the same `dev-cicd.yml`, with Actions enabled, so a new version
-reaching either repo's `main` drafts a release **in that repo**. Today
-`TonyXTYan/HeLab` has the releases (v0.0.2e, v0.0.3b, draft v0.0.4a);
-`HeBECANU/HeLab` has none, and its `main` (`f44aab0`) is an ancestor of
-`TonyXTYan/HeLab`'s.
+reaching either repo's `main` drafts a release **in that repo**. When this was
+written, the original development repository had the releases (v0.0.2e, v0.0.3b,
+draft v0.0.4a; HeLabCore carries on from it); `HeBECANU/HeLab` had none, and its
+`main` (`f44aab0`) was an ancestor of the development repository's.
 
-- **Develop, review and release on `TonyXTYan/HeLab`** for now: PRs, squash
+- **Develop, review and release on `TonyXTYan/HeLabCore`** for now: PRs, squash
   merges and draft releases there. Its releases are the development and
   pre-release source (a known repo in the update setting).
 - **`HeBECANU/HeLab` gets lab-ready versions only.** When a version is ready for

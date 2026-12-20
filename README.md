@@ -1,7 +1,8 @@
-# HeLab
+# HeLabCore
 
-**H**elium **E**xperiment **L**ab **A**nalysis **B**oard: a desktop app for looking at
-delay-line-detector (DLD) data from a cold-atom experiment while it comes in.
+HeLabCore is the public home of HeLab, the **H**elium **E**xperiment **L**ab **A**nalysis
+**B**oard: a desktop app for looking at delay-line-detector (DLD) data from a cold-atom
+experiment while it comes in.
 
 [![python](https://img.shields.io/badge/python-3.13-blue.svg?style=flat&logo=python&logoColor=white)](https://docs.python.org/3/whatsnew/3.13.html)
 [![pyqt6](https://img.shields.io/badge/pyqt-6-000000.svg?style=flat&logo=qt&logoColor=white)](https://www.riverbankcomputing.com/static/Docs/PyQt6/introduction.html)
@@ -166,16 +167,15 @@ are embedded. [roadmaps/app-versioning.md](roadmaps/app-versioning.md) has the d
 | `roadmaps/` | Design notes and plans kept while HeLab was developed |
 | `.ai/architecture/` | How each part of the code works, written for people and coding agents |
 
-## Related projects
+## Similar tools
 
-- [PiLabCam](https://github.com/TonyXTYan/PiLabCam): forwards and analyses a Raspberry Pi camera.
-- [WavemeterLaserLock](https://github.com/TonyXTYan/WavemeterLaserLock): locks a laser to a
-  wavemeter reading through a function generator.
-- [SRS-RGA-Visualiser](https://github.com/TonyXTYan/SRS-RGA-Visualiser): plots scans from a
-  Stanford Research Systems residual gas analyser.
+[argos](https://pypi.org/project/argos/) (wants the data in one file, such as HDF5) and
+[HAL](https://github.com/adareau/HAL) (expects a particular data layout).
 
-Similar tools: [argos](https://pypi.org/project/argos/) (wants the data in one file, such as
-HDF5) and [HAL](https://github.com/adareau/HAL) (expects a particular data layout).
+## Author
+
+Written by Tony Yan. More projects and contact details are at
+[tonyxtyan.github.io](https://tonyxtyan.github.io).
 
 ## Licence
 
