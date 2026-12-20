@@ -1051,7 +1051,6 @@ def test_the_live_action_follows_the_current_tab_and_locks_navigation(
     folder.mkdir()
     write_shot(folder, 1)
     monkeypatch.setattr("helab.views.FolderTabWidget.DEFAULT_DATA_PATH", str(folder))
-    monkeypatch.setattr("helab.views.FolderTabWidget.DEV_POTENTIAL_DATA_PATHS", [str(folder)])
     window = HelabMainWindow()
     qtbot.addWidget(window)
     window.view_toggle_auto_load_ram.setChecked(False)
@@ -1069,11 +1068,13 @@ def test_the_live_action_follows_the_current_tab_and_locks_navigation(
                                 Dataset(explorer.selected_path_globally, "s", {}, {}, 0))
     window._update_live_action()
     assert window.action_tab_live.isEnabled() and window.action_tab_live.isChecked()
+    assert not window.action_example.isEnabled()
     assert not window.action_tab_refresh.isEnabled() and not window.action_tab_rescan.isEnabled()
     assert not window.action_tab_folder_up.isEnabled() and window.action_tab_new.isEnabled()
     explorer.live = None
     window._update_live_action()
     assert not window.action_tab_live.isChecked() and window.action_tab_refresh.isEnabled()
+    assert window.action_example.isEnabled()
     window._quit_now = True
 
 

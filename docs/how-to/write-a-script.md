@@ -43,7 +43,9 @@ the script's methods.
 
 ## A complete example
 
-This script plots the mean arrival time (T) of each shot's events against shot number:
+Try this script with the [three synthetic shots](../getting-started/example.md).
+It plots mean arrival time against shot number. Importing the plotting tools inside
+`render` and `update` keeps Matplotlib font discovery out of the script import check.
 
 ```python
 """Mean arrival time per shot: an example HeLab analysis script."""
@@ -52,10 +54,8 @@ from typing import Any, List, Optional
 
 import numpy as np
 import numpy.typing as npt
-from matplotlib.figure import Figure
 from PyQt6.QtWidgets import QWidget
 
-from helab.analysis.backends import MatplotlibPane, matplotlib_pane
 from helab.analysis.follow import LivePolicy
 from helab.analysis.parameters import ParameterSpec
 from helab.analysis.results import AnalysisContext, AnalysisResult
@@ -111,6 +111,10 @@ class MeanArrivalTime(DatasetAnalysis):
         return MeanT(np.array(shots, dtype=np.int64), np.array(means, dtype=np.float64), skipped)
 
     def render(self, result: AnalysisResult, parent: Optional[QWidget] = None) -> QWidget:
+        # Keep the font cache out of the separate, time-limited script import.
+        from matplotlib.figure import Figure
+        from helab.analysis.backends import MatplotlibPane
+
         # GUI thread: build the plot from what compute returned.
         figure = Figure(layout="constrained")
         draw(figure, result)
@@ -118,6 +122,8 @@ class MeanArrivalTime(DatasetAnalysis):
 
     def update(self, widget: QWidget, result: AnalysisResult) -> bool:
         # A rerun (e.g. Live's next shots) redraws in place, keeping the user's zoom.
+        from helab.analysis.backends import matplotlib_pane
+
         pane = matplotlib_pane(widget)
         if pane is None:
             return False

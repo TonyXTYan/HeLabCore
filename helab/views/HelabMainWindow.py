@@ -34,6 +34,7 @@ from helab.views.plots.workspace import PlotWorkspace
 from helab.resources.icons import ToolIcons
 from helab.utils.constants import (
     APP_BUILD_INFO, APP_COMMIT_HASH, APP_VERSION, DEFAULT_LOAD_MODE, DIR_TEMPS, LOAD_MODE_LABELS,
+    SYNTHETIC_SHOTS,
     QSPLITTER_STYLESHEET, TOOLBAR_STYLESHEET_LR, cache_dir_refused, read_check_level,
     read_disk_budget, read_io_concurrency, read_live_autosave, read_live_interval, read_load_mode,
     app_folder, read_convert_profile, read_plot_auto_reload, read_ram_budget, read_txy_source,
@@ -515,6 +516,12 @@ class HelabMainWindow(QMainWindow):
             open_action = QAction(' Open', self)
             open_action.triggered.connect(self.open_folder_path_dialog)
             menu_file.addAction(open_action)
+
+            self.action_example = QAction(" Try example data", self)
+            self.action_example.setToolTip("Open three synthetic TXY shots in a new tab")
+            self.action_example.triggered.connect(
+                lambda: self.add_new_folder_explorer_tab(target_path=SYNTHETIC_SHOTS))
+            menu_file.addAction(self.action_example)
 
             if platform.system() == "Windows":
                 self._drive_menu = QMenu("Open Drives", self)
@@ -2219,9 +2226,13 @@ class HelabMainWindow(QMainWindow):
             return (f"{name}: {text[0].lower()}{text[1:]}" + ("" if large[1] else " — Load anyway… asks first"),
                     REFUSED_TOOLTIP if large[1] else LARGE_TOOLTIP)
         if explorer.folder_opened_path == path:
+            if path == SYNTHETIC_SHOTS:
+                return "Synthetic shots loaded — choose Basic Plots › Counts per shot › Plot", ""
             return f"Loaded {name} — run a script to plot it", ""
         if shown:
             return f"Showing previous data for {name} — see Folder details", ""
+        if path == os.path.dirname(SYNTHETIC_SHOTS) and not explorer.model.cache.offline:
+            return "Select Synthetic shots to try HeLab, or use File › Open for your data", ""
         node = explorer.model.nodes.get(path)
         if node is not None and node.report is not None and not node.error and not explorer.scan_message:
             if node.txy_count or node.report.d_txy_shots or explorer.on_read_count(path, node.report):
@@ -2415,6 +2426,8 @@ class HelabMainWindow(QMainWindow):
         explorer = current if isinstance(current, FolderExplorer) and not current.closed else None
         enabled, tooltip = explorer.live_state() if explorer is not None else (False, "Live\nOpen a folder tab first.")
         live = explorer is not None and explorer.live is not None
+        # Changing tabs stops Live. Never interrupt an experiment for the tutorial.
+        self.action_example.setEnabled(not live and not self.action_work_offline.isChecked())
         self.action_tab_live.setEnabled(enabled)
         self.action_tab_live.setChecked(live)
         if self.action_tab_live.toolTip() != tooltip:

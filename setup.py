@@ -34,7 +34,7 @@ setup(
     include_package_data=True,
     # The window's icon too (R-12; HeLab.spec bundles it for the packaged app).
     package_data={"helab.resources": ["*.svg", "ai-icon.icns", "tabler/LICENSE", "tabler/outline/*.svg",
-                                        "tabler/filled/*.svg"], "helab": [BUILD_INFO_FILENAME],
+                                        "tabler/filled/*.svg", "examples/Synthetic shots/d_txy_forc*.txt"], "helab": [BUILD_INFO_FILENAME],
                   "helab.convert": ["builtin_profiles/*.json"]},
     install_requires=[
         "PyQt6>=6.7.1",

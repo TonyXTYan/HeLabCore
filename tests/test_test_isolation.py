@@ -1,6 +1,6 @@
 """Tests run apart from the developer's data and from each other (tests/conftest.py): they test
-this checkout's helab, new tabs start in an empty temp folder, never the default data path
-(``/Volumes/dld_output`` when it is mounted), and each test's disk cache is a store of its own."""
+this checkout's helab, new tabs start in an empty temp folder, independent of the bundled
+examples, and each test's disk cache is a store of its own."""
 from __future__ import annotations
 
 import ast

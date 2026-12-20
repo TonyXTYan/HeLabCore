@@ -1,8 +1,13 @@
 # Standalone use and optional lab, project and paper packs
 
-**Draft ideas · 20 December 2026.** These are questions for discussion. The numbering
-keeps the threads easy to refer to. Scope, names, order and even the need for each idea
-are open. No phase here is approved for implementation or assigned to a release.
+**First experiment · 20 December 2026.** Work on 2, 4 and 6 starts with
+[three bundled shots and a shared script](../../docs/getting-started/example.md).
+Try opening the example without lab access, then compare the built-in counts and
+the script’s mean arrival times with known values on another installation.
+
+**3, 5 and 7 remain draft ideas.** No pack format, loader, lab rollout or publication
+workflow has been chosen. The numbering groups related questions. Scope, names,
+order and release plans remain open.
 
 ## What works now
 

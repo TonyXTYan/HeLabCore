@@ -526,6 +526,7 @@ def record_cache_folder() -> None:
 # DIR_CACHES = os.path.join(CURRENT_WORKING_DIRECTORY, 'helab_caches')
 # DIR_TEMP = "/tmp/cache"
 
+# Legacy lab paths are retained for the test source guard only. Never probe them at startup.
 DEV_POTENTIAL_DATA_PATHS = [
     '/Volumes/dld_output',
     os.path.join(OS_WORKING_DIRECTORY,'tests_sample_data'),
@@ -535,9 +536,15 @@ DEV_POTENTIAL_DATA_PATHS = [
     'O:\\',
 ]
 
-# This is a display hint; availability is resolved by an isolated I/O helper
-# after the window is shown. Never stat a remote mount at module import.
-DEFAULT_DATA_PATH = DEV_POTENTIAL_DATA_PATHS[0]
+# The application, wheel and source checkout all carry the same local example.
+DEFAULT_DATA_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)), "resources", "examples")
+SYNTHETIC_SHOTS = os.path.join(DEFAULT_DATA_PATH, "Synthetic shots")
+
+
+def bundled_example_folder(path: str) -> bool:
+    """The two example folders are application resources. Compare paths without filesystem I/O."""
+    return os.path.normcase(os.path.normpath(path)) in (os.path.normcase(DEFAULT_DATA_PATH),
+                                                       os.path.normcase(SYNTHETIC_SHOTS))
 
 
 def assert_warn(condition: bool, message: str) -> None:

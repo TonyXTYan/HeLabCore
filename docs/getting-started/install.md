@@ -67,6 +67,17 @@ Repeat the last command from the checkout next time. For a tagged Python install
 On Windows, launch on the desktop. An elevated SSH session can create cache folders that
 a normal launch cannot write to.
 
+## Try the example first
+
+With no Live folder set to open at launch, the first tab and new tabs show the
+local examples folder. [Try three synthetic shots](example.md) or open your own
+folder directly. If you previously relied on HeLab finding a mounted lab drive
+at startup, open that path explicitly with **File › Open**.
+
+If you open freshly extracted example files and see “TXY files are still being
+written”, wait for the files to settle (five seconds by default) and choose
+**Retry**. HeLab applies this check to every TXY folder.
+
 ## Find your data folder
 
 Start with a folder of TXY shots such as `d_txy_forc1.txt`, one event per line
@@ -75,8 +86,7 @@ profile and [convert to TXY](../how-to/convert-txy.md). Verify the [lab paramete
 for your experiment before interpreting physical quantities.
 
 The window has three parts: the folder panel on the left, the plot area in the middle, and the
-plot settings and **Scripts** panel on the right. With nothing loaded, the plot area says
-"Select a data folder to begin".
+plot settings and **Scripts** panel on the right. The empty plot area suggests the next step.
 
 To go to your data:
 

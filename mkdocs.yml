@@ -16,6 +16,7 @@ docs_dir: docs
 # {repo_url} in a page is repo_url above (docs/hooks/repo_links.py), so links follow the building repo.
 hooks:
   - docs/hooks/repo_links.py
+  - docs/hooks/first_plot.py
 exclude_docs: |
   hooks/
   publish/
@@ -104,6 +105,7 @@ nav:
   - Home: index.md
   - Getting started:
       - getting-started/install.md
+      - getting-started/example.md
   - How-to guides:
       - how-to/data-root.md
       - how-to/basic-plots.md

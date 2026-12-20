@@ -86,3 +86,11 @@ def test_the_tabler_icons_are_bundled_and_packaged() -> None:
         for icon in icons:
             assert (TABLER_DIR / kind / icon.value).is_file(), icon
             assert any(fnmatch(f"tabler/{kind}/{icon.value}", pattern) for pattern in patterns), icon
+
+
+def test_synthetic_shots_ship_in_both_installers() -> None:
+    folder = "helab/resources/examples/Synthetic shots"
+    assert (f"{folder}/d_txy_forc*.txt", folder) in spec_datas()
+    assert "examples/Synthetic shots/d_txy_forc*.txt" in setup_package_data()["helab.resources"]
+    assert sorted(p.name for p in (ROOT / folder).glob("d_txy_forc*.txt")) == [
+        f"d_txy_forc{i}.txt" for i in (1, 2, 3)]

@@ -36,6 +36,11 @@ manual. You can open your data without Git, an account or a lab repository.
    **Scripts › Basic Plots › Counts per shot › Plot**. For raw pulses, start with the
    [converter guide](docs/how-to/convert-txy.md).
 
+**No data yet?** In this checkout, use **File › Try example data** and check for
+12, 24 and 18 events. The [synthetic example guide](docs/getting-started/example.md)
+also walks through a shared script. The built manual includes the example ZIP.
+Older releases can open the extracted TXY folder with **File › Open**.
+
 ### Use your own experiment settings
 
 - Check **Settings › Lab parameters** and **Settings › TXY converter** before interpreting

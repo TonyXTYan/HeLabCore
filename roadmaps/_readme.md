@@ -19,8 +19,7 @@ How to use it:
 ## Ideas under discussion
 
 - 2026-12-20 · [Standalone use and optional lab, project and paper packs](lab-packs/README.md)
-  — drafts 2–7.
-  Scope and sequence are open. No implementation or release is scheduled.
+  — first experiment on 2, 4 and 6 in progress. Ideas 3, 5 and 7 remain drafts.
 
 ## Historical planning for v0.0.9
 
