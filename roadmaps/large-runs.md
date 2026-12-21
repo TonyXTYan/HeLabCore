@@ -1,0 +1,156 @@
+# Large runs: loading and analysing runs bigger than RAM
+
+Horizon: design, for Tony's review. Added: 2026-12-21. Nothing here is built yet.
+Priority and completion: [overview](_readme.md). Companion plan: [run archives](archives.md).
+Status words as there: **Proposed**, **Open**, **Inferred**.
+
+## Purpose
+
+Tony (2026-12-21, voice call): some run folders are much larger than RAM, so HeLab has to
+load them piece by piece, analysis scripts have to support that, and each analysis should
+say whether it works chunk by chunk or needs the whole run in RAM.
+
+## Where HeLab assumes a run fits in RAM today
+
+- **The load builds a whole dataset.** A load reads every shot's TXY in a helper, writes each
+  shot's (n, 3) float64 array as an `.npy` artifact (`infra._save_artifact`), and the app
+  holds them all in `FolderCache` as one dataset.
+- **The view holds every shot.** `DatasetView.shots` is a `Mapping[int, ndarray]` of
+  in-memory arrays; `DatasetView.events()` concatenates the chosen shots into one new array.
+- **The RAM budget can only refuse.** `helab/utils/large_folder.py` estimates RAM as the TXY
+  bytes on disk; above the budget or 10 % of RAM automatic loads don't start, and above 30 %
+  of RAM (`REFUSE_RAM_SHARE`) nothing loads. Eviction (`FolderCache`, `RamBudget`) frees whole
+  datasets and plots, never parts of one.
+- **Scripts get the whole view.** `DatasetAnalysis.compute(context)` reads `context.view`;
+  `estimated_bytes` warns from parameters alone, not from the run's size.
+
+**Scale (Inferred).** A TXY line (`t,x,y` as text) is about 30–40 bytes; in RAM an event is
+24 bytes (three float64), so RAM ≈ 0.6–0.8 × the TXY bytes. A run of 5 000 shots at 10 MB of
+TXY each is about 50 GB of text and 30–40 GB in RAM: beyond a 32 GB laptop before plots.
+
+## Design
+
+### 1 · Shots as a lazy store, not a dict of arrays
+
+**Proposed.** Keep `DatasetView.shots` a `Mapping[int, ndarray]` (no script breaks), but let
+its values come from a **shot store** that reads on access and keeps only a bounded set
+resident:
+
+- **Backing, in order of preference:**
+  1. **Memory-mapped `.npy` per shot** on the local cache or temp disk. The helper already
+     writes exactly these artifacts; keeping them in a session spill folder and opening them
+     with `np.load(..., mmap_mode="r")` lets the OS page shots in and out. Read-only, zero
+     copy, and the RAM budget counts resident pages, not file sizes. Never on a share or
+     cloud folder (the cache location rules already refuse those).
+  2. **store-v4 TXY segments** (`.hlb`, blosc-zstd chunks of at most 64 MiB): already on
+     disk for cached folders, compressed, CRC-checked; a shot costs decompressing its chunk.
+  3. **The source** (folder or [archive](archives.md)) as the last resort, read and parsed
+     on demand.
+- **Not proposed:** Parquet or HDF5. Both add large dependencies (pyarrow, h5py) for what
+  `.npy` memory maps and `.hlb` segments already do; revisit only if a columnar query need
+  appears.
+- **Archives.** An archive is a source like a folder: a first pass streams it in stored
+  order into `.npy`/`.hlb`; later random access hits the local copies, never the archive.
+  This is why solid 7z and compressed tar are acceptable for big runs: they are read once,
+  in order.
+
+### 2 · Chunks: the unit is the shot
+
+The unit of statistical independence in a DLD run is the shot: correlations are counted
+within a shot, and shots are the samples for error bars and bootstrap. So:
+
+- **Proposed API** on the view:
+  `view.iter_chunks(max_bytes=…, shots=None) -> Iterator[Chunk]`, each `Chunk` holding a
+  few whole shots (their ids, events, fingerprints, times), sized to stay under the budget.
+- **Within one shot.** A single shot larger than the chunk budget is rare (10⁷ events is
+  240 MB, inferred) but possible: the TXY reader streams it in row blocks into its
+  `.npy`/segment, and `Chunk` can carry part of a shot with `partial=True`. Analyses that
+  need whole shots (pair correlations) declare it and get whole shots, with a refusal above
+  the budget naming the shot.
+- **Parallel.** Chunks are independent, so a chunked analysis may run on several cores;
+  results combine with `merge`.
+
+### 3 · Capability flag on every analysis
+
+**Tony's request.** Each analysis says how it consumes data. **Proposed values:**
+
+| `data_mode` | Meaning | Runs on a run larger than RAM | Examples |
+|---|---|---|---|
+| `per_shot` | each shot's result depends on that shot only | yes, streamed, in parallel | shot times, counts per shot, per-shot fits, release time per shot |
+| `chunked` | reduces over shots with a mergeable state | yes, streamed | histograms, 2D density images, velocity distributions, means and variances, within-shot correlation sums |
+| `in_memory` | needs the whole run at once | only if it fits | 3D scatter of every event, global fits over all events, custom scripts |
+
+- **Default for unflagged scripts: `in_memory`** (Tony). Existing and user scripts keep
+  working unchanged on runs that fit.
+- **Shown in the UI**: a badge in the Scripts panel and the plot's settings ("Streams" /
+  "Needs the whole run in RAM").
+- **Check before start**: an `in_memory` run on a view estimated above the RAM budget is
+  refused with the estimate and the budget, and the options: choose fewer shots, raise the
+  budget, or use a streaming analysis. Between half and all of the budget it warns, as
+  `estimated_bytes` does today. **Open:** refuse or warn above the budget.
+
+**Proposed API** for a chunked analysis (beside `compute`, which stays for `in_memory`):
+
+```python
+class DatasetAnalysis(HelabAnalysisScript):
+    data_mode: ClassVar[str] = "in_memory"            # "per_shot" | "chunked" | "in_memory"
+
+    # chunked and per_shot analyses implement these instead of compute():
+    def start(self, context: AnalysisContext) -> State: ...
+    def update(self, state: State, chunk: Chunk) -> State: ...     # one or more whole shots
+    def merge(self, a: State, b: State) -> State: ...              # associative, for parallel runs
+    def finish(self, state: State, context: AnalysisContext) -> AnalysisResult: ...
+```
+
+Live fits this naturally: a new shot is one more `update` on the last state, instead of a
+full rerun (`added_shots` already says which shots are new; a replaced shot needs its old
+contribution taken out, so states keep per-shot parts where replacement matters).
+
+Quick Scripts' function form ([quick scripts](quick-scripts.md) B) can map to `per_shot`
+when the function takes one shot, so most quick plots stream for free.
+
+### 4 · What can't be chunked trivially, and how to handle it
+
+- **Pair correlations with cross-shot normalisation** (g⁽²⁾, the momentum Bell analyses):
+  the numerator (pairs within a shot) is `per_shot`. The denominator from pairs across
+  different shots is not. Options: (a) build it from the product of accumulated
+  single-particle densities, which is chunked; (b) pair each shot with its next *k* shots
+  only (a sliding window of k+1 shots in RAM), which is local and close to the full
+  cross-shot average when shots are exchangeable; (c) two passes, the first storing small
+  per-shot histograms. Which one matches the MATLAB references' normalisation is a check
+  against those references before porting (**Open**, per analysis).
+- **Bootstrap and error bars**: keep per-shot sufficient statistics (counts, sums, small
+  histograms) in RAM, which are tiny, and resample those, never the events.
+- **Medians, quantiles, auto-ranges from the data**: two passes, or mergeable sketches
+  (fixed-bin histograms, t-digest); the first pass can be the index's saved summary.
+- **3D scatter of every event**: draw a uniform sample (reservoir sampling per chunk), and
+  say so on the plot ("showing 1 000 000 of 3.2 × 10⁸ events").
+- **Global fits over all events**: fit histograms (chunked) instead of events where the
+  physics allows; otherwise `in_memory`.
+
+### 5 · Memory budget
+
+One budget, as today (Settings › Cache): resident shot pages, chunk buffers and plot results
+count toward it; the shot store evicts resident shots least recently used first, then the
+existing eviction applies. A streaming run sizes its chunks to a share of the budget
+(**Proposed:** an eighth), so two streaming plots and the GUI fit beside each other.
+
+## Staged plan (each stage needs Tony's go)
+
+1. Measure on one large run: TXY bytes, RAM after load, time to load from folder, `.npy`
+   spill and `.hlb`.
+2. The shot store with memory-mapped `.npy` spill; `DatasetView.shots` lazy; `events()` warns
+   above the budget. Large folders load instead of being refused, up to the spill disk's room.
+3. `data_mode`, the UI badge and the pre-run check; every existing analysis flagged
+   (default `in_memory` until ported).
+4. `iter_chunks` and the chunked API; port basic plots, density images and velocity
+   distributions first, then shot times and release time.
+5. Correlations, after checking each normalisation option against the MATLAB references.
+
+## Questions for Tony
+
+1. Above the RAM budget, should an `in_memory` analysis be refused, or warned and allowed?
+2. For the momentum-correlation analyses, which cross-shot normalisation does the lab's MATLAB
+   use, and is the sliding-window approximation acceptable if it matches within error bars?
+3. Is a local spill of the run's arrays (about 0.6–0.8 × its TXY size, on the cache disk)
+   acceptable, or must large runs stream from the source every time?

@@ -18,6 +18,11 @@ How to use it:
 
 ## Ideas under discussion
 
+- 2026-12-21 · [Run archives](archives.md): index a run, pack it into zip in the app, copy or move it
+  to archive drives with verification, point to it, and read zip, tar, 7z, ISO, rar and DMG as folders.
+  Design only, for Tony's review.
+- 2026-12-21 · [Large runs](large-runs.md): runs bigger than RAM, a lazy shot store and analyses that
+  declare per-shot, chunked or in-memory. Design only, for Tony's review.
 - 2026-12-20 · [Standalone use and optional lab, project and paper packs](lab-packs/README.md)
   — 2, 4 and 6 in progress. Draft 3 uses one optional project per tab. 5 and 7 remain drafts.
 - 2026-12-20 · [Other analysis languages](analysis-job-runner.md#candidate-language-adapters)
