@@ -7,14 +7,14 @@ D1–D10, D12, D14 and D15 were built on 2026-10-20 (see [Built](#built-2026-10-
 D13's per-shot halo centring is not built, and D11 waits for the TXY converter port's reference (it becomes the port's calibration stage, [plan](txy-converter.md), Q6.11).
 Priority and completion: [overview](_readme.md).
 Review, legacy bugs and the detailed specs:
-[session notes](../.ai/sessions/2026-10-20-claude-dld-front-panel-review/notes.md).
+session notes (`sessions/2026-10-20-claude-dld-front-panel-review/notes.md`).
 Branches, merge order and what to check first:
-[coordinator register](../.ai/sessions/2026-10-20-claude-dld-coordinator/register.md).
+coordinator register (`sessions/2026-10-20-claude-dld-coordinator/register.md`).
 Code: `helab/scripts/dld/`, the Scripts panel group "DLD Front Panel Port" (Tony,
 2026-10-20, at the merge of `dev/v0.0.6`): the port's own Counts per shot, T, X, Y
 histograms, 3D scatter and Transfer fractions (ids `helab.dld.*`) beside its other
 plots, while "Basic plots v1" (`helab/scripts/standard/`) keeps `dev/v0.0.6`'s four
-plots unchanged ([merge notes](../.ai/sessions/2026-10-20-claude-dld-merge-dev/notes.md)).
+plots unchanged (merge notes (`sessions/2026-10-20-claude-dld-merge-dev/notes.md`)).
 
 ## What HeLab already covers
 
@@ -72,7 +72,7 @@ by Tony's decision (2026-10-20). Ask him before using it anywhere.
   | DLD trigger, acquisition | 20.5 s, 2 s (shown only, and used to flag incomplete shots) | `monitor_momentum.m`, 2023–2026 |
 
   Sources, dates and consistency checks:
-  [lab-parameters.md](../.ai/sessions/2026-10-20-claude-dld-front-panel-review/lab-parameters.md).
+  `sessions/2026-10-20-claude-dld-front-panel-review/lab-parameters.md`.
 
 - **Fall distance candidates.** The value had no source in the code: 0.8587 m
   was chosen, then reopened the same day. The candidates in
@@ -157,49 +157,49 @@ by Tony's decision (2026-10-20). Ask him before using it anywhere.
 ## Built (2026-10-20)
 
 All on `agent/dld-front-panel-port`, one reviewed branch per task (list in the
-[register](../.ai/sessions/2026-10-20-claude-dld-coordinator/register.md)). Each session's `handoff.md` and `notes.md`
+`sessions/2026-10-20-claude-dld-coordinator/register.md`). Each session's `handoff.md` and `notes.md`
 has the design, derivations, proposals and on-screen checks; the checks are
-collected in the [manual to-do](../.ai/MANUAL_TODO.md#dld-front-panel-port-added-2026-10-20).
+collected in the manual to-do (`MANUAL_TODO.md`).
 
-- **F0** ([f0a](../.ai/sessions/2026-10-20-claude-dld-f0a/handoff.md), [f0b](../.ai/sessions/2026-10-20-claude-dld-f0b/handoff.md),
-  [store fixes](../.ai/sessions/2026-10-20-claude-dld-store-fixes/handoff.md)): the constants table
+- **F0** (f0a (`sessions/2026-10-20-claude-dld-f0a/handoff.md`), f0b (`sessions/2026-10-20-claude-dld-f0b/handoff.md`),
+  store fixes (`sessions/2026-10-20-claude-dld-store-fixes/handoff.md`)): the constants table
   (`helab/analysis/physics.py`); Settings → Lab parameters; folder constants in the
   store (`folder_constants`, right-click › Folder constants…), inherited by subfolders
   up to the data root; plot overrides (`constant_layers.py`); resolved at submit,
   recorded, and plots marked "constants changed" when a lab or folder value changes.
   `fits.py` (bounded fits ± SE, Poisson likelihood) and `estimates.py`.
-- **D1** ([d1](../.ai/sessions/2026-10-20-claude-dld-d1/handoff.md), [decisions](../.ai/sessions/2026-10-20-claude-dld-decisions/handoff.md),
-  [physics fixes](../.ai/sessions/2026-10-20-claude-dld-physics-fixes/handoff.md)): a Fits page on the T, X, Y
+- **D1** (d1 (`sessions/2026-10-20-claude-dld-d1/handoff.md`), decisions (`sessions/2026-10-20-claude-dld-decisions/handoff.md`),
+  physics fixes (`sessions/2026-10-20-claude-dld-physics-fixes/handoff.md`)): a Fits page on the T, X, Y
   histograms, off by default (Gaussian, arrival-time thermal profile, bimodal TF² or
   TF^3/2 + Gaussian), counts or a rate per shot, optional smoothing; ms/mm everywhere
   with grouped digits (`display_units.py`, `plot_axes.GroupedAxis`).
-- **D2** ([d2](../.ai/sessions/2026-10-20-claude-dld-d2/handoff.md)): Shot trends (per-shot counts, centre, width and
+- **D2** (d2 (`sessions/2026-10-20-claude-dld-d2/handoff.md`)): Shot trends (per-shot counts, centre, width and
   temperature, moving mean ± SD, low-count flags, Notify during Live) and the events
   hub (`helab/utils/events.py`) that hooks will attach to.
-- **D3** ([d3](../.ai/sessions/2026-10-20-claude-dld-d3/handoff.md)): Density images XY / XT / YT.
-- **D4, D14** ([numerics](../.ai/sessions/2026-10-20-claude-dld-d4-d14/handoff.md), [wiring](../.ai/sessions/2026-10-20-claude-dld-d4-wiring/handoff.md)):
+- **D3** (d3 (`sessions/2026-10-20-claude-dld-d3/handoff.md`)): Density images XY / XT / YT.
+- **D4, D14** (numerics (`sessions/2026-10-20-claude-dld-d4-d14/handoff.md`), wiring (`sessions/2026-10-20-claude-dld-d4-wiring/handoff.md`)):
   Bose g_5/2 and bimodal TF + Bose fits with a condensate decision, per-axis caps,
   Show BEC properties (N, N0/N, T, Tc, T/Tc, μ, R(0), n0, two QE checks).
-- **D5, D6** ([d5-d6](../.ai/sessions/2026-10-20-claude-dld-d5-d6/handoff.md)): Mean X, Y against T with a spectrum;
+- **D5, D6** (d5-d6 (`sessions/2026-10-20-claude-dld-d5-d6/handoff.md`)): Mean X, Y against T with a spectrum;
   T spectrum with a peak list.
-- **D7** ([d7](../.ai/sessions/2026-10-20-claude-dld-d7/handoff.md)): shot times from the raw files through the helper,
+- **D7** (d7 (`sessions/2026-10-20-claude-dld-d7/handoff.md`)): shot times from the raw files through the helper,
   the cache (`datasets.raw_times`) and `DatasetView`; the Shot times plot.
-- **D8** ([numerics](../.ai/sessions/2026-10-20-claude-dld-d8-d10/handoff.md), [release time](../.ai/sessions/2026-10-20-claude-dld-d8-release/handoff.md),
-  [velocity](../.ai/sessions/2026-10-20-claude-dld-d8-velocity/handoff.md)): `velocity.py`, `release.py`, `peaks.py`;
+- **D8** (numerics (`sessions/2026-10-20-claude-dld-d8-d10/handoff.md`), release time (`sessions/2026-10-20-claude-dld-d8-release/handoff.md`),
+  velocity (`sessions/2026-10-20-claude-dld-d8-velocity/handoff.md`)): `velocity.py`, `release.py`, `peaks.py`;
   the Release time plot (Use for this folder… saves t_a and the trap origin) and
   Velocity distributions.
-- **D9, D15** ([d9-d15](../.ai/sessions/2026-10-20-claude-dld-d9-d15/handoff.md)): a Mask group on every event plot
+- **D9, D15** (d9-d15 (`sessions/2026-10-20-claude-dld-d9-d15/handoff.md`)): a Mask group on every event plot
   (presets and custom circles) and the placeholder finder (Density images › Find hot
   spots, Copy circles).
-- **D10** ([d8-d10](../.ai/sessions/2026-10-20-claude-dld-d8-d10/handoff.md)): `bootstrap.py` (shot bootstrap,
+- **D10** (d8-d10 (`sessions/2026-10-20-claude-dld-d8-d10/handoff.md`)): `bootstrap.py` (shot bootstrap,
   `shot_means`), used by Release time and the g² errors.
-- **D12** ([numerics](../.ai/sessions/2026-10-20-claude-dld-d12-numerics/handoff.md)): `correlations.py` (1D and radial
+- **D12** (numerics (`sessions/2026-10-20-claude-dld-d12-numerics/handoff.md`)): `correlations.py` (1D and radial
   g², collinear and back-to-back, in-shot over between-shot pairs, free baseline,
   bootstrap and jackknife errors, `PairCounts` for Live, time budget, cancellation)
-  and the Correlations plot ([plot](../.ai/sessions/2026-10-20-claude-dld-d12-plot/handoff.md)): 1D or radial,
+  and the Correlations plot (plot (`sessions/2026-10-20-claude-dld-d12-plot/handoff.md`)): 1D or radial,
   collinear or back-to-back (D13) about v₀, Re-centre each shot, Live counting only new
   shots, t_r and origin by `release.run_velocity_source` as in Velocity distributions.
-- Shared: [polish](../.ai/sessions/2026-10-20-claude-dld-polish/handoff.md) (wrapped titles, one amber, in-place updates).
+- Shared: polish (`sessions/2026-10-20-claude-dld-polish/handoff.md`) (wrapped titles, one amber, in-place updates).
 
 Left to do on what is built:
 - D13: per-shot halo centring ("Re-centre each shot" stands in).
@@ -207,7 +207,7 @@ Left to do on what is built:
   T, a Bose arrival-time profile; the cloud-size-corrected temperature (negligible
   here: 1 + 6·10⁻⁵ at 50 Hz after 0.416 s).
 - Velocity axes on the histograms and density images (one helper lifted from
-  Velocity distributions into `release.py`, [d8-velocity](../.ai/sessions/2026-10-20-claude-dld-d8-velocity/handoff.md)).
+  Velocity distributions into `release.py`, d8-velocity (`sessions/2026-10-20-claude-dld-d8-velocity/handoff.md`)).
 - Shot-bootstrap error bars on the histograms' fits and BEC properties (opt-in,
   `bec.FIT_N_BOOT`) and on Shot trends.
 - Folder constants for a tab's top folder (a File menu item, like Place
@@ -223,7 +223,7 @@ Each feature is a `DatasetAnalysis` (or an option on one) that uses the shared
 Shots settings and its own View range, and follows Live. Legacy formulas are
 checked before they are ported. Several are wrong in the MATLAB code
 (condensate fraction, units, signs): see the
-[session notes](../.ai/sessions/2026-10-20-claude-dld-front-panel-review/notes.md#legacy-bugs-a-port-must-not-copy).
+session notes (`sessions/2026-10-20-claude-dld-front-panel-review/notes.md`).
 
 | ID | Feature | From |
 |---|---|---|
@@ -273,103 +273,103 @@ Lab values and constants:
 1. Borrowed defaults: measure the fall distance (0.848 m for now) and give the
    current trap frequencies (500/50 Hz, stale).
 2. Detector QE 0.1, lab level and unconfirmed; calibrate with BEC properties'
-   "QE from R" ([d4-d14](../.ai/sessions/2026-10-20-claude-dld-d4-d14/notes.md#constants-choices-for-tony)).
+   "QE from R" (d4-d14 (`sessions/2026-10-20-claude-dld-d4-d14/notes.md`)).
 3. Trap axial axis "between X and Y" (code 4); a third trap frequency only if the
-   radial trap is anisotropic ([d4-d14](../.ai/sessions/2026-10-20-claude-dld-d4-d14/notes.md#constants-choices-for-tony)).
+   radial trap is anisotropic (d4-d14 (`sessions/2026-10-20-claude-dld-d4-d14/notes.md`)).
 4. Recoil wavelength 1,083.331 nm (2³S₁ → 2³P₂) with 2ħk/m as one Bragg order:
-   confirm the Bragg beams are on this line ([d8-velocity](../.ai/sessions/2026-10-20-claude-dld-d8-velocity/notes.md#proposed-for-tony)).
+   confirm the Bragg beams are on this line (d8-velocity (`sessions/2026-10-20-claude-dld-d8-velocity/notes.md`)).
 5. He* mass = He-4 atomic mass, 4.00260325413 u, not the standard atomic weight
-   ([f0a](../.ai/sessions/2026-10-20-claude-dld-f0a/notes.md)).
+   (f0a (`sessions/2026-10-20-claude-dld-f0a/notes.md`)).
 6. A hand-set fall time counts only at the fall distance's layer or a more specific
    one, a disagreement with √(2h/g) over 0.1 % is noted, and velocities then use
-   h_eff = ½ g t_f² ([f0a](../.ai/sessions/2026-10-20-claude-dld-f0a/notes.md), [d8-d10](../.ai/sessions/2026-10-20-claude-dld-d8-d10/notes.md)).
+   h_eff = ½ g t_f² (f0a (`sessions/2026-10-20-claude-dld-f0a/notes.md`), d8-d10 (`sessions/2026-10-20-claude-dld-d8-d10/notes.md`)).
 7. Open plots when a lab or folder value changes: amber "constants changed (…):
    Rerun to use them"; Rerun or the next Live run uses the new values
-   ([f0b](../.ai/sessions/2026-10-20-claude-dld-f0b/notes.md#open-decision-5-proposed-as-suggested)).
+   (f0b (`sessions/2026-10-20-claude-dld-f0b/notes.md`)).
 8. Folder constants inherit up to the data root; the newest `set_at` wins, so after
    the clock steps back a new choice can lose silently (as for flags); quitting
    waits for flags and constants being written; flags should also wait for a
-   verified volume ([f0b](../.ai/sessions/2026-10-20-claude-dld-f0b/notes.md#inheritance-proposed),
-   [store fixes](../.ai/sessions/2026-10-20-claude-dld-store-fixes/notes.md#judgement-calls-proposed-for-tony)).
+   verified volume (f0b (`sessions/2026-10-20-claude-dld-f0b/notes.md`),
+   store fixes (`sessions/2026-10-20-claude-dld-store-fixes/notes.md`)).
 9. "It's a copy…" gives one side a new UUID, which starts without folder constants:
-   copy them over? (no proposal; [f0b](../.ai/sessions/2026-10-20-claude-dld-f0b/handoff.md#for-tony)).
+   copy them over? (no proposal; f0b (`sessions/2026-10-20-claude-dld-f0b/handoff.md`)).
 
 Fits and statistics:
 10. Poisson maximum likelihood by default (plain √n weights bias widths low)
-    ([f0a](../.ai/sessions/2026-10-20-claude-dld-f0a/notes.md#weights-poisson-likelihood-by-default-proposed-for-tony)).
+    (f0a (`sessions/2026-10-20-claude-dld-f0a/notes.md`)).
 11. Offset ≥ 0 on raw counts (slightly low σ when the true background is 0)
-    ([physics fixes](../.ai/sessions/2026-10-20-claude-dld-physics-fixes/handoff.md#for-tony-proposed)).
+    (physics fixes (`sessions/2026-10-20-claude-dld-physics-fixes/handoff.md`)).
 12. The bimodal R/σ_th cap per axis from μ/k_BT ≤ 2, with a "TF radius at its
     limit" note; offer μ/k_BT max as a setting for deep condensates
-    ([d4-d14](../.ai/sessions/2026-10-20-claude-dld-d4-d14/notes.md)).
+    (d4-d14 (`sessions/2026-10-20-claude-dld-d4-d14/notes.md`)).
 13. Condensate decision: free-z Bose fit beside the bimodal, Δχ² ≥ 9 (saturated) or
     ≥ 25, plus the plausibility checks; z = 1 fixed in the bimodal's Bose part
-    ([d4-d14](../.ai/sessions/2026-10-20-claude-dld-d4-d14/notes.md#review-fixes-physics-review-via-the-coordinator)).
+    (d4-d14 (`sessions/2026-10-20-claude-dld-d4-d14/notes.md`)).
 14. BEC properties: the automatic axis choice, the header's contents, explanatory
     notes in the record only, trap rows shown with any bimodal fit
-    ([d4-wiring](../.ai/sessions/2026-10-20-claude-dld-d4-wiring/notes.md#proposed-for-tony)).
+    (d4-wiring (`sessions/2026-10-20-claude-dld-d4-wiring/notes.md`)).
 15. Histograms: fits as an option, off by default; "Only events inside all three
     ranges" off; smoothing σ_T 0.1 ms, σ_XY 0.2 mm; a smoothed-curve fit smooths
     the model too and is refused above a fifth of the range; no launch velocity in
-    the arrival-time model ([d1](../.ai/sessions/2026-10-20-claude-dld-d1/notes.md#choices-proposed-for-tony)).
+    the arrival-time model (d1 (`sessions/2026-10-20-claude-dld-d1/notes.md`)).
 16. Bootstrap: 1000 resamples, seed 0, 68.27 % percentile interval, not BCa
-    ([d8-d10](../.ai/sessions/2026-10-20-claude-dld-d8-d10/handoff.md#for-tony-proposed)).
+    (d8-d10 (`sessions/2026-10-20-claude-dld-d8-d10/handoff.md`)).
 17. Uncertainties written `(416.12 ± 0.12) ms`, or `12.3(12)` CODATA style
-    ([f0a](../.ai/sessions/2026-10-20-claude-dld-f0a/handoff.md#for-tony-proposed)).
+    (f0a (`sessions/2026-10-20-claude-dld-f0a/handoff.md`)).
 
 Release time and velocities:
 18. Release time: the arrival-time fit first (Gaussian, then the mean, as noted
     fallbacks), "unsure" at a second peak ≥ 50 %, at least 50 events, wide-cloud
-    skew noted not corrected ([d8-d10](../.ai/sessions/2026-10-20-claude-dld-d8-d10/notes.md),
-    [physics fixes](../.ai/sessions/2026-10-20-claude-dld-physics-fixes/notes.md)).
+    skew noted not corrected (d8-d10 (`sessions/2026-10-20-claude-dld-d8-d10/notes.md`),
+    physics fixes (`sessions/2026-10-20-claude-dld-physics-fixes/notes.md`)).
 19. Release time plot: 100 resamples; Live reruns skip the bootstrap (said); Use for
     this folder… saves t_a and the origin to the plotted folder, Cancel the default
-    when unsure; a t_r by hand wins a tie ([d8-release](../.ai/sessions/2026-10-20-claude-dld-d8-release/handoff.md#for-tony-proposed)).
+    when unsure; a t_r by hand wins a tie (d8-release (`sessions/2026-10-20-claude-dld-d8-release/handoff.md`)).
 20. Trap origin: unset → detected (robust window about the median) → assumed
     (0, 0) in amber; x₀ without y₀ is no origin
-    ([physics fixes](../.ai/sessions/2026-10-20-claude-dld-physics-fixes/handoff.md#for-tony-proposed)).
+    (physics fixes (`sessions/2026-10-20-claude-dld-physics-fixes/handoff.md`)).
 21. Velocities in TXY column order (v_z, v_x, v_y); Velocity distributions in mm/s by
     default, each histogram over 99 % of its velocities
-    ([d8-velocity](../.ai/sessions/2026-10-20-claude-dld-d8-velocity/notes.md#proposed-for-tony)).
+    (d8-velocity (`sessions/2026-10-20-claude-dld-d8-velocity/notes.md`)).
 
 Plots:
 22. Live waits: 2 s for the histograms (with or without fits), Density images, Mean
     X, Y and T spectrum; 5 s for Release time, Velocity distributions and
-    Correlations; the rest every shot. One rule for all? ([polish](../.ai/sessions/2026-10-20-claude-dld-polish/notes.md),
-    [d4-wiring](../.ai/sessions/2026-10-20-claude-dld-d4-wiring/notes.md)).
+    Correlations; the rest every shot. One rule for all? (polish (`sessions/2026-10-20-claude-dld-polish/notes.md`),
+    d4-wiring (`sessions/2026-10-20-claude-dld-d4-wiring/notes.md`)).
 23. Text rule: positions to 9 significant digits and at most 4 decimals, widths to
     4 significant digits; the DLD trigger shown in ms
-    ([decisions](../.ai/sessions/2026-10-20-claude-dld-decisions/notes.md)).
+    (decisions (`sessions/2026-10-20-claude-dld-decisions/notes.md`)).
 24. Density images: one plot with a Projection choice, T across in XT/YT, square
     automatic bins on XY, blur capped at a quarter of the image, the newest shot as
-    a contour ([d3](../.ai/sessions/2026-10-20-claude-dld-d3/notes.md)).
+    a contour (d3 (`sessions/2026-10-20-claude-dld-d3/notes.md`)).
 25. Spectra: Hann window, power = amplitude², the bins' sinc correction, peaks at
     ≥ 4× the median prominence, automatic bins (~100 events per T bin for D5, ~10
     for D6), gaps filled up to 20 %, SD only
-    ([d5-d6](../.ai/sessions/2026-10-20-claude-dld-d5-d6/notes.md#choices-proposed-for-tony)).
+    (d5-d6 (`sessions/2026-10-20-claude-dld-d5-d6/notes.md`)).
 26. Shot times: shots without events drawn at 0; caches from before D7 gain times
-    only on a listing check ([d7](../.ai/sessions/2026-10-20-claude-dld-d7/notes.md#proposed-for-tony)).
+    only on a listing check (d7 (`sessions/2026-10-20-claude-dld-d7/notes.md`)).
 27. Shot trends: threshold edges by default (a Gaussian fit costs ~45 ms per shot);
     the low-count defaults 50 events and 50 % of the last 100 shots, ORed; one window
     N; the box rounded out and kept; only the newest shot notifies, at most once a
     minute per folder; Live errors without a desktop notification
-    ([d2](../.ai/sessions/2026-10-20-claude-dld-d2/notes.md#proposed-for-tony)).
+    (d2 (`sessions/2026-10-20-claude-dld-d2/notes.md`)).
 28. Masks: unreadable circles fail the run; keep circles ANDed and the lab's
     boundary; preset names; a later "use as this plot's mask" button
-    ([d9-d15](../.ai/sessions/2026-10-20-claude-dld-d9-d15/notes.md#rules-choices-proposed-for-tony-where-marked)).
+    (d9-d15 (`sessions/2026-10-20-claude-dld-d9-d15/notes.md`)).
 29. The real hot-spot finder (D15), on data from the current detector; the
     placeholder's rule and defaults (σ 1 mm, 0.01 false spots per image, 20 events)
-    meanwhile ([d9-d15](../.ai/sessions/2026-10-20-claude-dld-d9-d15/notes.md#d15-placeholder-finder)).
+    meanwhile (d9-d15 (`sessions/2026-10-20-claude-dld-d9-d15/notes.md`)).
 30. g² numerics: free baseline, the 1D window as a half-width per transverse axis,
     banded reference off; a cloud-matched reference later; a larger simulation for
-    the ~0.8 % high g²(0) ([d12-numerics](../.ai/sessions/2026-10-20-claude-dld-d12-numerics/notes.md)).
+    the ~0.8 % high g²(0) (d12-numerics (`sessions/2026-10-20-claude-dld-d12-numerics/notes.md`)).
 31. Correlations plot: per-mode defaults (collinear ±3 mm/s, 60 bins, window
     ±0.3 mm/s; back-to-back ±20 mm/s, 40 bins, ±2 mm/s; free baseline, 200
     resamples, 30 s budget, all-shots reference); a detection within its SE of the
     plot's previous one kept; velocity settings in mm/s whatever the drawing unit;
     Live ≥ 5 s with jackknife errors instead of the bootstrap; the back-to-back
     detected-t_r note skipped when shots are re-centred; refits warm-started
-    ([d12-plot](../.ai/sessions/2026-10-20-claude-dld-d12-plot/notes.md#open--proposed-for-tony)).
-32. Titles renamed, group names kept ([polish](../.ai/sessions/2026-10-20-claude-dld-polish/notes.md#8-naming-titles-only-keys-unchanged-so-saved-settings-stay-valid)).
+    (d12-plot (`sessions/2026-10-20-claude-dld-d12-plot/notes.md`)).
+32. Titles renamed, group names kept (polish (`sessions/2026-10-20-claude-dld-polish/notes.md`)).
 33. Hooks: which events and actions, when they are built (a later round); the hub
     (`helab/utils/events.py`) is ready for them.

@@ -28,7 +28,7 @@ replacing the result model; the first web milestone need not enable job routes.
 Hiding controls in the page is not authorization: enforce read and job-control
 roles server-side, without granting repair or manual override by default.
 Network exposure, authentication and transport encryption need design before
-serving outside the machine. See the [detailed scenario](../.ai/sessions/2026-10-14-codex-planning-for-future/remote-headless.md#live-acquisition-machine-proposed-near-term-scenario).
+serving outside the machine. See the detailed scenario (`sessions/2026-10-14-codex-planning-for-future/remote-headless.md`).
 
 ## Cross-machine result sharing
 
@@ -66,7 +66,7 @@ capabilities. The first phase uses explicit compatible/incompatible decisions;
 unsupported results are labelled, not silently reinterpreted. Conversion of
 saved results and parameters is a later extension. The application contract
 must be transport-independent so desktop SSH access and later mobile clients
-can share its semantics. [Working design](../.ai/sessions/2026-10-14-codex-planning-for-future/remote-headless.md#version-and-capability-synchronization-proposed).
+can share its semantics. Working design (`sessions/2026-10-14-codex-planning-for-future/remote-headless.md`).
 
 ## HeLab-to-HeLab access over SSH
 

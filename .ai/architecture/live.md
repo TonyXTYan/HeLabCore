@@ -3,8 +3,8 @@
 Reference detail for agents working in this area. It moved here verbatim from `AGENTS.md` on
 2026-10-28, when AGENTS.md was cut to rules and a map ([index](README.md)). AGENTS.md keeps the
 rules every task must follow; this file keeps the mechanics, names and behaviour. Keep it true:
-on Ground, update it in the same commit as the code; on a floor, propose the change in your handoff. Settled decisions and Tony's wording live in
-`.ai/memory/results/`; feature plans in `roadmaps/`.
+update it in the same commit as the code. Feature plans are in `roadmaps/`. Notes cited as
+`.ai/memory/…` or `sessions/…` were kept during development and are not in this repository.
 
 ## Live
 

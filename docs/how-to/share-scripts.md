@@ -26,7 +26,7 @@ of shared examples.
 
 1. Install [HeLab](../getting-started/install.md) independently. The app does not fetch
    or sync the group's repository.
-2. Review the Python files before loading them. **Scripts › Load Scripts…** runs Python
+2. Review the Python files before loading them. **Load Scripts…** in the **Scripts** panel runs Python
    code, including top-level statements during the test import. Select only the trusted
    `scripts/` folder. The loader scans its direct Python files. Add other folders separately.
 3. Under **Settings › TXY converter › Profiles**, choose **Import…** for the JSON file.
@@ -34,7 +34,8 @@ of shared examples.
    The imported profile is a local copy.
 4. Enter the agreed [lab parameters](../reference/settings.md#lab-parameters) on that
    computer. Check for overrides on the folder and plot.
-5. Open a known dataset and run **My scripts › Mean arrival time › Plot**. Compare with
+5. Open a known dataset and, in the **Scripts** panel's **My scripts** group,
+   click **Plot** beside **Mean arrival time**. Compare with
    the group's reference result. Record the version and profile hash used.
 
 ## After an update

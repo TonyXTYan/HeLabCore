@@ -3,8 +3,8 @@
 Reference detail for agents working in this area. It moved here verbatim from `AGENTS.md` on
 2026-10-28, when AGENTS.md was cut to rules and a map ([index](README.md)). AGENTS.md keeps the
 rules every task must follow; this file keeps the mechanics, names and behaviour. Keep it true:
-on Ground, update it in the same commit as the code; on a floor, propose the change in your handoff. Settled decisions and Tony's wording live in
-`.ai/memory/results/`; feature plans in `roadmaps/`.
+update it in the same commit as the code. Feature plans are in `roadmaps/`. Notes cited as
+`.ai/memory/…` or `sessions/…` were kept during development and are not in this repository.
 
 ## Settings persistence
 
@@ -18,7 +18,7 @@ on Ground, update it in the same commit as the code; on a floor, propose the cha
 
 `store_v4` (bool, default on from v0.0.8, no control; `STORE_V4_SETTING`) picks the store layout once per
 process ([cache-store](cache-store.md#store-v4-caching-v2-behind-the-switch)); it turned on with the switch-on's
-landing (`92f9d1a`, Q47.4) and is kept one release as a hidden fallback to store-v3 (`false`, `0` or `False` set by
+landing (`92f9d1a`, Q47.4) and was meant to stay one release (it is still present in v0.0.10a1) as a hidden fallback to store-v3 (`false`, `0` or `False` set by
 hand), then goes (Q50.14). `cache_policy` (`CACHE_POLICY_SETTING`, default `raw+used`; stage 2, landed
 `1cd586c`) is the global cache policy (Q45.1), edited by Settings › Cache's Cache policy combo (store-v4
 only) and read lazily by `FolderCache.cache_policy`; it is sent as `policy` with store-v4 requests only. A

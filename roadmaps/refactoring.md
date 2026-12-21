@@ -1,10 +1,10 @@
 # Refactoring for independent feature work
 
 Added: 2026-10-13. Revised: 2026-10-21. Milestones 1 and 3 done; milestone 2 mostly done
-(HeLab PR #7).
+(pre-HeLabCore PR #7).
 Priority and completion: [overview](_readme.md).
 Detailed design, code survey and proposed validation:
-[2026-10-14 session notes](../.ai/sessions/2026-10-14-codex-planning-for-future/refactoring.md).
+2026-10-14 session notes (`sessions/2026-10-14-codex-planning-for-future/refactoring.md`).
 
 ## Goal
 
@@ -40,7 +40,7 @@ scientific analyses from the GUI or headless clients.
   keep the main window focused on composition.
 
 These are proposed seams, not frozen APIs. The
-[session notes](../.ai/sessions/2026-10-14-codex-planning-for-future/refactoring.md#architectural-target)
+session notes (`sessions/2026-10-14-codex-planning-for-future/refactoring.md`)
 describe candidate ownership and the current coupling.
 
 ## Milestones (feature-driven, decided 2026-10-15)
@@ -61,7 +61,7 @@ otherwise edit the same code.
    smallest boundary that lets them proceed separately: characterize the
    change path first (including calls through attributes and test patches),
    then move ownership behind a typed contract. **Mostly done 2026-10-21**
-   (HeLab PR #7, [handoff](../.ai/sessions/2026-10-20-claude-refactor-prep/handoff.md)),
+   (pre-HeLabCore PR #7, `sessions/2026-10-20-claude-refactor-prep/handoff.md`),
    in slices:
    - A: import and analysis-id guards, plus pinned dependencies (`requirements.lock`).
    - B: `ScriptTreeSelector` became `helab/views/plots/`.
@@ -84,7 +84,7 @@ otherwise edit the same code.
    2026-10-19** (Live L1 and dataset view plots): the two branches merged
    without conflicts; the only shared file was `HelabMainWindow`.
 
-The [session notes](../.ai/sessions/2026-10-14-codex-planning-for-future/refactoring.md#candidate-implementation-slices)
+The session notes (`sessions/2026-10-14-codex-planning-for-future/refactoring.md`)
 list candidate slices to draw from when a collision calls for one.
 
 ## Parallel work
@@ -102,7 +102,7 @@ isolation: [parallel agent workflow](agent-workflow.md).
 - Existing behaviour remains covered. The full suite, strict type checks
   and applicable packaged-helper checks pass for each integrated code slice;
   native and real-volume checks stay in
-  [.ai/MANUAL_TODO.md](../.ai/MANUAL_TODO.md).
+  .ai/MANUAL_TODO.md (`MANUAL_TODO.md`).
 
 ## Open decisions
 

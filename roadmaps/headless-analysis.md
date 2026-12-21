@@ -16,13 +16,15 @@ numerical result from the same dataset and effective settings, through the
 service; `helab analyze` submits a one-shot analysis request to that service.
 The CLI exposes useful capabilities of the same core, rather than mirroring
 each GUI panel. Lifecycle and exact CLI syntax remain to be designed. See the
-[planning notes](../.ai/sessions/2026-10-14-codex-planning-for-future/remote-headless.md#process-and-command-boundaries-proposed).
+planning notes (`sessions/2026-10-14-codex-planning-for-future/remote-headless.md`).
 
 ## Current foundation and dependency
 
 TXY loading already runs in isolated helpers, but `IOService` coordinates them
-with Qt signals and timers. The current script buttons call `execute_action`
-without a selected dataset or validated parameter context. The
+with Qt signals and timers. Parts a headless runner can build on exist: the
+Qt-free `AnalysisQueue` (`helab/analysis/runner_core.py`), `DatasetView`,
+validated parameters, and the headless converter `helab convert --watch`.
+The headless runner itself is not started. The
 [single-run analysis workflow](analysis-workflow.md) must first define a real
 data/parameter/result interface, source identity, cancellation and export. A
 headless entry point can use Qt's core event loop if helpful, without creating

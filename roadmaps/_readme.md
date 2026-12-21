@@ -25,16 +25,17 @@ How to use it:
 
 ## Historical planning for v0.0.9
 
-v0.0.8a1 went to `main` by PR on 2026-11-04 (HeLab PR #11, squash `a0c7f5c`, tag `v0.0.8a1`), the first
+v0.0.8a1 went to `main` by PR on 2026-11-04 (pre-HeLabCore PR #11, squash `a0c7f5c`, tag `v0.0.8a1`), the first
 release with zips; Tony published it the same day as a full GitHub release, not a pre-release, on purpose (GitHub's
 "Latest"; A59.2), and its manual was published with that release. Its open checks are
-below, not waited for. Work for v0.0.9 branches from `dev/v0.0.9` (agents: `agent/<task>`,
-[workflow](agent-workflow.md)) and lands back there; `dev/v0.0.9` goes to `main` by PR, with the version bump on
-that branch.
+below, not waited for. Work for v0.0.9 branched from `dev/v0.0.9` (agents: `agent/<task>`,
+[workflow](agent-workflow.md)) and landed back there; `dev/v0.0.9` went to `main` by PR, with the version bump on
+that branch. Since v0.0.9a1 no `dev/v*` branch is in use: work branches from `main` and returns to it by PR.
 
-**Already set for v0.0.9:**
+**Set for v0.0.9 (items still open were not done in v0.0.9a1 or v0.0.10a1):**
 
-- [ ] The store-v3 fallback ends ([caching v2](caching-v2.md#stages-each-needs-tonys-go)): V-2's hidden
+- [ ] The store-v3 fallback ends ([caching v2](caching-v2.md#stages-each-needs-tonys-go)). V-3 happens by itself
+  (`LEGACY_READ_UNTIL = (0, 0, 9)` in `helab/utils/cache_store.py`); V-2 and SO-1 are still open in v0.0.10a1. V-2's hidden
   `store_v4=false` fallback is removed (Q50.14); `LEGACY_READ_UNTIL` 0.0.9 stops store-v3 reads, so it is
   neither read, counted nor asked about (V-3, Q50.15); Settings › Cache's Older cache (store-v3) row offers only
   Clear… (SO-1), beside Make room's Clear old stores….
@@ -48,14 +49,14 @@ that branch.
   early (A58.2), the built-in profiles' descriptions and the profiles list's columns (A56.4); A60.1, A60.2 left.
 - [ ] CodeQL alert #4 (`py/bind-socket-all-network-interfaces`, `helab/utils/dash_server.py`'s
   `_listened_on_all`), left open by Tony as a reminder.
-- [ ] Tony's open checks ([MANUAL_TODO](../.ai/MANUAL_TODO.md)):
+- [ ] Tony's open checks (`MANUAL_TODO.md`):
   - store-v4's (Q50.18): M44.1 and M47.1 on screen, M47.2 (with Q51.1's extra listing) and M42.1 on a lab PC;
   - v0.0.8's: M48.1–M48.3 (converter UX), M49.1, M49.2 (Live Scripts), M55.1–M55.4 (TXY lists), M56.1–M56.3
-    (the manual; M56.2's HeBECANU half), M58.1–M58.3 (the follow-ups), M60.1, M60.2 (Quick Fixes 10);
+    (the manual; M56.2), M58.1–M58.3 (the follow-ups), M60.1, M60.2 (Quick Fixes 10);
   - v0.0.7's: on a Mac, M1.4-2 to M1.4-4, M1.5, M1.6-3, M1.8, M1.9 and M36.1–M36.4, and by hand the splitter
     drags and floated plots opening a step apart; the review of M1.4-1 and M1.7's physics; the lab PC pass
     (M1.1–M1.10 on Windows, with Live during an acquisition, M1.3).
-- [ ] Open questions ([DECISIONS_TODO](../.ai/DECISIONS_TODO.md)): Q58.1 and Q58.2 (the try-import's wording and
+- [ ] Open questions (`DECISIONS_TODO.md`): Q58.1 and Q58.2 (the try-import's wording and
   time limit; proposed as built), Q14.4 (a folder's status counting HeLab's TXY; to ask again).
 
 - [x] The Activity window (Q62.1–Q62.5; Tony, 2026-11-04; [plan](activity-window.md)): every background task
@@ -68,7 +69,7 @@ that branch.
   TXY, data root), read only, beside the folder's existing actions, plus per-folder Clears (Q67.6); right-click, Folder
   details, File menu. Landed `03f801e` (the Folder Info floor, Ledger + Reviewer Tally; M67.1, M67.2 for Tony).
 
-- [x] Basic plots v2 (LR-10, LR-12, LR-13; Tony, 2026-11-05; [brief](../.ai/sessions/2026-11-05-claude-basic-plots-v2/brief.md)):
+- [x] Basic plots v2 (LR-10, LR-12, LR-13; Tony, 2026-11-05; `sessions/2026-11-05-claude-basic-plots-v2/brief.md`):
   all four plots in a v2 with a Shot ID / Shot time x axis (fallback times marked), new XY, XT and YT 2D histograms,
   and one "Basic Plots" group with its versions as tree nodes; also the New button (LR-2), plot settings' long texts
   (LR-3) and Plot info (LR-4); v1 pinned. Landed `559baa5` (the Basic Plots v2 floor, Vista + Reviewer Lens; Q66.1–Q66.10
@@ -107,11 +108,11 @@ that branch.
 **Carried over from v0.0.6:**
 
 - [ ] Parallel agent workflow on Maestri floors (cloud agents kept open): pilot
-  the first floor with the setup hook ([setup](../.ai/maestri-setup.md)), then
+  the first floor with the setup hook (setup (`maestri-setup.md`)), then
   the pytest `pythonpath` guard, a hard-coded settings-defaults table (also for
   Restore default and tooltips in the release) and per-checkout share/isolated
   profiles, with `HELAB_SETTINGS_OVERRIDE` ([plan](agent-workflow.md)) (2026-10-15).
-  The settings factory (`app_settings()`) landed in HeLab PR #7 (2026-10-21).
+  The settings factory (`app_settings()`) landed in pre-HeLabCore PR #7 (2026-10-21).
   Floors piloted; the pytest `pythonpath` guard (`50fa36b`) and the settings-defaults
   table with `read_setting` (`0f4df65`) landed from `agent/ci-robustness-2` (merge
   `51c0ee2`, 2026-10-22). Left: Restore default and default tooltips, the profiles.
@@ -122,12 +123,10 @@ that branch.
   ([plan](smoke-automation.md)) (2026-10-28). Everything but `--smoke` landed in v0.0.7 (Smoke ready
   `4ad8ac5`, Runner Tools `0316bae`); left: `--smoke` (not built in v0.0.8).
 
-- [ ] Release repos: develop and release on `TonyXTYan/HeLabCore`; fast-forward
-  `HeBECANU/HeLab` `main` only for lab-ready versions, which drafts the same
-  release there; stop pushing dev branches to `HeBECANU`. Confirmed by Tony
-  2026-10-28 (Q1.4); v0.0.6a1 is not lab-ready, so HeBECANU waits for a later version (Q1.4.1;
-  for 0.0.7a1, proposed: not yet, after the lab PC pass)
-  ([plan](app-updates.md#release-repos-proposed-2026-10-13-tony-to-confirm)) (2026-10-13).
+- [x] Release repos: develop and release on `TonyXTYan/HeLabCore` only; it is the only update source
+  (`helab/updates/github.py`'s `REPOSITORIES`, `67cd482`, 2026-12-18). The earlier plan for a second,
+  lab-only release repo was dropped ([plan](app-updates.md#release-repos-proposed-2026-10-13-tony-to-confirm))
+  (2026-10-13; superseded 2026-12-18).
 
 - [ ] Build size: exclude unused packages (pyarrow, mypy), replace
   pytablericons/pygame, and decide on QtWebEngine ([plan](build-size.md))
@@ -136,7 +135,7 @@ that branch.
 
 - [ ] Data roots follow-ups: smaller items (Remove .helab-root… in the tree,
   every location in the duplicates window, NFS/AFP caching, label rename)
-  ([list](../.ai/sessions/2026-10-16-claude-data-roots/follow-ups.md)) (2026-10-18).
+  (list (`sessions/2026-10-16-claude-data-roots/follow-ups.md`)) (2026-10-18).
 
 ## Known issues
 
@@ -149,18 +148,18 @@ Bugs, gaps and flaky tests, open and recently fixed: [known issues](known-issues
   without changing current behaviour. Feature-driven: the dataset view first,
   then splits where work collides ([plan](refactoring.md)) (2026-10-13;
   revised 2026-10-15). Milestone 1 (dataset view) and the two-floor pilot
-  done (2026-10-19). Milestone 2 mostly done (HeLab PR #7, 2026-10-21): `io_ops`,
+  done (2026-10-19). Milestone 2 mostly done (pre-HeLabCore PR #7, 2026-10-21): `io_ops`,
   `views/plots`, the Qt-free analysis core, `PlotWorkspace`, `LiveController`; left: the
   explorer's load logic, `FolderCache`'s stores, `_on_event`.
 
 - [ ] Explain when disk-cache failure skips automatic status checks and offer
   a manual check (2026-10-08).
 - [ ] Add small anonymized TXY fixtures with known counts/arrays, including
-  interrupted and malformed writes ([notes](../.ai/sessions/2026-10-08-codex-roadmap-review/notes.md#sample-data)) (2026-10-08).
+  interrupted and malformed writes (`sessions/2026-10-08-codex-roadmap-review/notes.md`) (2026-10-08).
 - [ ] Empty folders in lighter grey; hidden folders that contain data in black
   (from the old README list).
-- [ ] [Quick Scripts](quick-scripts.md) (2026-12-20) — load and edit individual Python files
-  with templates (A) and a lightweight function interface (B). An interactive workspace (C) stays a draft.
+- [ ] [Quick Scripts](quick-scripts.md) (2026-12-20) — A (load and edit individual Python files, with
+  templates) and B (`quickplot`) built in `8e845e5` (#15). An interactive workspace (C) stays a draft.
 - [ ] Shared analysis job runner for GUI/agents: language adapters, ownership,
   results, validated reuse and optional versioned script bundles; plain files
   remain usable. Local runner first, open to remote later
@@ -213,8 +212,8 @@ Bugs, gaps and flaky tests, open and recently fixed: [known issues](known-issues
   left-to-do list; raw-pulse diagnostics after the TXY converter port. 33 open
   decisions, each built as proposed, and on-screen and real-data checks
   ([plan](dld-front-panel-port.md#open-decisions),
-  [register](../.ai/sessions/2026-10-20-claude-dld-coordinator/register.md),
-  [manual to-do](../.ai/MANUAL_TODO.md#dld-front-panel-port-added-2026-10-20)) (2026-10-20).
+  `sessions/2026-10-20-claude-dld-coordinator/register.md`,
+  manual to-do (`MANUAL_TODO.md`)) (2026-10-20).
 - [ ] Export results and figures with their data source and analysis settings
   ([plan](analysis-workflow.md#export)) (2026-10-08).
 - [ ] Headless analysis runner sharing GUI jobs/results; add its CLI afterward
@@ -294,15 +293,27 @@ Bugs, gaps and flaky tests, open and recently fixed: [known issues](known-issues
 
 ## Done
 
-v0.0.8a1 (`main` `a0c7f5c`, HeLab PR #11, 2026-11-04; tag `v0.0.8a1`, published as a full release; open
-checks under Now):
+v0.0.10a1 (`main` `69bc6c5`, #12, 2026-12-20; tag `v0.0.10a1`), with what landed since:
+
+- [x] Pip update mode for a HeLab installed with pip or uv from a release tag (`d0ee17c`, `71922dc`, #9).
+- [x] `TonyXTYan/HeLabCore` is the only update source (`67cd482`, #11).
+- [x] A release draft keeps its tag; the manual's site can be deployed by hand (`55448f6`, #10).
+- [x] After the release: a first plot without lab data (`fa37b48`, #14) and Quick Scripts A and B
+  (`8e845e5`, #15).
+
+v0.0.9a1 (`main` `bd065fe`, #8, 2026-12-18; tag `v0.0.9a1`): Python 3.11 to 3.14 (`compat/python-range`,
+`compat/python-3.11`, #3, #5) and the TXY reader fixes (#4, #6). The ticked items under Historical planning
+for v0.0.9 shipped in it.
+
+v0.0.8a1 (`main` `a0c7f5c`, pre-HeLabCore PR #11, 2026-11-04; tag `v0.0.8a1`, published as a full release; open
+checks under Historical planning for v0.0.9):
 
 - [x] Release v0.0.8 as the alpha `0.0.8a1` (Q47.5): the version bump on `release/v0.0.8a1` (`f0bb9f9`); Codex's
   reviews of the PR fixed (C-1–C-3 landed `79dae49`; C-4 with C4-1 and C4-2 `82ce6dd`; its last review, on
   `ae7efad`, found no major issue); the PR squash-merged to `main` (`a0c7f5c`), `dev/v0.0.9` cut from it with
   `dev/v0.0.8`'s history merged in (`25f3ae6`). CI tagged `v0.0.8a1` and drafted the release with its three zips,
   the first since 0.0.7a1's stamp fix; Tony published it as a full release (A59.2) and the manual's site deployed
-  (docs-site run 41749646827). Q50.18's checks weren't waited for (under Now).
+  (docs-site run 41749646827). Q50.18's checks weren't waited for (under Historical planning for v0.0.9).
 - [x] Caching v2, stages 0–4, and on (Q28.1, Q45.x, Q47.x, Q50.x, Q51.1; [plan](caching-v2.md)): store-v4 with
   raw layers and TXY layers per profile hash, convert on read, the cache policy globally and per folder, the purge
   per kind plus Everything, Make room's order and Clear old stores…, the store-v3 question (Keep, Ignore, Clear),
@@ -321,7 +332,7 @@ checks under Now):
   remembered script folders, load errors in the Scripts panel; a plot's TXY choice saved (A47.5, Q14.2 = Q23.4);
   script folders test-imported in a separate process first (Q49.3 (b)). Landed `971f4af`, its follow-ups `f534ede`,
   `823589a`, `566eed6`, the test import `72ab47a`
-  ([design](../.ai/sessions/2026-11-02-claude-live-scripts/design.md)).
+  (`sessions/2026-11-02-claude-live-scripts/design.md`).
 - [x] Documentation (Q54.1–Q54.4, Q56.1–Q56.3, Q58.3): docstrings on the script API kept by ruff's D1 (A54.1); the
   user manual (MkDocs Material, an API reference by mkdocstrings, bundled with offline search, Help › User manual),
   its site one version per published release (DM-1 (a)); Zensical later (Q56.1 (b), A58.1). Landed `b0e3aac`, its
@@ -338,17 +349,17 @@ checks under Now):
   Plotly/QtWebEngine worker deaths fixed (`b0eb914`), the release archive checked on every 3.13 build (A39.1) and
   the script probe in the frozen app, a strict Docs job, the fixed-mount seam (`ab0b306`).
 
-v0.0.7a1 (`main` `e03c32a`, HeLab PR #10, 2026-10-31; no tag or GitHub release, see below;
-open checks under Now):
+v0.0.7a1 (`main` `e03c32a`, pre-HeLabCore PR #10, 2026-10-31; no tag or GitHub release, see below;
+open checks under Historical planning for v0.0.9):
 
 - [x] Release v0.0.7 (Q9.9: converter stages 1, 2 and 4 plus the smoke pass): the version bump to the
   pre-release `0.0.7a1` on the PR branch, the PR squash-merged to `main` (`e03c32a`), `dev/v0.0.8`
   cut from it (Q27.3). The Mac smoke pass ran in part on `6dec236`
-  ([results](../.ai/sessions/2026-10-30-claude-smoke-final-mac/results.md)); the rest is open under
+  (`sessions/2026-10-30-claude-smoke-final-mac/results.md`); the rest is open under
   Now. Main's release job stopped before tagging (run 41110274554: the macOS zip's build stamp is
   now a symlink, which the check read as JSON; followed since, `tests/test_release_recovery.py`), so 0.0.7a1 has
   no tag and no draft. Tony, 2026-10-31: no hotfix to `main`; the fix is on `dev/v0.0.8`, and v0.0.8's
-  release is the first with zips. HeBECANU waits (Q1.4.1).
+  release is the first with zips.
 - [x] The TXY converter port, stages 1, 2 and 4 (Q6.12; [plan](txy-converter.md)): HeLab converts raw
   `d<N>.txt` to `d_txy_helab_<tag>_<N>.txt` byte for byte as MATLAB's `tdc_autoconverter`
   (`matlab-2019`: 303 of the 309 sample shots, the other 6 proved reference faults). Stage 1, the
@@ -369,11 +380,11 @@ open checks under Now):
   (Q31.4, block 37; 2026-10-31).
 - [x] Release v0.0.6a1 (Tony, 2026-10-28: Q1.1–Q1.3, Q6.1): merged to `main` (`9c477c2`) and tagged
   `v0.0.6a1`, released on a Mac smoke pass by computer use
-  ([results](../.ai/sessions/2026-10-28-claude-smoke-mac/results.md)) and Tony's own use. Its draft
+  (`sessions/2026-10-28-claude-smoke-mac/results.md`) and Tony's own use. Its draft
   has no assets (the release job's lookup missed GitHub's `untagged-…` name; fixed in `d36a20e`);
   Tony leaves it as it is (Q8.1), as the `v0.0.5a1` draft.
 
-v0.0.6a1 (`main` `9c477c2`, 2026-10-28; native checks in [MANUAL_TODO](../.ai/MANUAL_TODO.md)):
+v0.0.6a1 (`main` `9c477c2`, 2026-10-28; native checks in `MANUAL_TODO.md`):
 
 - [x] Status-message audit: load-phase labels for `merged`/`updated` sources
   (2026-10-08; Quick Fixes 2, `8de9ea6`, `93fb3dd`, 2026-10-26).
@@ -387,7 +398,7 @@ v0.0.6a1 (`main` `9c477c2`, 2026-10-28; native checks in [MANUAL_TODO](../.ai/MA
 - [x] Cache-only browsing: File › Work Offline (C0–C3, merge `9bb1ff7`)
   ([plan](cache-only-browsing.md)) (2026-10-08; done 2026-10-26).
 
-v0.0.5a1 (`main` `5a8ae6f`, 2026-10-19; native checks in [MANUAL_TODO](../.ai/MANUAL_TODO.md)):
+v0.0.5a1 (`main` `5a8ae6f`, 2026-10-19; native checks in `MANUAL_TODO.md`):
 
 - [x] Cache rebuild: SQLite records + compressed dataset files, editable disk and
   RAM budgets, large-folder warning, per-folder flags, cache-folder move, rebuilt
@@ -402,15 +413,15 @@ v0.0.5a1 (`main` `5a8ae6f`, 2026-10-19; native checks in [MANUAL_TODO](../.ai/MA
   for duplicates with warnings; Place .helab-root (right-click and File menu,
   Windows `C:\` allowed); Settings → Data roots with Show, Copy path, Clear
   cached data, Forget, Delete and Review; store `store-v3`
-  ([plan](data-roots.md), [stages](../.ai/sessions/2026-10-16-claude-data-roots/plan.md)) (2026-10-16…18).
-  It replaces the SMB-key remount fix ([investigation](../.ai/sessions/2026-10-15-codex-status-remount/notes.md)).
+  ([plan](data-roots.md), stages (`sessions/2026-10-16-claude-data-roots/plan.md`)) (2026-10-16…18).
+  It replaces the SMB-key remount fix (investigation (`sessions/2026-10-15-codex-status-remount/notes.md`)).
 - [x] Folders without a disk cache get their status from browsing (session
   failure history only) (2026-10-18).
 - [x] Resize repaint freeze: no main-window repaint suppression; pytest covers
-  painting and scan cancellation ([fix](../.ai/sessions/2026-10-11-codex-resize-during-scan/notes.md#implementation)) (2026-10-11).
+  painting and scan cancellation (fix (`sessions/2026-10-11-codex-resize-during-scan/notes.md`)) (2026-10-11).
 - [x] Disk-cache eviction no longer drops records to make room (`fd4e020`,
   `ef4c0ca`); reads never mean "nothing saved" on contention (S1)
-  ([audit](../.ai/sessions/2026-10-10-claude-cache-audit/notes.md#storage-findings-ranked)) (2026-10-10).
+  (audit (`sessions/2026-10-10-claude-cache-audit/notes.md`)) (2026-10-10).
 - [x] Settings → Cache edits apply, Clear doesn't block the GUI (rebuilt Cache
   tab, `52201ca`) (2026-10-10).
 

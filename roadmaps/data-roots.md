@@ -3,7 +3,7 @@
 Horizon: now, next after the SMB cache-key change. Added: 2026-10-16.
 Direction from Tony (2026-10-16); decisions confirmed 2026-10-18 (marked below).
 Priority and completion: [overview](_readme.md). Implementation plan:
-[session plan](../.ai/sessions/2026-10-16-claude-data-roots/plan.md).
+session plan (`sessions/2026-10-16-claude-data-roots/plan.md`).
 
 ## Purpose
 
@@ -184,4 +184,4 @@ each reviewed; native checks are in `.ai/MANUAL_TODO.md` (Data roots). Then,
 from `dev/root-placement`: the placement rule (C:\ allowed); Settings → Data
 roots' Show, Copy path, Delete .helab-root… and Clear cached data…; and
 warnings for unanswered duplicates (tree badge, row tooltip, summary line,
-Review…). Smaller follow-ups: [session notes](../.ai/sessions/2026-10-16-claude-data-roots/follow-ups.md).
+Review…). Smaller follow-ups: session notes (`sessions/2026-10-16-claude-data-roots/follow-ups.md`).

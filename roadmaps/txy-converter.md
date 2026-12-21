@@ -1,10 +1,10 @@
 # TXY converter port
 
 Horizon: v0.0.7's focus (Q6.12). Added: 2026-10-28, planned with Tony in Chat; decisions are
-Q6.x, Q8.x, Q9.x, Q10.x–Q18.x, Q23.x, Q25.x and Q26.2 in [DECISIONS_TODO](../.ai/DECISIONS_TODO.md) (decided ones under
+Q6.x, Q8.x, Q9.x, Q10.x–Q18.x, Q23.x, Q25.x and Q26.2 in `DECISIONS_TODO.md` (decided ones under
 Recently decided), with Tony's wording in the
-[converter memory](../.ai/memory/results/txy-converter.md); evidence is in the
-[findings](../.ai/sessions/2026-10-28-claude-txy-converter-plan/findings.md); how it works is
+converter memory (`memory/results/txy-converter.md`); evidence is in the
+`sessions/2026-10-28-claude-txy-converter-plan/findings.md`; how it works is
 [converter.md](../.ai/architecture/converter.md). **Status:** stages 1, 2 and 4 done (2026-10-29);
 stages 3 and 5 not started, after v0.0.7. Caching what it makes: [caching v2](caching-v2.md).
 Priority and completion: [overview](_readme.md).
@@ -79,7 +79,7 @@ the trigger time, then match four corners without the MCP. About 200 of its 1,66
 read, sort by time, match each x1 to an x2, y1 and y2 within a 36-row search, then T, X, Y.
 Constants: 25 ps bins, one time sum of 3200 bins ± 200 for both axes, v⊥ 5.2632e5 m/s on both
 axes, channels 0–3 the corners (4 MCP, 5 trigger). It writes with `dlmwrite`, precision 8. The
-[findings](../.ai/sessions/2026-10-28-claude-txy-converter-plan/findings.md) have the match
+`sessions/2026-10-28-claude-txy-converter-plan/findings.md` have the match
 step by step, the 2023 lab edit, the quirks to reproduce, and the git history. Stage 1 found
 more: the output matrix grows with zeros past its `floor(rows/4)` preallocation, so a lone x pair
 there is a "phantom" hit at T = 0, Y = 0; and a third variant (2019 plus a 2 µs x1 dead time)
@@ -134,7 +134,7 @@ off by a few percent per axis if v⊥ was never recalibrated.
 
 **Stage 1, the reference and harness** (one floor; a builder and a cross-checker, both Workers;
 the Reviewer reviews at the end). **Done 2026-10-29** (`agent/txy-reference`, landed as
-`d26e196`; [session](../.ai/sessions/2026-10-29-claude-txy-reference/handoff.md)): `helab/convert/`
+`d26e196`; session (`sessions/2026-10-29-claude-txy-reference/handoff.md`)): `helab/convert/`
 and `dev/txy/`; 303 of 309 shots identical and 6 proved reference faults; the 2023 edit identical
 on MATLAB's own output; 39 synthetic cases and 1,367 `textscan` probes judged by MATLAB; the
 reference converts ~11 MB/s per core. x2 handling: on old plates a retry of the other x2 would
@@ -158,7 +158,7 @@ add 0.1–0.7 % hits, on new plates almost none; the default is unchanged.
 **Stage 2, backends** (one floor per backend, each from stage 1's commit; the cross-checker
 connected to all). **Done 2026-10-29** (landed `d522691` cython, `32158c2` mlx, `7031bea` rust,
 `aecbe68` numba, `ed35099` numpy with the shared fast I/O and the within-shot split; the final
-serial timings `3bd791c`, [results](../.ai/sessions/2026-10-29-claude-txy-bench/results.md)): all five byte-identical to
+serial timings `3bd791c`, `sessions/2026-10-29-claude-txy-bench/results.md`): all five byte-identical to
 the reference, also with everything built together. End to end per core: numpy 119, numba 171,
 cython 170, rust 178, mlx 72, reference 13 MB/s; numpy on 12 processes 1,049 MB/s. Both targets
 are met by numpy on one core; the next lever is the text I/O, not the backends. Tony chose
@@ -195,7 +195,7 @@ pulses without the share.
 - A calibration panel proposes a profile; Tony checks it on known physics before saving it.
 - The 2025 plates need a calibration set (a dark run, a large thermal cloud, a halo, ideally
   with the MCP channel recorded); until then `plates-2025` stays uncalibrated.
-- Found on the post-swap data (provisional, [session](../.ai/sessions/2026-10-29-claude-txy-2025-plates/),
+- Found on the post-swap data (provisional, session (`sessions/2026-10-29-claude-txy-2025-plates/`),
   [converter](../.ai/architecture/converter.md)): a dated orientation for `plates-2025` (exactly
   180° from the July 2026 cable swap, Q25.1); a burst veto as a profile option (channel 7 and
   6–8 Hz bursts from the x1 end, Q25.5); provisional `plates-2025` numbers to start from
@@ -213,7 +213,7 @@ CI on three OSes, macOS app sizes mlx +234 MB, numba+llvmlite +127, rust +0.48, 
 **Stage 4 done 2026-10-29**; after Tony's answers, the build ships numpy, cython and the reference
 (`134e2ec`, A9.1); Tony's follow-ups (tagged names, four source modes, one launch folder, damaged raw
 files, no-hit warnings) `c718c71`; split into floors in the
-[overnight mandate](../.ai/sessions/2026-10-29-claude-v0.0.7-overnight/mandate.md)). NumPy, Cython
+overnight mandate (`sessions/2026-10-29-claude-v0.0.7-overnight/mandate.md`)). NumPy, Cython
 and the reference in the build (Q11.2; NumPy alone always works). The helper operation (raw files read only once settled: unchanged for
 5 s, size stable between checks, ending in a newline, starting with the trigger channel), the
 file kind, Live's auto-convert toggle (Q6.8), one launch folder set to start Live and
@@ -233,7 +233,7 @@ parameter scan over profiles scored on real signals.
 
 ## Open decisions
 
-In [DECISIONS_TODO](../.ai/DECISIONS_TODO.md):
+In `DECISIONS_TODO.md`:
 
 - Q6.7: how other HeLabs get the acquisition PC's TXY (postponed with Q6.2).
 - Q6.9: store HeLab's TXY, or only cache them (proposed: answered by caching v2 and Q19.1, decided 2026-11-02).

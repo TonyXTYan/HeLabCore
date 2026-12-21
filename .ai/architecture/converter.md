@@ -2,10 +2,9 @@
 
 Reference detail for agents working on `helab/convert/` ([index](README.md)). AGENTS.md keeps the
 rules every task must follow; this file keeps the mechanics, names and behaviour. Keep it true:
-on Ground, update it in the same commit as the code; on a floor, propose the change in your
-handoff. The plan and open decisions are in [`roadmaps/txy-converter.md`](../../roadmaps/txy-converter.md);
-stage 1's evidence is in `.ai/sessions/2026-10-29-claude-txy-reference/` (`notes.md`, the
-cross-checker's `crosscheck/`).
+update it in the same commit as the code. The plan and open decisions are in [`roadmaps/txy-converter.md`](../../roadmaps/txy-converter.md);
+stage 1's evidence was kept in the session notes `sessions/2026-10-29-claude-txy-reference/` (`notes.md`, the
+cross-checker's `crosscheck/`), which are not in this repository.
 
 ## What it is
 
@@ -85,7 +84,7 @@ only `\n`; after `\r`, only `\r`; a stray ending of the other kind stops the rea
 byte 0 in that mode. Other rules (empty fields, BOM, garbage, extra fields) are in `raw`'s docstring.
 
 **Raw channels by era** (provisional while X is still being transferred, 2026-10-29;
-[session](../sessions/2026-10-29-claude-txy-2025-plates/)): 0–3 the corners x1, x2, y1, y2; 4 the
+session (`sessions/2026-10-29-claude-txy-2025-plates/`)): 0–3 the corners x1, x2, y1, y2; 4 the
 MCP (recorded only in some runs, e.g. the 2022-11 ghost counts); 5 the trigger, with extra rows near
 it. From June 2026, **channel 7** appears (~0.3 Hz in June, 0.003 Hz by September; never in the
 4,335 earlier files checked). It marks the largest of the **bursts**: echo trains of ~23 corner

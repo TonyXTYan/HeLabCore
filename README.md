@@ -32,11 +32,11 @@ manual. You can open your data without Git, an account or a lab repository.
    your system and extract the whole archive. The **Source code** links are for developers.
 2. On macOS, open `HeLab.app`. On Windows, open `HeLab.exe` in the extracted folder.
    On Ubuntu, run `./HeLab` inside the extracted HeLab folder. Keep its supporting files together.
-3. Use **File › Open** to select a folder with TXY shots. Once it loads, choose
-   **Scripts › Basic Plots › Counts per shot › Plot**. For raw pulses, start with the
+3. Use **File › Open** to select a folder with TXY shots. Once it loads, in the **Scripts**
+   panel choose **Basic Plots** in the group list, then **Plot** beside **Counts per shot**. For raw pulses, start with the
    [converter guide](docs/how-to/convert-txy.md).
 
-**No data yet?** In this checkout, use **File › Try example data** and check for
+**No data yet?** Use **File › Try example data** and check for
 12, 24 and 18 events. The [synthetic example guide](docs/getting-started/example.md)
 also walks through a shared script. The built manual includes the example ZIP.
 Older releases can open the extracted TXY folder with **File › Open**.
@@ -154,7 +154,7 @@ Run the tests from the activated `venv`:
 ```bash
 pytest                                              # all tests, one process
 pytest tests/test_foo.py                            # one file
-pytest -n 8 --reruns 5 --reruns-delay 1 --verbose   # in parallel, as CI runs them
+pytest -n 8 --reruns 5 --reruns-delay 1 --verbose   # in parallel (CI's exact options: .github/workflows/ci-test.yml)
 ```
 
 `-n` runs worker processes ([pytest-xdist](https://pypi.org/project/pytest-xdist/)); use
@@ -198,7 +198,7 @@ installation guide. A README at the site root with missing version URLs usually 
 is serving the source branch.
 
 The version lives only in `helab/_version.py` (PEP 440, no leading `v`, for example `0.0.9a1`).
-Development happens on `dev/v<version>` branches; a squash merge to `main` makes CI build every
+Development happens on branches with a pull request into `main`; a squash merge to `main` makes CI build every
 platform and create a **draft** GitHub release, published by hand after checking. Alpha, beta and
 RC versions are marked as pre-releases. Build with `pyinstaller HeLab.spec` so the commit and date
 are embedded. [roadmaps/app-versioning.md](roadmaps/app-versioning.md) has the details.

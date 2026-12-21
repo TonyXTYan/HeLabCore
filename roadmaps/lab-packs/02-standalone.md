@@ -2,7 +2,9 @@
 
 ## First experiment
 
-With no explicit Live launch, start in a local examples folder. Offer **Open data
+With no explicit Live launch, a new tab tries the lab data folders HeLab knows first
+(`constants.DEV_POTENTIAL_DATA_PATHS`) and falls back to the bundled examples folder
+(`helab/views/FolderTabWidget.py`). Offer **Open data
 folder** and **Try example data** in the empty plot area. Reuse the ordinary
 folder reader, load controls and counts plot. Keep **File › Try example data**
 available when another plot occupies the middle. Avoid stopping Live or reading

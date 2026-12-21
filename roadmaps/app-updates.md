@@ -27,12 +27,12 @@ Both ways of running HeLab must work the same way:
 
 ## Shared rules
 
-- **Repos.** `TonyXTYan/HeLabCore` only (18 Dec 2026, Tony: "Drop HeBECANU"; the list was
-  `HeBECANU/HeLab` and the original development repository, then `TonyXTYan/HeLabCore`, `HeBECANU/HeLab`). A
+- **Repos.** `TonyXTYan/HeLabCore` only (18 Dec 2026, Tony; the list once also held the lab's own repository and the
+  original development repository). A
   hard-coded list of known repos (`github.REPOSITORIES`) is what Settings → General offers;
   no free-text repo, so a typo or a stranger's fork can never become the
   update source. Source checkouts find the chosen repo among their remotes by
-  URL, never by remote name (Tony's Mac has `HeBECANU` and `TonyXTYan`, no
+  URL, never by remote name (a checkout may have several remotes and no
   `origin`).
 - **Channels.** Stable by default. Pre-releases are an opt-in setting
   ("Include pre-releases"), shared by the check and the update button.
@@ -56,29 +56,11 @@ Both ways of running HeLab must work the same way:
 
 ## Release repos (proposed 2026-10-13, Tony to confirm)
 
-**Confirmed by Tony on 2026-10-28** (`.ai/DECISIONS_TODO.md` Q1.4). v0.0.6a1 is not lab-ready,
-so `HeBECANU/HeLab` waits for a later version (Q1.4.1). The heading keeps its old name so
-that links to it still work.
-
-Both repos run the same `dev-cicd.yml`, with Actions enabled, so a new version
-reaching either repo's `main` drafts a release **in that repo**. When this was
-written, the original development repository had the releases (v0.0.2e, v0.0.3b,
-draft v0.0.4a; HeLabCore carries on from it); `HeBECANU/HeLab` had none, and its
-`main` (`f44aab0`) was an ancestor of the development repository's.
-
-- **Develop, review and release on `TonyXTYan/HeLabCore`** for now: PRs, squash
-  merges and draft releases there. Its releases are the development and
-  pre-release source (a known repo in the update setting).
-- **`HeBECANU/HeLab` gets lab-ready versions only.** When a version is ready for
-  the lab, fast-forward `HeBECANU/HeLab`'s `main` to the same commit (`git push
-  HeBECANU <sha>:main`), which drafts the same version there; publish it after
-  checking. Never squash or rebase on `HeBECANU`: the commits must stay
-  identical, so both repos' tags name the same commit and update status agrees
-  across repos.
-- **Stop pushing dev branches to `HeBECANU`**: each push there runs a second
-  full CI (runs on 2026-10-08 were cancelled ones).
-- The first lab-ready version is when the lab update check (default repo
-  `HeBECANU`) starts seeing releases; until then it shows nothing.
+**Superseded on 2026-12-18.** The plan confirmed on 2026-10-28 (Q1.4) was to develop and release on
+`TonyXTYan/HeLabCore` and fast-forward a second, lab-only repository to lab-ready versions. That second
+repository is no longer a release or update source: `TonyXTYan/HeLabCore` is the only one
+(`helab/updates/github.py`'s `REPOSITORIES`, `67cd482`). A lab installs a tagged release from it (see
+"Pip installs" below). The heading keeps its old name so that links to it still work.
 
 ## Stage 1: notify only
 
@@ -252,8 +234,9 @@ our own for frozen builds when lab PCs start using them.
 
 ### Pip installs
 
-Asked 2026-12-18 (Tony: "Add pip mode"). The lab pack installs HeLab with pip or uv from a release tag of the app's
-repo into its own venv (`helab @ git+https://github.com/TonyXTYan/HeLabCore@v0.0.9a1` with the tag's
+Asked 2026-12-18 (Tony: "Add pip mode"); first released in v0.0.10a1. A lab's own install (for example a
+config repository that pins a tag) installs HeLab with pip or uv from a release tag of the app's
+repo into its own venv (`helab @ git+https://github.com/TonyXTYan/HeLabCore@v0.0.10a1` with the tag's
 `requirements.lock` as constraints), so there is no checkout to move. Mechanics: [release-and-ci](
 ../.ai/architecture/release-and-ci.md#app-updates), "Pip installs".
 
@@ -290,7 +273,7 @@ repo into its own venv (`helab @ git+https://github.com/TonyXTYan/HeLabCore@v0.0
 - **The signing key is a way onto lab PCs.** Leaked, anyone can sign code;
   lost, updates stop. Before first use: where it is backed up, how to rotate it
   (ship two public keys, or have the old key sign the new one), and who in the
-  group can release after Tony leaves ANU, so `HeBECANU/HeLab` can release
+  group can release after Tony leaves ANU, so the group can release
   without him.
 - **ANU-managed PCs.** IT policy, AppLocker or antivirus may block programs that
   replace themselves, or unsigned ones; PyInstaller builds often trigger false
@@ -321,7 +304,7 @@ repo into its own venv (`helab @ git+https://github.com/TonyXTYan/HeLabCore@v0.0
 - A lab self-check (`helab --self-check` or a Help item): the data volume can
   be read, the cache folder can be written and isn't refused, and a plot pane
   actually paints (a small offscreen render). Run after each update; results
-  feed release validation in [MANUAL_TODO](../.ai/MANUAL_TODO.md).
+  feed release validation in `MANUAL_TODO.md`.
 
 ## Acceptance
 

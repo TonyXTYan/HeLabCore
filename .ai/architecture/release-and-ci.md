@@ -3,8 +3,8 @@
 Reference detail for agents working in this area. It moved here verbatim from `AGENTS.md` on
 2026-10-28, when AGENTS.md was cut to rules and a map ([index](README.md)). AGENTS.md keeps the
 rules every task must follow; this file keeps the mechanics, names and behaviour. Keep it true:
-on Ground, update it in the same commit as the code; on a floor, propose the change in your handoff. Settled decisions and Tony's wording live in
-`.ai/memory/results/`; feature plans in `roadmaps/`.
+update it in the same commit as the code. Feature plans are in `roadmaps/`. Notes cited as
+`.ai/memory/…` or `sessions/…` were kept during development and are not in this repository.
 
 ## Building
 
@@ -83,8 +83,8 @@ previous run (`concurrency` in `dev-cicd.yml`); branch pushes are never cancelle
 the raw layer's layer-equals-file proof, so cython is proved there only; a new test that runs every
 available backend joins the list); "Tests" runs the
 whole suite in three groups for the required 3.13 jobs, each a job of its own ("Tests (1/3)", "Tests
-(2/3)", "Tests (3/3)"; Quick Fixes 9, `9787e35`; two groups before, Q16.2, A17.2, and still for PRs'
-compatibility jobs): `pytest --test-group N/3` (see [testing](testing.md)); the caller's result, which the
+(2/3)", "Tests (3/3)"; Quick Fixes 9, `9787e35`; two groups before, Q16.2, A17.2; the PR-only compatibility jobs (3.11, 3.12, 3.14) use three too, and only an
+experimental job, none at present, keeps two): `pytest --test-group N/3` (see [testing](testing.md)); the caller's result, which the
 release gate needs, fails if any group does, and each macOS group uploads coverage for Codecov to merge.
 A Tests job's limit is 30 min on Windows and 20 elsewhere, and pytest runs with `--session-timeout`
 1200 s and 720 s (`457debc`), so it stops itself between tests, with its summary, rerun reasons and
@@ -172,7 +172,7 @@ Landed `ba22460` (the App Updates floor; Q65.1 (b), Q65.3, Q68.1–Q68.12; [plan
 - **Modes and defaults** (Q65.3, Q68.1): a checkout on a branch updates from that branch, fast-forward only; on a
   tag, from releases; the repository is the one the branch tracks when it is a known one
   (`build_info.upstream_repository`), else the default; no free-text repo. Since 18 Dec 2026 the known list
-  (`github.REPOSITORIES`) is `TonyXTYan/HeLabCore` alone (Tony dropped `HeBECANU/HeLab`), so every default is it;
+  (`github.REPOSITORIES`) is `TonyXTYan/HeLabCore` alone, so every default is it;
   the list stays a tuple so a second source can come back without new code.
 - **Branch mode's candidates** (`github.branch_line`, AU-2): the branch's own first-parent line from its tip down to
   the running commit; never a commit merged in from a side branch; the updater refuses a target not in
@@ -219,8 +219,8 @@ Landed `ba22460` (the App Updates floor; Q65.1 (b), Q65.3, Q68.1–Q68.12; [plan
   venv's `direct_url.json` names that commit, repo and version and imports HeLab from itself, then the same swap,
   relaunch, rollback and Restore (`previous.json`'s `install`/`venv`). Refused: no venv, no `uv`, not a GitHub tag
   install, another repo than the one installed from, branch mode, already on that version, a carried-over
-  package whose local file is gone. The lab pack's pin
-  isn't edited: it stays the baseline a new PC installs. The first release with this needs a hand bump of the pin.
+  package whose local file is gone. A pinned install's pin
+  (a lab's own requirements file) isn't edited: it stays the baseline a new PC installs. The first release with this needs a hand bump of the pin.
 - **Test seams:** `HELAB_UPDATER_TEST_ROOT` (required under the guard), `HELAB_UPDATER_TEST_ELEVATED` (only under the
   guard; CI's Windows runners run elevated), `UpdateLauncher.start_detached`, `launch.checkout` / `venv_prefix`;
   `tests/test_updates_updater.py`'s `Lab` (bare remote, `insteadOf`, empty global config, `GIT_ALLOW_PROTOCOL=file`,
@@ -231,11 +231,11 @@ Landed `ba22460` (the App Updates floor; Q65.1 (b), Q65.3, Q68.1–Q68.12; [plan
 ## The manual's site
 
 `.github/workflows/docs-site.yml` (Q54.2; DM-1 (a), Tony 2026-11-03) is the only workflow that runs mike or
-touches `gh-pages` (`tests/test_docs_workflows.py`). It runs only on `release: published`: the release job makes
+touches `gh-pages` (`tests/test_docs_workflows.py`). It runs on `release: published` (or by hand for a published tag, below): the release job makes
 a draft, which stays private until it is published by hand, so the site follows publishing and an abandoned draft
 never deploys. It checks out `refs/tags/<tag>` and runs `docs/publish/site_versions.py <version>` (the tag
 without `v`, so `BuildInfo.version`), which publishes to the running repo's `gh-pages` (`github.repository`, so
-`HeBECANU/HeLab` publishes its own site). **The versions** (Q56.3, Q58.3; `53ec411`, `e100872`, Follow-ups,
+a fork publishes its own site). **The versions** (Q56.3, Q58.3; `53ec411`, `e100872`, Follow-ups,
 landed `72ab47a`): `site_versions.plan(version, deployed)` reads `mike list --json` (a failing list stops the
 deploy, exit 1; no `gh-pages` yet lists `[]`) and runs `mike deploy --push --update-aliases <version>` with
 `latest` when it is the newest stable release, or `pre-release` when it is a PEP 440 pre-release newer than
