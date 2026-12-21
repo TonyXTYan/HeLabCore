@@ -238,10 +238,10 @@ HeLab can also make a symbolic link for other tools (MATLAB), never relied on by
   Offline already does for saved listings.
 - **Window (Proposed):** Window › Archives: runs, their copies per drive, last verified,
   copies with failed checks first; Show in Finder/Explorer, Verify, Copy to….
-- **Where lab drives are configured.** HeLabCore holds the mechanism only. The lab's list
-  of archive destinations, their folder layout (for example `{year}/{run}`) and which PCs
-  acquire data belong in a lab pack ([optional packs](lab-packs/03-optional-packs.md)) or
-  the user's Settings, never in this repository.
+- **Where lab drives are configured.** HeLabCore holds the mechanism only
+  (`archive.destinations`, [settings](#settings-and-fixed-safety-floors)). The lab's list of
+  archive destinations, their folder layout (for example `{year}/{run}`) and which PCs
+  acquire data belong in a lab pack or the user's Settings, never in this repository.
 
 ## 6 · The read layer (archives as folders)
 
@@ -351,7 +351,8 @@ and again just before the final rename:
 1. **Refused:** Live is on, in any tab, for the folder, a folder inside it or a folder
    containing it.
 2. **Refused:** an in-app conversion or auto-convert targets the folder or writes beside it.
-3. **Warned, then the user decides:** a file in it changed within the last 10 minutes, or has
+3. **Warned, then the user decides:** a file in it changed within the warning window
+   (`archive.recent_change_warning`, default 10 minutes, Tony's choice), or has
    an mtime ahead of this PC's clock. This hints at acquisition or a headless
    `helab convert --watch` on another PC, which this HeLab can't see. The dialog names the
    newest file and its age, with Pack anyway and Cancel.
@@ -363,21 +364,50 @@ While a pack or move of a folder runs, Live can't be turned on for it ("Packing 
 progress: cancel it first"). The message on refusal says which check failed and what to do
 ("Turn Live off for run_042 in tab 2 first").
 
+## Settings and fixed safety floors
+
+Tony (2026-12-21): HeLabCore's configuration should be as adaptable as possible; what is
+specific to his lab goes in a lab pack ([optional packs](lab-packs/03-optional-packs.md)),
+not into HeLabCore. So every choice above is a setting with a neutral default, which a lab
+pack can preset and the user can see in Settings › Archives.
+
+| Setting | HeLabCore default | Tony's lab (set in its lab pack) |
+|---|---|---|
+| `archive.destinations` (archive drives, by data root) and folder layout | none: Browse… only | the lab's two archive drives |
+| `archive.copies_before_removal` | 1 | 2 |
+| `archive.recent_change_warning` | 10 minutes (0 turns the warning off) | 10 minutes |
+| `archive.deletable_suffix` | ` (deletable)` | ` (deletable)` |
+| `archive.pack_format`, compression | zip, Deflate | zip, Deflate |
+| `archive.backends` (optional formats) | those installed | to decide (question 5) |
+| `results.shared_location` ([large runs](large-runs.md)) | HeLab's own cache folder | an SSD, likely the converter PC's |
+| `archive.cloud` ([cloud copies](#7--cloud-copies-future-direction-not-planned)) | off | to decide (question 6) |
+
+A suffix must change the name and contain no path separator; destinations must be data roots.
+
+**Fixed floors, which no setting or pack can turn off:**
+
+- Packing and moving are refused while Live or a conversion uses the folder.
+- Nothing is packed, moved or deleted automatically; each is started by the user.
+- Removing originals needs at least one verified copy, renames rather than deletes, and asks
+  for the typed folder name; deletion is a separate later step with its own confirmation.
+- Every pack and copy is verified by reading back before it counts; nothing is overwritten;
+  the source is only read while it is packed or copied.
+
 ## Safety
 
 - **Nothing is ever deleted without the user's explicit confirmation**, and never by a pack,
   copy or verify. Removing originals is a separate action, **Remove originals…**, offered
   only when:
-  - the run has **two verified copies**, normally one on each of the lab's two archive drives
-    (Tony, 2026-12-21; question 3). With fewer, the action is refused and says how many
-    verified copies exist and where;
+  - the run has the configured number of verified copies (`archive.copies_before_removal`,
+    never fewer than 1; Tony's lab sets 2, one on each archive drive; question 3). With
+    fewer, the action is refused and says how many verified copies exist and where;
   - the source still matches the manifest file by file (re-listed and re-stat'ed at that
     moment; any difference refuses);
   - the Live block passes.
   The dialog lists the folder, file count and bytes, and where the verified copies are; the
   user types the folder's name to confirm. **It renames, it doesn't delete** (Tony,
-  2026-12-21; question 3): `run_042` becomes `run_042 (deletable)` (Tony's wording: append
-  "(deletable)" to the name), on local disks and shares alike, in one rename on the same disk.
+  2026-12-21; question 3): `run_042` becomes `run_042 (deletable)` (the suffix is
+  `archive.deletable_suffix`; Tony's wording, " (deletable)", is the default), on local disks and shares alike, in one rename on the same disk.
   If that name is taken, HeLab stops and says so; it never overwrites. HeLab stops showing it as a run (a
   "deletable" badge, no loads or scans), and the catalogue records it. Deleting it is a later,
   separate step: a **Delete deletable folders…** list with its own typed confirmation, which

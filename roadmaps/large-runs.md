@@ -163,8 +163,9 @@ transport belongs to [network runners](network-runners-and-web.md) and result re
   of many results suit an SSD; a spinning disk pays a seek for each. Results are keyed by
   data root (`.helab-root` UUID plus relative path) and by input hash, script version and
   settings, so they stay valid when a run moves between drives. The likely place is the
-  converter PC's local SSD, with other machines pulling from it over the network.
-  **Open:** where exactly; Tony hasn't decided.
+  converter PC's local SSD, with other machines pulling from it over the network. It is a
+  setting (`results.shared_location`, default HeLab's own cache folder) that a lab pack
+  presets; HeLabCore names no machine. **Open:** where exactly; Tony hasn't decided.
 
 ## Staged plan (each stage needs Tony's go)
 
