@@ -17,7 +17,7 @@ from helab.utils.constants import (
     APP_BUILD_INFO, CHECK_LEVEL_LABELS, DIR_TEMPS, LOAD_MODE_LABELS, MAX_LIVE_INTERVAL, MAX_LOG_KEEP, MAX_SIMULTANEOUS_IO,
     MIN_LIVE_INTERVAL, cache_dir, default_app_dir, read_check_level, read_disk_budget, read_io_concurrency,
     read_live_autosave, read_live_interval, read_load_mode, read_log_keep, read_plot_auto_reload,
-    read_ram_budget_steps,
+    read_ram_budget_steps, read_ram_limits,
 )
 from helab.utils.settings_defaults import (
     AUTO_SCAN_VISIBLE_SETTING, CHECK_LEVEL_SETTING, DIR_CACHES_SETTING, DIR_TEMPS_SETTING, LIVE_INTERVAL_SETTING,
@@ -464,6 +464,7 @@ class SettingsDialog(QDialog):
         self.cache_tab.ram_budget.setValue(read_ram_budget_steps(settings, self.cache_tab.ram_budget.total))
         self.cache_tab.live_autosave.setValue(read_live_autosave(settings))
         self.cache_tab.plot_auto_reload.setChecked(read_plot_auto_reload(settings))
+        self.cache_tab.show_ram_limits(read_ram_limits(settings))
         self.cache_tab.result_reuse.setChecked(read_result_reuse(settings))
         self.converter_tab.load(settings)
         logging.debug("Settings reset to default")

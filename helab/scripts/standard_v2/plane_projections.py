@@ -382,7 +382,7 @@ class PlaneProjections(DatasetAnalysis):
             displays.append(display_of(image.counts, image.h_edges, image.v_edges, PLOTLY_SIDE))
         # The memory its bins take (as they came out: automatic ones known now), against the RAM budget.
         estimate = planes_bytes([(int(image.counts.shape[0]), int(image.counts.shape[1])) for image in images])
-        if estimate_over(estimate, context.ram_budget):
+        if estimate_over(estimate, context.ram_budget, context.ram_limits):
             warnings += (estimate_text(estimate, context.ram_budget),)
         points = xyz[display_sample(len(xyz), int(values.get(CAP.name, CAP.default)))]
         return Projections(data.shots, data.total_shots, data.events, len(inside), len(xyz), unit, factor,

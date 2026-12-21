@@ -17,12 +17,14 @@ from helab.io_ops.admin import cache_admin
 from helab.utils.cache_store import CacheStore, DatasetRecord, _record_bytes, trim_estimate
 from helab.utils.constants import (
     DISK_BUDGET_SETTING, RAM_BUDGET_SETTING, read_disk_budget, read_io_concurrency, read_ram_budget,
-    read_ram_budget_steps, ram_step_range,
+    read_ram_budget_steps, read_ram_limits, ram_step_range,
 )
 from helab.utils.folder_cache import Dataset, FolderCache, get_folder_cache, store_options
 from helab.utils.io_service import IORequest, IOService
 from helab.views.CacheDialogs import CacheDialogs
 from helab.utils.number_format import byte_size
+from helab.utils.ram_limits import CEILING_PERCENT, DEFAULT_LIMITS, RamLimits
+from helab.utils.settings_defaults import RAM_LIMIT_SETTINGS
 from helab.views.CacheTab import CacheTab, RamBudgetSpinBox
 from helab.views.SettingsDialog import SettingsDialog
 from helab.views.FolderDetailsPanel import FolderDetailsPanel
@@ -511,6 +513,31 @@ def test_ram_budget_steps_of_1_128_of_ram(qtbot: QtBot, tmp_path: Path) -> None:
     assert box.text() == "3.0 GiB (3/128 of 128 GiB)"
     # A typed size (GiB) snaps to the nearest step, within range.
     assert box.valueFromText("10.4 GiB") == 10 and box.valueFromText("900") == 64
+
+
+def test_ram_limits_shown_saved_and_bounded(qtbot: QtBot, tmp_path: Path) -> None:
+    """Settings → Cache › RAM limits: a box per limit, in its bounds (shares of RAM at most 90 %), the load
+    question never above the refusal; Save writes them all, and a new tab shows what was saved."""
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    tab = CacheTab(None, settings)
+    qtbot.addWidget(tab)
+    boxes = tab.ram_limit_boxes
+    assert set(boxes) == set(RAM_LIMIT_SETTINGS) and tab.ram_limits() == DEFAULT_LIMITS
+    assert boxes["analysis_stop"].maximum() == boxes["load_refuse"].maximum() == CEILING_PERCENT
+    assert boxes["release"].maximum() == 100 and boxes["analysis_stop"].value() == 75
+    assert boxes["analysis_stop"].objectName() == "ram_limit_analysis_stop"
+    boxes["load_refuse"].setValue(8)
+    assert boxes["load_ask"].maximum() == 8 and boxes["load_ask"].value() == 8
+    boxes["analysis_stop"].setValue(500)
+    boxes["release"].setValue(65)
+    assert tab.ram_limits() == RamLimits(release=65, load_ask=8, load_refuse=8, analysis_stop=CEILING_PERCENT)
+    tab.save(settings)
+    assert read_ram_limits(settings) == tab.ram_limits()
+    again = CacheTab(None, settings)
+    qtbot.addWidget(again)
+    assert again.ram_limits() == tab.ram_limits()
+    again.show_ram_limits(DEFAULT_LIMITS)  # (Reset all settings.)
+    assert again.ram_limits() == DEFAULT_LIMITS and again.ram_limit_boxes["load_ask"].value() == 10
 
 
 def test_ram_budget_drops_unshown_datasets_least_recently_used_first(

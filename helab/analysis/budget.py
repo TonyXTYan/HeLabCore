@@ -6,10 +6,11 @@ memory they use (``buffer_of``: an array and every view of it are one), so a plo
 dataset still held adds only what it holds beyond it, and two plots of one folder count
 their shared shots once.
 
-Shares of the budget (Tony, 2026-10-19/20): from 50 % the status bar says so; at 75 % a
+Shares of the budget (Tony, 2026-10-19/20; settings since 2026-12-21, Settings → Cache › RAM
+limits, ``FolderCache.ram_limits``, defaults shown): from 50 % the status bar says so; at 75 % a
 window lists the biggest plots and folders, once per crossing (again only after RAM in use
-drops below 70 %); above 80 % plots are released, least recently viewed first, until usage
-is back under 80 %. The datasets no tab shows go first (``FolderCache.evict_to``); plots
+drops 5 points below it, 70 %); above 80 % plots are released, least recently viewed first, until
+usage is back under 80 %. The datasets no tab shows go first (``FolderCache.evict_to``); plots
 only if that isn't enough. The shown plot, a running plot and one following Live are never
 released, and no plot is closed.
 
@@ -28,7 +29,7 @@ from typing import TYPE_CHECKING, Any, Optional, Sequence
 
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 
-from helab.analysis.budget_core import DIALOG_SHARE, REARM_SHARE, RELEASE_SHARE, Panel, Plot, Usage
+from helab.analysis.budget_core import Panel, Plot, Usage
 from helab.utils.ram_buffers import Buffers
 
 if TYPE_CHECKING:
@@ -36,13 +37,13 @@ if TYPE_CHECKING:
 
 
 class RamBudget(QObject):
-    """Counts the plots against ``FolderCache``'s RAM budget and keeps them within 80 % of it
-    (see the module's notes). Checks run a pass of the event loop after a dataset is added or
+    """Counts the plots against ``FolderCache``'s RAM budget and keeps them within its release share
+    (80 % by default; see the module's notes). Checks run a pass of the event loop after a dataset is added or
     dropped (``FolderCache.datasetChanged``), a plot's data changes (``schedule``) or the budget
     changes (``check``)."""
 
     changed = pyqtSignal()  # the usage or its level changed: the status bar
-    warning = pyqtSignal()  # usage crossed 75 %: the window lists the biggest plots and folders
+    warning = pyqtSignal()  # usage crossed the window's share (75 %): it lists the biggest plots and folders
     released = pyqtSignal(int)  # plots released by one check
 
     def __init__(self, cache: FolderCache, panel: Optional[Panel] = None, parent: Optional[QObject] = None) -> None:
@@ -52,6 +53,7 @@ class RamBudget(QObject):
         self.plots: list[Plot] = []
         self.auto_reload = True
         self.usage = Usage(budget=cache.max_data_bytes)
+        self._shares = cache.ram_limits  # (The limits the status bar last showed.)
         self._warned = False
         self._check_soon = QTimer(self)
         self._check_soon.setSingleShot(True)
@@ -109,12 +111,14 @@ class RamBudget(QObject):
         return sorted((plot for plot in self.plots if plot.dock_widget is not shown and plot.releasable()), key=key)
 
     def check(self) -> None:
-        """Measure; above 80 %, drop the datasets no tab shows, then release plots, until under
-        it; then say how it stands (status bar, the 75 % window once per crossing)."""
+        """Measure; above the release share (80 %), drop the datasets no tab shows, then release plots,
+        until under it; then say how it stands (status bar, the window share's (75 %) window once per
+        crossing)."""
         self._check_soon.stop()
+        shares = self.cache.ram_limits
         usage = self.measure()
         released = 0
-        limit = int(RELEASE_SHARE * usage.budget)
+        limit = int(shares.share("release") * usage.budget)
         if usage.budget > 0 and usage.total > limit and (candidates := self.order()):
             self.cache.evict_to(limit)
             usage = self.measure()
@@ -142,13 +146,14 @@ class RamBudget(QObject):
         before, self.usage = self.usage, usage
         if released:
             self.released.emit(released)
-        if usage.share >= DIALOG_SHARE:
+        if usage.share >= shares.share("window"):
             if not self._warned:
                 self._warned = True
                 self.warning.emit()
-        elif usage.share < REARM_SHARE:
-            self._warned = False  # Hovering between 70 and 75 % doesn't open it again.
-        if usage != before or released:
+        elif usage.share < shares.rearm:
+            self._warned = False  # Hovering between 70 and 75 % (by default) doesn't open it again.
+        if usage != before or released or shares != self._shares:
+            self._shares = shares
             self.changed.emit()
 
     def frees(self, plot: Plot, staying: Sequence[Plot]) -> int:
@@ -163,7 +168,7 @@ class RamBudget(QObject):
         return sum(size for key, size in plot.ram_buffers().items() if key not in kept)
 
     def biggest(self, count: int = 5) -> tuple[list[tuple[str, int]], list[tuple[str, int, bool]]]:
-        """For the 75 % window: the biggest plots (label, bytes of their data) and folders
+        """For the biggest-plots window: the biggest plots (label, bytes of their data) and folders
         (path, bytes, shown in a tab), largest first."""
         plots = sorted(((plot.ram_label(), sum(plot.ram_buffers().values())) for plot in self.plots),
                        key=lambda item: -item[1])

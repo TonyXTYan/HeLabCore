@@ -865,7 +865,7 @@ class PlaneHistograms(DatasetAnalysis):
         estimate = estimated_bytes([item.histogram.counts.size for item in items],
                                    bool(values.get(f"blur_{image_filters.ADAPTIVE}")), drawn_cells(values, shapes),
                                    any(values.get(f"blur_{kind}") for kind in image_filters.FILTERS))
-        if estimate_over(estimate, context.ram_budget):
+        if estimate_over(estimate, context.ram_budget, context.ram_limits):
             warnings += (estimate_text(estimate, context.ram_budget),)
         return Planes(tuple(items), shots, len(context.view.shots), warnings)
 

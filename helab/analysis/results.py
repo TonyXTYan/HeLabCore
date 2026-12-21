@@ -23,6 +23,7 @@ from helab.analysis.masks import mask_key
 from helab.analysis.physics import ResolvedConstants
 from helab.utils import txy_sources
 from helab.utils.ram_buffers import arrays_in, buffers
+from helab.utils.ram_limits import DEFAULT_LIMITS, RamLimits
 
 State = Literal["completed", "failed", "cancelled"]
 # Where a result is kept (result caching rule 2): in RAM only, or also in the disk cache (R2).
@@ -125,6 +126,9 @@ class AnalysisContext:
             analysis that warns when its result would take a large share of it; 0 when unknown (no
             warning). Never part of the result or its reuse key: a change of budget leaves saved results
             and presets as they are.
+        ram_limits: HeLab's RAM limits (Settings › Cache › RAM limits) when the run was submitted: an analysis
+            warns when its estimate reaches their ``estimate_warn`` share of ``ram_budget`` (pass both to
+            ``budget_core.estimate_over``). Never part of the result or its reuse key.
     """
     job_id: str
     action: str
@@ -165,6 +169,9 @@ class AnalysisContext:
     # its result would take a large share of it. Not copied into the result (``AnalysisResult.of``),
     # so not in its reuse key.
     ram_budget: int = 0
+    # HeLab's RAM limits when the run was submitted (Settings → Cache › RAM limits): the share of ``ram_budget``
+    # at which an analysis warns (``estimate_over(estimate, ram_budget, ram_limits)``). Not in the result either.
+    ram_limits: RamLimits = DEFAULT_LIMITS
 
     @property
     def covered(self) -> Coverage:

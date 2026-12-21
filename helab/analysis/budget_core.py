@@ -1,5 +1,5 @@
 """The Qt-free parts of the RAM budget (helab/analysis/budget.py, whose notes say how it
-works): its shares, what a view's shots use in RAM (``view_buffers``), a released plot's
+works; its shares are ``helab.utils.ram_limits``): what a view's shots use in RAM (``view_buffers``), a released plot's
 hollow view and its restoring from a dataset (``hollow``, ``restore``), and what the budget
 needs of plots and the Settings panel (``Plot``, ``Panel``) and measures (``Usage``)."""
 from __future__ import annotations
@@ -16,32 +16,34 @@ from helab.analysis.dataset_view import DatasetView, Events, fingerprints_of, re
 from helab.utils import txy_sources
 from helab.utils.number_format import byte_size
 from helab.utils.ram_buffers import Buffers, buffers
+from helab.utils.ram_limits import analysis_refused as analysis_refused, estimate_over as estimate_over
 
 if TYPE_CHECKING:
     from helab.utils.folder_cache import Dataset
 
-WARN_SHARE = 0.50  # the status bar says so
-DIALOG_SHARE = 0.75  # a window lists the biggest plots and folders, once per crossing
-REARM_SHARE = 0.70  # ...and again only after usage has dropped below this
-RELEASE_SHARE = 0.80  # plots are released, least recently viewed first, until under it
+# The shares of the budget (the status bar from ``status``, the biggest-plots window at ``window``, plots
+# released above ``release``, a plot's memory warning from ``estimate_warn``) are settings:
+# ``helab.utils.ram_limits.RamLimits`` (Settings → Cache › RAM limits), kept as ``FolderCache.ram_limits``.
+# A plot whose estimated memory (``DatasetAnalysis.estimated_bytes``, or what its run found) reaches the
+# ``estimate_warn`` share of the budget says so (``estimate_over``): its settings page as the settings change
+# (Undo, Cancel), its notes once run. It still runs, unless the estimate is over the ``analysis_stop`` share of
+# the computer's RAM (``analysis_refused``): then the plot doesn't run.
+
 # A plot a reload drew in the last this many seconds goes after the others (no ping-pong).
 RELOAD_GRACE = 10.0
-# A plot whose estimated memory (``DatasetAnalysis.estimated_bytes``, or what its run found) reaches this share of the
-# budget says so: its settings page as the settings change (Undo, Cancel), its notes once run. It still runs.
-ESTIMATE_WARN_SHARE = 0.50
 ESTIMATE_PREFIX = "Estimated memory"  # (How the warning starts, wherever it shows.)
-
-
-def estimate_over(estimate: int, budget: int) -> bool:
-    """Whether ``estimate`` bytes reach ``ESTIMATE_WARN_SHARE`` of a ``budget`` of bytes; never when either is
-    unknown (0)."""
-    return budget > 0 and estimate > 0 and estimate >= ESTIMATE_WARN_SHARE * budget
 
 
 def estimate_text(estimate: int, budget: int) -> str:
     """The warning: "Estimated memory 2.4 GiB: 60 % of the RAM budget (4.0 GiB)"."""
     return (f"{ESTIMATE_PREFIX} {byte_size(estimate, 'ram')}: {100 * estimate / budget:.0f} % of the RAM budget "
             f"({byte_size(budget, 'ram')})")
+
+
+def refused_text(estimate: int, total: int, stop: int) -> str:
+    """The hard stop: "Estimated memory 100 GiB: over 75 % of this computer's RAM (128 GiB): not run"."""
+    return (f"{ESTIMATE_PREFIX} {byte_size(estimate, 'ram')}: over {stop} % of this computer's RAM "
+            f"({byte_size(total, 'ram')}): not run")
 
 _view_buffers: weakref.WeakKeyDictionary[DatasetView, Buffers] = weakref.WeakKeyDictionary()
 

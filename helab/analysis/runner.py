@@ -19,6 +19,7 @@ from helab.analysis.results import AnalysisContext, AnalysisResult, RamResults
 from helab.analysis.runner_core import AnalysisQueue, RunInfo
 from helab.scripts.base import DatasetAnalysis, ScriptMetadata
 from helab.utils import activity, app_log
+from helab.utils.ram_limits import RamLimits
 
 
 class AnalysisRunner(QObject):
@@ -64,21 +65,23 @@ class AnalysisRunner(QObject):
     def submit(self, script: DatasetAnalysis, metadata: ScriptMetadata, action: str,
                view: DatasetView, values: Optional[Mapping[str, Any]] = None,
                constants: Optional[Mapping[str, Mapping[str, float]]] = None, owner: str = "",
-               live: bool = False, ram_budget: int = 0) -> AnalysisContext:
+               live: bool = False, ram_budget: int = 0,
+               ram_limits: Optional[RamLimits] = None) -> AnalysisContext:
         """Queue ``action`` on ``view`` (GUI thread; ``AnalysisQueue.submit``). Raises
         ``RuntimeError`` while the runner is stopping (until its worker has exited)."""
         context = self.core.prepare(script, metadata, action, view, values, constants, owner=owner, live=live,
-                                    ram_budget=ram_budget)
+                                    ram_budget=ram_budget, ram_limits=ram_limits)
         self.enqueue(script, context)
         return context
 
     def prepare(self, script: DatasetAnalysis, metadata: ScriptMetadata, action: str,
                 view: DatasetView, values: Optional[Mapping[str, Any]] = None,
                 constants: Optional[Mapping[str, Mapping[str, float]]] = None, owner: str = "",
-                live: bool = False, to_cache: bool = False, ram_budget: int = 0) -> AnalysisContext:
+                live: bool = False, to_cache: bool = False, ram_budget: int = 0,
+                ram_limits: Optional[RamLimits] = None) -> AnalysisContext:
         """A run's context without queuing it (``AnalysisQueue.prepare``): ``enqueue`` runs it."""
         return self.core.prepare(script, metadata, action, view, values, constants, owner=owner, live=live,
-                                 to_cache=to_cache, ram_budget=ram_budget)
+                                 to_cache=to_cache, ram_budget=ram_budget, ram_limits=ram_limits)
 
     def enqueue(self, script: DatasetAnalysis, context: AnalysisContext) -> None:
         """Queue a prepared run (``AnalysisQueue.enqueue``); ``RuntimeError`` while stopping."""

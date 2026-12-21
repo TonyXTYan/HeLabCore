@@ -20,6 +20,7 @@ from PyQt6.QtGui import QIcon, QPixmap
 from helab.analysis.constant_layers import clean_layer, folder_layer
 from helab.utils.ram_buffers import Buffers, dataset_buffers
 from helab.utils import app_log, file_kinds, gui_delivery, large_folder, store_v4, txy_sources
+from helab.utils.ram_limits import DEFAULT_LIMITS, RamLimits
 from helab.utils.cache_store import APPROVAL_SHARE, KINDS, store_root
 from helab.utils.store_v4 import DIRNAME as STORE_V4_DIRNAME
 from helab.utils.constants import (
@@ -441,6 +442,9 @@ class FolderCache(QObject):
         # each with ``ram_buffers()``. Arrays they share with a dataset held here count once.
         self.ram_users: weakref.WeakSet[Any] = weakref.WeakSet()
         self.total_ram = large_folder.total_ram()
+        # Every RAM limit (Settings → Cache › RAM limits; ``set_ram_limits``): the plots' shares of the budget,
+        # the large-folder thresholds and the analysis stop.
+        self.ram_limits: RamLimits = DEFAULT_LIMITS
         # The disk cache's live bytes, as the newest helper measurement reported them.
         self.disk_usage: int | None = None
         # Which store and write count it was measured at (``CacheStore.Usage``).
@@ -2462,7 +2466,12 @@ class FolderCache(QObject):
 
     def large_limits(self) -> dict[str, int]:
         """The large-folder thresholds sent with every load and cached read."""
-        return large_folder.limits(self.max_data_bytes, self.total_ram)
+        return large_folder.limits(self.max_data_bytes, self.total_ram, self.ram_limits)
+
+    def set_ram_limits(self, limits: RamLimits) -> None:
+        """Apply new RAM limits (Settings → Cache › RAM limits): the next load and cached read are sent the new
+        thresholds; the plots' budget checks again when told (``RamBudget.check``)."""
+        self.ram_limits = limits
 
     def large_estimate(self, path: str) -> int | None:
         """What loading ``path`` from its files would take in RAM, from memory only (no I/O):

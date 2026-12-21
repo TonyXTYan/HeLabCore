@@ -120,8 +120,8 @@ class ReleasedPlot(QWidget):
         line = " · ".join(filter(None, (self.RELEASED, text)))
         self.state.setText(line)
         self.state.setToolTip(
-            f"{line}\nHeLab released this plot when RAM in use passed 80 % of the RAM budget "
-            "(Settings → Cache). Reload draws it again from RAM or the disk cache, never from its folder "
+            f"{line}\nHeLab released this plot when RAM in use passed the release share of the RAM budget "
+            "(80 % by default; Settings → Cache › RAM limits). Reload draws it again from RAM or the disk cache, never from its folder "
             "(a plot on another TXY source than the default, whose data isn't disk cached, loads it again).")
         self.reload_button.setEnabled(not busy)
 
