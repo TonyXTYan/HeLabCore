@@ -142,11 +142,6 @@ How to use it:
 
 ## Tests and CI
 
-- [ ] **`test_crash_file.py::test_a_held_up_file_write_never_holds_a_log_line`** reran once (macOS CI
-  43134544536, Tests (2/3), `agent/live-stall`; that branch doesn't touch the tee): `assert 1572 == 2000`
-  lines in `console-held.txt` (line 392). The child waits for the tee's queue to empty, then 0.2 s, then
-  `stop()`, which waits only 2 s for the file's writer: an empty queue doesn't mean the last chunks are written.
-  Fix candidate: wait for the writer to finish (a flushed count or a join), not `qsize()`. Added by GT-3 (block 73).
 - [ ] **`tests/test_basic_plots_v2_hist2d.py` prints "RuntimeError: wrapped C/C++ object of type FigureCanvasQTAgg
   has been deleted"** (2026-11-09, macOS, local; the tests pass, no RERUN). Matplotlib's queued `_draw_idle`
   fires after qtbot deleted a `MatplotlibPane` that `update` had just redrawn
@@ -352,17 +347,6 @@ How to use it:
   (`DataRootDialogs.py:235`), shown for the cancelled marker save during the test's `service.shutdown()`. Fix
   proposed by the Activity Window floor: close the dialog before the shutdown in the test, or show the warning
   without a modal loop (`open()`), as the converter's questions do.
-- [ ] `test_test_isolation.py::test_pytest_imports_the_checkout_it_runs_in_before_any_other`: a
-  collection error in pathlib `lstat` on Windows CI (run 40754482305, `agent/txy-packaging` `7d2bff9`),
-  passed on retry. Again on Windows Tests (2/2): `agent/byte-units` CI 40989130996 (job
-  123847075029) and `agent/smoke-ready` CI 40990082872 (job 123850152612), both passed on retry; Ground
-  CI 41072414259 (job 124119750861, `2960680`); `agent/caching-v2` CI 41375836115 (`84ccaeb`, job
-  125055805809) and CI 41379212072 (`6b0f998`, job 125066159186); `agent/v4-switch-on` CI 41490797588
-  (`d3b4931`, 2026-11-03); `agent/txy-priority` CI 41587970080 (Windows Tests 1/3, job 125757887948,
-  `bf3fb85`, 2026-11-03); Ground CI 41660788301 (Windows Tests 1/3, job 126003261482, `3ab75b2`,
-  2026-11-03); Ground CI 41752079691 (Windows Tests 1/3, job 126319407975, `ec308ac`, 2026-11-04).
-  Again: Ground CI 42581846388 (Windows Tests 1/3, job 129042255589, `5570c94`, 2026-11-09), the same collection
-  error in pathlib `lstat`.
 - [ ] `test_io_lanes.py::test_tab_switch_moves_work_to_background_and_requeued_load_reuses_ram_shots`:
   `KeyError: 'memory'` at line 262 (the requeued load's payload had no RAM shots), macOS Tests (3/3) on
   Ground CI 41660788301 (job 126003261256, `3ab75b2`, 2026-11-03); passed on rerun. Likely cause, not

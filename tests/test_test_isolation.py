@@ -43,8 +43,13 @@ def test_pytest_imports_the_checkout_it_runs_in_before_any_other(tmp_path: Path)
     test.write_text("import helab\n\ndef test_which():\n    print('helab at', helab.__file__)\n",
                     encoding="utf-8")
     env = {**os.environ, "PYTHONPATH": str(other.parent)}
+    # ``--confcutdir``: collection starts here. Without it, pytest collects every folder from the temp folder's top
+    # down, as none of them is above the checkout (on Windows a different drive), and on Windows matches each one
+    # with an ``lstat``: a folder another test removed meanwhile failed collection ("ERROR collecting test session",
+    # pathlib ``lstat``: Windows CI 50764606933 and a dozen runs before it).
     done = subprocess.run([sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-p", "no:xdist",
-                           "-s", "-q", "--rootdir", str(ROOT), "-c", str(ROOT / "pytest.ini"), str(test)],
+                           "-s", "-q", "--rootdir", str(ROOT), "-c", str(ROOT / "pytest.ini"),
+                           "--confcutdir", str(tmp_path), str(test)],
                           cwd=tmp_path, env=env, capture_output=True, text=True, timeout=120)
     assert done.returncode == 0, done.stdout + done.stderr
     assert f"helab at {ROOT / 'helab' / '__init__.py'}" in done.stdout, done.stdout
