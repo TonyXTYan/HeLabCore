@@ -468,6 +468,12 @@ How to use it:
   verification" job and a "Disk cache convert_prefs" read were cancelled: check whether the conversion waits
   behind them while offline instead of being refused at once (Rivet's hypothesis, unconfirmed). Cause not yet
   found (Quick Fixes 10's handoff).
+- [ ] `test_live_convert.py::test_turning_auto_convert_off_stops_new_conversions`: one RERUN on Windows Python 3.12
+  (PR 20's CI 50800297837, Tests 1/3, `3daefef`, 2026-12-21), passed on rerun. The `waitUntil` (5 s) at line 281, for
+  the conversion that the Live tick after `cycle()` should queue, timed out. It looks like the coarse-clock case fixed in
+  `test_live_stall` (PR 20) and `test_a_converted_shot_asks_for_lives_next_check` (PR 16): a tick that reads the
+  conversion's interval as not over sends its check alone. Not confirmed: with `explorer_live`'s monotonic clock
+  quantised to 15.625 ms it passed 6 of 6 runs on Linux. Cause not looked into further.
   Again on `agent/activity-window` CI 41818074716 (`a2f040f`, macOS Tests 2/3, job 126533965855, `[a Live check comes due
   while offline]`), passed on rerun. The branch's AW-5 change (`384f93f`) to `_convert_event`'s offline branch sets
   `convert.error`, which line 626 waits for, before `_convert_stopped`, and the offline answer still comes from
