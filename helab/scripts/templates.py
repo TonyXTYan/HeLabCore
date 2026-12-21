@@ -55,7 +55,9 @@ for k = 1:numel(ids)
     values(k) = mean(data(data(:, 1) == ids(k), 2)) * 1000;
 end
 writematrix([ids values], "curve.csv");
-writelines(["Shot number"; "Mean T (ms)"], "labels.txt");
+labels = fopen("labels.txt", "w");  % (fprintf, not writelines: MATLAB before R2022a too)
+fprintf(labels, "Shot number\\nMean T (ms)\\n");
+fclose(labels);
 """
 
 WOLFRAM = """(* selected.csv columns: shot ID, time (s), X (m), Y (m)

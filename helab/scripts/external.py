@@ -4,6 +4,7 @@ from __future__ import annotations
 import csv
 from dataclasses import dataclass
 import hashlib
+import logging
 import os
 from pathlib import Path
 import signal
@@ -56,6 +57,7 @@ def _installed(suffix: str) -> list[Path]:
         else:
             candidates.append(Path("/usr/local/bin/wolframscript"))
             candidates.extend(root.glob("Wolfram*.app/Contents/MacOS/wolframscript"))
+            candidates.extend(root.glob("Mathematica*.app/Contents/MacOS/wolframscript"))  # (Before 14.1.)
     elif sys.platform == "win32":
         root = Path(os.environ.get("ProgramFiles", r"C:\Program Files"))
         if suffix == ".m":
@@ -116,9 +118,14 @@ def _stop(process: subprocess.Popen[bytes]) -> None:
             os.killpg(process.pid, signal.SIGKILL)
     except (OSError, subprocess.TimeoutExpired):
         pass
-    if process.poll() is None:
-        process.kill()
-    process.wait(timeout=3)
+    # In _execute's finally: a process that won't die or be reaped must not replace the run's own
+    # outcome (Cancelled, the time limit, or its result) with this error.
+    try:
+        if process.poll() is None:
+            process.kill()
+        process.wait(timeout=3)
+    except (OSError, subprocess.TimeoutExpired):
+        logging.warning("Could not stop the external runtime (pid %s)", process.pid)
 
 
 def _execute(command: list[str], work: Path, context: AnalysisContext, timeout: float = TIMEOUT) -> None:

@@ -1,7 +1,9 @@
 """External scripts use a local stand-in executable unless the real runtimes are requested."""
 from __future__ import annotations
 
+from collections.abc import Iterator
 import os
+import subprocess
 from pathlib import Path
 import sys
 
@@ -33,12 +35,13 @@ def view() -> DatasetView:
 
 
 @pytest.fixture
-def window(qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, view: DatasetView) -> TreePanelWidget:
+def window(qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, view: DatasetView) -> Iterator[TreePanelWidget]:
     panel = TreePanelWidget()
     qtbot.addWidget(panel)
     runner = AnalysisRunner()
     monkeypatch.setattr(ui, "get_external_runner", lambda: runner)
-    return panel
+    yield panel
+    runner.stop()  # (Its worker thread, whatever the test left running.)
 
 
 def open_script(panel: TreePanelWidget, view: DatasetView, path: Path) -> ui.ExternalScriptDialog:
@@ -248,3 +251,22 @@ def test_the_dialog_reads_and_saves_the_time_limit(window: TreePanelWidget, view
     assert "Completed" in dialog.status.text(), dialog.status.text()
     assert int(read_setting(app_settings(), settings_defaults.EXTERNAL_TIME_LIMIT)) == 2400
     dialog.close()
+
+
+def test_a_process_that_wont_stop_keeps_the_runs_own_outcome(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``_stop`` runs in ``_execute``'s finally: its own failure must not replace Cancelled or the time limit."""
+    class Stubborn:
+        pid = 2 ** 22
+
+        def poll(self) -> None:
+            return None
+
+        def kill(self) -> None:
+            raise PermissionError("access denied")
+
+        def wait(self, timeout: float) -> int:
+            raise subprocess.TimeoutExpired("runtime", timeout)
+
+    monkeypatch.setattr(os, "killpg", lambda pid, sig: None, raising=False)
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: None)
+    external._stop(Stubborn())  # type: ignore[arg-type]
