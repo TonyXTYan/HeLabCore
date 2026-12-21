@@ -343,15 +343,21 @@ is duplicated and so it is provably the same data.
 
 ## The Live block
 
-**Tony's rule (2026-12-21): packing and moving a folder Live is following is refused, not
-warned.** Proposed checks, all at the start and again just before the final rename:
+**Tony's rules (2026-12-21):** packing and moving a folder Live is following is refused, not
+warned; **nothing is ever packed automatically**, every pack is started by the user; and a
+folder changed recently gets a warning, not a refusal (question 4). Checks, all at the start
+and again just before the final rename:
 
-1. Live is on, in any tab, for the folder, a folder inside it or a folder containing it.
-2. An in-app conversion or auto-convert targets the folder or writes beside it.
-3. Any file in it is newer than a **quiet time** (Proposed: 10 minutes, a setting; at least
-   the settle time) or has an mtime ahead of this PC's clock. This catches acquisition or a
-   headless `helab convert --watch` on another PC, which this HeLab can't see.
-4. Step 4 of a pack (the source re-listed unchanged) and the same check at the end of a copy.
+1. **Refused:** Live is on, in any tab, for the folder, a folder inside it or a folder
+   containing it.
+2. **Refused:** an in-app conversion or auto-convert targets the folder or writes beside it.
+3. **Warned, then the user decides:** a file in it changed within the last 10 minutes, or has
+   an mtime ahead of this PC's clock. This hints at acquisition or a headless
+   `helab convert --watch` on another PC, which this HeLab can't see. The dialog names the
+   newest file and its age, with Pack anyway and Cancel.
+4. **Aborted:** step 4 of a pack (the source re-listed unchanged) and the same check at the
+   end of a copy. A folder that changed while being packed would give an archive that
+   matches neither state, so this stays a hard stop even after Pack anyway.
 
 While a pack or move of a folder runs, Live can't be turned on for it ("Packing in
 progress: cancel it first"). The message on refusal says which check failed and what to do
@@ -438,8 +444,8 @@ progress: cancel it first"). The message on refusal says which check failed and 
 3. ~~Removing originals: rename or delete, and how many copies first?~~ **Answered (Tony,
    2026-12-21):** two verified copies first, then rename the folder to mark it deletable
    (`run_042 (deletable)`); deletion happens later, separately.
-4. The quiet time before packing a folder from the acquisition PC: is 10 minutes since the
-   last file change right?
+4. ~~The quiet time before packing~~ **Answered (Tony, 2026-12-21):** no automatic packing;
+   a change within the last 10 minutes gives a warning, not a refusal.
 5. Optional dependencies: bundle `py7zr` and `pycdlib` (LGPL-2.1) in the frozen app, and
    support rar, which needs an `unrar` tool installed on each PC?
 6. Cloud copies, later: which service, what quota and cost, and do ANU's data rules allow
