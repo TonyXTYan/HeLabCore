@@ -34,21 +34,6 @@ A common format could describe all three purposes. A [paper snapshot](07-paper-p
 could also be an export from a project, with no new loader. Compare both approaches
 before choosing a format, dependency rules or even a pack manager.
 
-## Would a project need its own pack?
-
-Compare three ways of managing a new analysis. Try each with a project that still
-needs yesterday’s detector calibration after the group adopts a new one.
-
-- Keep updating the lab folder if everyone uses the same scripts and settings.
-- Put a project inside the lab folder if it shares access permissions but needs
-  its own selections, helpers and presets. Could a subfolder alone be enough?
-- Let a project work independently and optionally reference a reviewed lab
-  revision. This could suit collaborators who only have access to the project.
-
-A common format could describe all three purposes. A [paper snapshot](07-paper-packs.md)
-could also be an export from a project, with no new loader. Compare both approaches
-before choosing a format, dependency rules or even a pack manager.
-
 ## Candidate interaction
 
 A user selects a local folder, previews the proposed scripts, profiles, parameter
