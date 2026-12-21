@@ -236,3 +236,34 @@ def test_broken_example_can_be_repaired(qtbot: QtBot, tmp_path: Path) -> None:
     finally:
         panel.remove_folder(folder)
         window.close()
+
+
+def test_a_new_tab_opens_the_lab_data_folder_before_the_example(
+        qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A lab computer keeps opening its data folder; the example is only the fallback."""
+    lab = tmp_path / "dld_output"
+    lab.mkdir()
+    missing = str(tmp_path / "not mounted")
+    monkeypatch.setattr("helab.views.FolderTabWidget.DEV_POTENTIAL_DATA_PATHS", [missing, str(lab)])
+    monkeypatch.setattr("helab.views.FolderTabWidget.DEFAULT_DATA_PATH", DEFAULT_DATA_PATH)
+    window = HelabMainWindow()
+    qtbot.addWidget(window)
+    qtbot.waitUntil(lambda: window.tab_widget.count() == 1)
+    explorer = window.current_explorer()
+    assert explorer is not None
+    qtbot.waitUntil(lambda: explorer.target_path == str(lab), timeout=10_000)
+    window.close()
+
+
+def test_a_new_tab_falls_back_to_the_example_without_lab_data(
+        qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("helab.views.FolderTabWidget.DEV_POTENTIAL_DATA_PATHS", [str(tmp_path / "not mounted")])
+    monkeypatch.setattr("helab.views.FolderTabWidget.DEFAULT_DATA_PATH", DEFAULT_DATA_PATH)
+    window = HelabMainWindow()
+    qtbot.addWidget(window)
+    qtbot.waitUntil(lambda: window.tab_widget.count() == 1)
+    explorer = window.current_explorer()
+    assert explorer is not None
+    qtbot.waitUntil(lambda: explorer.selected_path_globally == DEFAULT_DATA_PATH, timeout=10_000)
+    assert explorer.target_path == DEFAULT_DATA_PATH
+    window.close()
