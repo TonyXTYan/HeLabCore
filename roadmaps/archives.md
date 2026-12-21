@@ -282,17 +282,19 @@ order and is fine either way, provided the backend streams.
 | tar.gz / .bz2 / .xz | stdlib `tarfile` | — | **no**, stream only | one shot costs reading up to it |
 | tar.zst | stdlib (3.14) or `zstandard` (BSD) | package on 3.11–3.13 | no, stream only | |
 | single `.gz` / `.bz2` / `.xz` / `.zst` file | stdlib / `zstandard` | as above | whole file | a compressed TXY reads as that file |
-| 7z | `py7zr` | package (LGPL-2.1, several compiled deps) | non-solid yes; solid no | heartbeat while a solid block decompresses |
+| 7z | `py7zr` | bundled dependency (LGPL-2.1, several compiled deps) | non-solid yes; solid no | heartbeat while a solid block decompresses |
 | rar | `rarfile` (ISC) | an `unrar`, `unar` or `bsdtar` tool on PATH | non-solid yes; solid no | read only; RAR's own licence forbids making RAR writers |
-| ISO 9660 / Joliet / Rock Ridge (UDF partly) | `pycdlib` | package (LGPL-2.1, pure Python) | yes (uncompressed) | or mount it with the OS |
+| ISO 9660 / Joliet / Rock Ridge (UDF partly) | `pycdlib` | bundled dependency (LGPL-2.1, pure Python) | yes (uncompressed) | or mount it with the OS |
 | DMG | macOS `hdiutil attach -readonly -nobrowse -noautoopen -mountrandom <tmp> -plist` | macOS only | yes (mounted) | detached after idle; encrypted DMGs refused (HeLab never handles passwords); listed but not readable on Windows and Linux |
 | catch-all | `libarchive-c` (BSD) | system libarchive (not on Windows by default) | no, stream only | possible later fallback |
 
-**Packaging (Proposed).** zip and tar.* (stdlib) always; `pycdlib`, `py7zr`, `rarfile`,
-`zstandard` as optional extras, imported only when an archive of that kind is opened, so the
-frozen app's size grows only if Tony chooses to bundle them ([build size](build-size.md)).
-HeLabCore is MIT; LGPL packages imported as separate modules and shipped as replaceable files
-in the onedir build are the usual compatible arrangement (inferred, not legal advice; **Open**).
+**Packaging.** zip and tar.* need only the standard library. **`py7zr` and `pycdlib` are
+regular dependencies** bundled in the frozen app (Tony, 2026-12-21; question 5), imported only
+when a 7z or ISO is opened. Both are LGPL-2.1: HeLabCore stays MIT, the README and the app's
+About list them with their licence, and the onedir build ships them as separate, replaceable
+files, which is the usual way to meet the LGPL (inferred, not legal advice). `zstandard` and
+`rarfile` stay optional ([build size](build-size.md)); rar also needs an `unrar`, `unar` or
+`bsdtar` tool on each PC (**Open**).
 
 **Behaviour of archived runs in the app:**
 
@@ -378,7 +380,7 @@ pack can preset and the user can see in Settings › Archives.
 | `archive.recent_change_warning` | 10 minutes (0 turns the warning off) | 10 minutes |
 | `archive.deletable_suffix` | ` (deletable)` | ` (deletable)` |
 | `archive.pack_format`, compression | zip, Deflate | zip, Deflate |
-| `archive.backends` (optional formats) | those installed | to decide (question 5) |
+| `archive.backends` (optional formats: zstd, rar) | those installed | rar to decide (question 5) |
 | `results.shared_location` ([large runs](large-runs.md)) | HeLab's own cache folder | an SSD, likely the converter PC's |
 | `archive.cloud` ([cloud copies](#7--cloud-copies-future-direction-not-planned)) | off | to decide (question 6) |
 
@@ -476,7 +478,8 @@ A suffix must change the name and contain no path separator; destinations must b
    (`run_042 (deletable)`); deletion happens later, separately.
 4. ~~The quiet time before packing~~ **Answered (Tony, 2026-12-21):** no automatic packing;
    a change within the last 10 minutes gives a warning, not a refusal.
-5. Optional dependencies: bundle `py7zr` and `pycdlib` (LGPL-2.1) in the frozen app, and
-   support rar, which needs an `unrar` tool installed on each PC?
+5. ~~Bundle `py7zr` and `pycdlib`?~~ **Answered (Tony, 2026-12-21):** yes, as regular
+   dependencies with an LGPL note. Still open: support rar, which needs an `unrar` tool
+   installed on each PC?
 6. Cloud copies, later: which service, what quota and cost, and do ANU's data rules allow
    unpublished runs on a third-party host?
