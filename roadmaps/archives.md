@@ -303,6 +303,18 @@ in the onedir build are the usual compatible arrangement (inferred, not legal ad
   copy for them.
 - **Converting** an archived run writes HeLab's TXY to the cache or temp folder only; "beside"
   is refused (HeLab never writes into an archive).
+- **Identity and cache.** A zip run is treated like a folder (Tony, 2026-12-21; question 2).
+  The archive's key is its own data-root key (`root://<drive uuid>/2026/run_042.zip`). When its
+  manifest's `origin` and fingerprints match a run HeLab has cached, HeLab reuses that cached
+  data automatically, with no prompt, as an alias of the original key, after the usual sampled
+  check (Settings › General › Check of cached data): the sampled shots' (size, mtime) from the
+  manifest must equal the cache's fingerprints, and those members are read and their SHA-256
+  compared with the manifest. Any mismatch falls back to loading the archive in full.
+- **Other tools (MATLAB)** read archived runs through an OS or third-party mount of the
+  archive, accepted as slower (Tony, 2026-12-21; question 1); HeLab keeps no plain-folder
+  copy for them.
+- **Converting** an archived run writes HeLab's TXY to the cache or temp folder only; "beside"
+  is refused (HeLab never writes into an archive).
 - **Identity and cache.** The archive's key is its own data-root key
   (`root://<drive uuid>/2026/run_042.zip`). When its manifest's `origin` and fingerprints
   match a run HeLab has cached, it can reuse that cached data as an alias of the original
@@ -412,8 +424,9 @@ progress: cancel it first"). The message on refusal says which check failed and 
    archive through a mount: ISO natively on Windows and macOS, DMG natively on macOS, zip and
    7z through a third-party mount tool. Tony accepts that this is slower. "Extract to…"
    stays an optional convenience, not a requirement.
-2. Should an archived run share its original's cached data automatically when its manifest
-   matches, or ask first as data roots do for copies?
+2. ~~Should an archived run share its original's cached data automatically?~~
+   **Answered (Tony, 2026-12-21):** yes. A zip is treated like a folder: HeLab spot-checks a
+   sample of shots against the manifest and the cache, then uses the cache, with no prompt.
 3. Removing originals on a share (no Trash): rename now and delete later, or delete after the
    typed confirmation? And one verified copy or two before removal is offered?
 4. The quiet time before packing a folder from the acquisition PC: is 10 minutes since the
