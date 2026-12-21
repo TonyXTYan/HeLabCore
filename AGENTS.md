@@ -14,13 +14,15 @@ only its first 32 KiB. A new feature adds at most a line here (an invariant, or 
 mechanics go in its architecture file.
 
 The design notes in `.ai/architecture/` and `roadmaps/` were written while HeLab was developed
-and still cite internal item IDs (`Q12.3`, `A9.1`, `M58.1`) and session notes that aren't in this
-repository. Read those IDs as labels; the text around them carries the decision.
+and still cite internal item IDs (`Q12.3`, `A9.1`, `M58.1`), session notes (`sessions/…`), memory notes
+(`.ai/memory/…`), TODO lists and commit hashes or `agent/` branches from before this repository's
+history began; none of those is in this repository. Read them as labels; the text around them
+carries the decision.
 
 ## Contributing
 
-- **Branches and PRs.** Work on a branch and open a pull request into the current `dev/v<version>`
-  branch (or `main` for a release). CI must be green on macOS, Windows and Ubuntu before merging.
+- **Branches and PRs.** Work on a branch and open a pull request into `main` (no `dev/v<version>` branches
+  are in use; a release is a PR that bumps `helab/_version.py`). CI must be green on macOS, Windows and Ubuntu before merging.
 - **Commit messages:** a concise subject and a body that says what changed, why, and how it was
   checked, separated by a blank line.
 - **Tests and types first.** Run the suite and the type checks below before asking for review; a
@@ -40,7 +42,7 @@ repository. Read those IDs as labels; the text around them carries the decision.
 Python 3.11 to 3.14 are supported (`setup.py`: `>=3.11`). 3.13 is the default: the release is built
 with it. One `requirements.lock`, compiled for 3.11 (`--universal`), serves all four; it pins NumPy,
 SciPy and contourpy separately for 3.11 (their last 3.11 releases) and nothing else differs. 3.11 has
-no `sqlite3.Connection.setconfig`, so store reads there use `mode=ro` (`helab/utils/sqlite_read.py`). Use uv, as in the README's "Install":
+no `sqlite3.Connection.setconfig`, so store reads there use `mode=ro` (`helab/utils/sqlite_read.py`). Use uv, as in the README's "Install from source":
 
 ```bash
 uv python install 3.13
@@ -54,7 +56,7 @@ Tests that need real detector data (`tests_sample_data/`, `HELAB_TESTDATA`) skip
 
 ```bash
 helab                          # or: python -m helab   (macOS venv/bin/helab, Windows venv\Scripts\helab.exe)
-helab convert --watch FOLDER [--once] [--output temp|cache|beside]   # headless TXY converter
+helab convert --watch FOLDER [--once] [--output temp|cache|beside|cache-forced|beside-forced]   # headless TXY converter
 helab cache dump FILE.hlb | export FILE.hlb|--folder FOLDER --to npz|mat|csv   # read only
 pytest -n 12 --reruns 5 --reruns-delay 1   # full suite; at most the machine's cores (CI: -n 4)
 pytest tests/test_foo.py       # one file
@@ -195,7 +197,7 @@ Each rule names the area file with the detail.
 `app_settings()` (helpers: `cache_setting.open_settings`). Every key HeLab reads is a row in
 `helab/utils/settings_defaults.py`, read through `read_setting`. Read numbers untyped (PyQt's
 `type=int` is 32-bit). The `store_v4` row is on from v0.0.8 (landed before the PR, Tony 2026-11-03); off is a hidden fallback to
-store-v3 for one release (Q50.14).
+store-v3, planned for one release (Q50.14) and still present in v0.0.10a1.
 
 **Analysis and plots** ([plots-and-scripts](.ai/architecture/plots-and-scripts.md),
 [dld-analyses](.ai/architecture/dld-analyses.md)):
@@ -255,16 +257,17 @@ that needs Python uses `weakref.finalize` (`tests/test_destroyed_connections.py`
 |---|---|---|
 | `helab/main.py`, `helab/__main__.py` | entry; frozen helper dispatch first | [release-and-ci](.ai/architecture/release-and-ci.md) |
 | `helab/io_helper.py`, `helab/io_ops/` | helper process: browse, scanning, loading, save_held, live, convert (`helab_txy`: HeLab's TXY in loads; `txy_cache`: a load's disk cache, store-v3's dataset or store-v4's views and TXY layers, and store-v4's convert on read), raw_fill (caching v2), icons, markers, admin, results, listings, trace_check; `infra`, `stores`, `fingerprints`, `metadata`, `summary`, `identity`, `events` | [io-and-browsing](.ai/architecture/io-and-browsing.md) |
+| `helab/updates/` | update check, the updater (`updater.py`, standard library only), checkout and pip installs (`install.py`), `github.py`'s `REPOSITORIES` | [release-and-ci](.ai/architecture/release-and-ci.md) |
 | `helab/convert_cli.py`, `helab/cache_cli.py` | `helab convert --watch` (headless converter); `helab cache dump\|export` (caching v2's `.hlb` files and TXY layers, read only; [format](docs/hlb-format.md)) | [converter](.ai/architecture/converter.md), [cache-store](.ai/architecture/cache-store.md) |
 | `helab/utils/io_service.py` | `IOService`: lanes, slots, pausing, offline gate | [io-and-browsing](.ai/architecture/io-and-browsing.md) |
 | `helab/utils/folder_cache.py` | `FolderCache`: session memory, jobs, RAM budget, presets and results state, store identity | [cache-store](.ai/architecture/cache-store.md) |
-| `helab/utils/cache_store.py`, `cache_paths.py`, `data_roots.py`, `cache_move.py`; `store_v4.py`, `legacy_store.py`, `hlb.py` | the store, location keys, markers, cache-folder move; store-v4 (on from v0.0.8; `store_v4=false` falls back to store-v3 for one release), store-v3 read only, the `.hlb` container | [cache-store](.ai/architecture/cache-store.md), [data-roots](.ai/architecture/data-roots.md) |
+| `helab/utils/cache_store.py`, `cache_paths.py`, `data_roots.py`, `cache_move.py`; `store_v4.py`, `legacy_store.py`, `hlb.py` | the store, location keys, markers, cache-folder move; store-v4 (on from v0.0.8; `store_v4=false` falls back to store-v3; planned for one release, still present in v0.0.10a1), store-v3 read only, the `.hlb` container | [cache-store](.ai/architecture/cache-store.md), [data-roots](.ai/architecture/data-roots.md) |
 | `helab/utils/file_kinds.py` | `FILE_KINDS`: raw `d<N>.txt`, TXY `d_txy_forc<N>.txt`, HeLab's `d_txy_helab_<tag>_<N>.txt` (a new format is a new entry) | [cache-store](.ai/architecture/cache-store.md) |
 | `helab/models/SnapshotFileSystemModel.py` | the tree model (memory only) | [app-runtime-and-ui](.ai/architecture/app-runtime-and-ui.md) |
 | `helab/views/` | main window, `FolderExplorer` and `explorer_live.py` (Live, auto-convert), `explorer_convert.py` (conversions from Folder details and Convert this folder…, the converter's share and Q38.1 questions), `txy_list.py` (the TXY list editor), `live_launch.py` (one launch folder), `ActivityWindow.py` (Window › Activity: every task, its history and actions; model `helab/utils/activity.py`), `FolderInfoWindow.py` (File › Folder info…: one folder's cache, results, flags and choices; model `helab/utils/folder_info.py`), Folder details, Settings tabs (`ConverterTab.py`: TXY converter), dialogs | [app-runtime-and-ui](.ai/architecture/app-runtime-and-ui.md), [live](.ai/architecture/live.md), [converter](.ai/architecture/converter.md) |
 | `helab/views/plots/` | `PlotWorkspace`, docks, settings panel, presets, arrangements, cached results, each plot's TXY row (`txy_source.py`) | [plots-and-scripts](.ai/architecture/plots-and-scripts.md) |
 | `helab/analysis/` | analysis core, mostly Qt-free (`QT` in `tests/test_headless_imports.py` lists the rest): `DatasetView`, runner, parameters, selection, fits and other numerics, presets, result cache | [plots-and-scripts](.ai/architecture/plots-and-scripts.md), [dld-analyses](.ai/architecture/dld-analyses.md) |
-| `helab/convert/`, `native/` | the TXY converter (Qt-free): `raw`, `profile`, `reconstruct` and `backends/` (numpy the default; cython ships; reference; rust, numba, mlx for developers only, A9.1), `txy`, `fastio`, `split`, `pipeline`, `provenance` (the converted-TXY index), `raw_layer` and `txy_layer` (caching v2: raw pulses; TXY segments, `.hlb` kind `txy`), `user_profiles`, built-in profiles as JSON; harness `samples`, `check`, `timing` (scripts in `dev/txy/`); compiled backends' sources in `native/`; TXY sources' four modes `helab/utils/txy_sources.py` | [converter](.ai/architecture/converter.md) |
+| `helab/convert/`, `native/` | the TXY converter (Qt-free): `raw`, `profile`, `reconstruct` and `backends/` (numpy the default; cython ships; reference; rust, numba, mlx for developers only, A9.1), `txy`, `fastio`, `split`, `pipeline`, `provenance` (the converted-TXY index), `raw_layer` and `txy_layer` (caching v2: raw pulses; TXY segments, `.hlb` kind `txy`), `user_profiles`, built-in profiles as JSON; harness `samples`, `check`, `timing` (their `dev/txy/` driver scripts are not in this repository); compiled backends' sources in `native/`; TXY sources' four modes `helab/utils/txy_sources.py` | [converter](.ai/architecture/converter.md) |
 | `helab/scripts/standard/`, `standard_v2/`, `helab/scripts/dld/` | Basic Plots v1 (pinned) and v2; the DLD Front Panel Port | [plots-and-scripts](.ai/architecture/plots-and-scripts.md), [dld-analyses](.ai/architecture/dld-analyses.md) |
 | `helab/utils/settings_store.py`, `settings_defaults.py`, `lab_parameters.py` | settings | [settings](.ai/architecture/settings.md) |
 | `helab/utils/app_log.py`, `gui_watchdog.py`, `events.py`, `dash_server.py` | logging, stall dumps, notifications, the Plotly server | [app-runtime-and-ui](.ai/architecture/app-runtime-and-ui.md), [plots-and-scripts](.ai/architecture/plots-and-scripts.md) |

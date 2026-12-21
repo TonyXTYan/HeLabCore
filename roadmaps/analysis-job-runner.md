@@ -86,7 +86,7 @@ or reused for the changed script. Keep those historical results viewable with
 their original identity. Discovery and execution must allow this initial path.
 Initially, treat compatibility as explicit compatible/incompatible; defer
 converters, reserving a future path that covers results **and** parameters.
-See [detailed planning](../.ai/sessions/2026-10-14-codex-planning-for-future/remote-headless.md#script-bundles-and-versioned-installation-proposed).
+See detailed planning (`sessions/2026-10-14-codex-planning-for-future/remote-headless.md`).
 
 ## Shared ownership and reuse
 

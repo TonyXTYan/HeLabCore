@@ -2,12 +2,12 @@
 
 Bugs, gaps and flaky tests, open and recently fixed. Moved here from the
 [roadmap overview](_readme.md) on 2026-10-21 (Tony). Features and their priorities stay in
-the overview; manual checks stay in [.ai/MANUAL_TODO.md](../.ai/MANUAL_TODO.md).
+the overview; manual checks stayed in a separate checklist (`MANUAL_TODO.md`, not in this repository).
 
 How to use it:
 
 - Add an item with the date found (YYYY-MM-DD), where it shows (OS, CI or a lab PC) and
-  what is known of its cause. Link evidence in `.ai/sessions/`.
+  what is known of its cause. Link evidence in the pull request or GitHub issue.
 - A test that needed a `RERUN` is an item until its cause is found. "Flaky" is not a cause.
 - When an item is fixed, tick it, add the commit and move it to **Fixed**. Drop fixed
   items at the next release's tidy-up.
@@ -123,7 +123,7 @@ How to use it:
   but the user sees a failed move. Frozen builds don't have this (Codebase Review 2, 2026-10-26).
 
 - [ ] From the computer-use smoke pass on Tony's Mac (built app at `41a6a7d`, 2026-10-28;
-  [results](../.ai/sessions/2026-10-28-claude-smoke-mac/results.md)):
+  `sessions/2026-10-28-claude-smoke-mac/results.md`):
   - HeLab exited without a crash report while loading 20260727-RingBEC (1,007 TXY, 22.5 M
     rows) from the share, at about 14:04–14:06 (pid 79750). Its log is on that Mac,
     `~/Library/Caches/HeLab/logs/helab-79750.log` (last line "Disk cache cleanup" at 14:04:22);
@@ -509,7 +509,7 @@ How to use it:
   2m38s), and passed on rerun.
 - [ ] `test_live_plots.py::test_a_floating_plot_runs_and_follows_with_its_settings_in_its_window`
   reran once on macOS CI (run 40260284152): `'completed' == 'cancelled'`. Cause unknown
-  ([audit](../.ai/sessions/2026-10-28-claude-v0.0.6-checks/audit.md) #23, 2026-10-28). Again in a local full
+  (`sessions/2026-10-28-claude-v0.0.6-checks/audit.md` #23, 2026-10-28). Again in a local full
   run on Ground (Quick Fixes 8, 2026-11-01, Rivet's handoff). Again on Ubuntu: Ground CI 41567847672 (Tests 1/3,
   job 125693660872, `5878bd2`, 2026-11-03), the same `'completed' == 'cancelled'`, passed on rerun. Again on macOS:
   `review/v0.0.9-0de469b` CI 42757504516 (Tests 1/3, job 129635247356, `58abfdb`, 2026-11-10), passed on rerun (that
@@ -562,7 +562,7 @@ crashed" on CI with no traceback is usually CI's 120 s timeout, whose stacks
 ## Fixed
 
 Landed in `dev/v0.0.9` (`dev/v0.0.8`'s were dropped at the v0.0.8a1 tidy-up; their release-notes lines are in
-HeLab PR #11):
+pre-HeLabCore PR #11):
 
 - [x] `test_quit_confirms.py::test_a_teardown_stuck_where_the_watch_cant_run_is_ended_from_the_crash_files_timer`
   (`assert '__del__' in ''`, 2 reruns then failed in both of block 75's review runs, Python 3.13.5): Python 3.13.5

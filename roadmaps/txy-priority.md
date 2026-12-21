@@ -31,8 +31,8 @@ maximum creative freedom" (Q53.2).
 
 ## As built (landed `9bf99ff`; block 55)
 
-The floor's [handoff](../.ai/sessions/2026-11-03-claude-txy-priority/handoff.md) and
-[design](../.ai/sessions/2026-11-03-claude-txy-priority/design.md); mechanics in
+The floor's `sessions/2026-11-03-claude-txy-priority/handoff.md` and
+`sessions/2026-11-03-claude-txy-priority/design.md`; mechanics in
 [converter.md](../.ai/architecture/converter.md#txy-priority-lists).
 
 - **The label** (Q53.1): "External (MATLAB converter)", "External" in short; only the labels changed.

@@ -29,7 +29,7 @@ his settings and cache, the packaged release, or each other.
   Maestri floor), clone or cloud environment, may **commit there freely**, and
   **pushes only at checkpoints** (when its work is done, after review fixes, or when a CI run
   is worth it; never with every commit, since each push runs the full CI matrix),
-  to `TonyXTYan/HeLabCore` only, never `HeBECANU`. Agent branches are never
+  to `TonyXTYan/HeLabCore` only. Agent branches are never
   deleted, locally or on GitHub.
 - **Quick Fixer** (added 2026-10-22): a worker for small, well-scoped jobs one
   at a time (flaky or crashing tests, CI failures, small bugs), several to a
@@ -38,7 +38,8 @@ his settings and cache, the packaged release, or each other.
   (2026-10-28; checkpoints 2026-10-29).
 - **Tony's checkout and branches**: committing there, merging into his branches
   or `main`, landing a floor and opening a PR need Tony's approval.
-- **Documentation**: a worker writes only its own session folder
+- **Documentation**: a worker writes only its own session folder (session folders, memory and the
+  TODO lists named here are kept outside this repository; in HeLabCore, use issues and PRs)
   (`.ai/sessions/<date>-<tool>-<task>/`: brief, notes, handoff with proposed doc
   changes, questions for Tony and follow-ups). It doesn't edit AGENTS.md,
   `.ai/architecture/`, `roadmaps/`, `.ai/MANUAL_TODO.md`,
@@ -55,7 +56,7 @@ his settings and cache, the packaged release, or each other.
   the fix diff. A re-review is the same Reviewer, never a new set. Wide reviews (several areas, or Codex
   on the PR) only at release milestones.
 - **Supervised runs** (Tony away, the Assistant approving for him under a written
-  mandate; only Tony starts one): [setup guide](../.ai/maestri-setup.md#supervised-runs-mandate-mode)
+  mandate; only Tony starts one): setup guide (`maestri-setup.md`)
   (Q24.2, 2026-10-29).
 - **Models** (decided 2026-10-19): Claude agents (coordinator, assistant,
   workers, reviewers) run **Opus 5.5** by default, at the effort the
@@ -72,7 +73,7 @@ his settings and cache, the packaged release, or each other.
 ## Maestri floors (primary)
 
 Step-by-step setup for a person (coordinator terminal, register note, setup
-hook, landing): [.ai/maestri-setup.md](../.ai/maestri-setup.md).
+hook, landing): .ai/maestri-setup.md (`maestri-setup.md`).
 
 1. Tony (or the coordinator, with his approval) picks the base commit, on the
    current dev branch (the roadmap's *Now*). After a release, only the new dev
@@ -84,9 +85,9 @@ hook, landing): [.ai/maestri-setup.md](../.ai/maestri-setup.md).
    Ground must be clean first (`git status --short` prints nothing): a floor
    made from the command line copies Ground's working tree, uncommitted and
    untracked files and `.ai/temp` included
-   ([setup §4](../.ai/maestri-setup.md#4-floor-setup-hook)).
+   (setup §4 (`maestri-setup.md`)).
 3. Floor setup: the Maestri setup hooks, run once per floor
-   ([setup §4](../.ai/maestri-setup.md#4-floor-setup-hook)):
+   (setup §4 (`maestri-setup.md`)):
    - **Python**: the floor's copy-on-write venv has the right packages but is
      wired to the ground checkout by absolute paths: its `bin/` scripts start
      with ground's `venv/bin/python`, `activate` sets ground's `VIRTUAL_ENV`,
@@ -107,7 +108,7 @@ hook, landing): [.ai/maestri-setup.md](../.ai/maestri-setup.md).
    - **Stale bytecode**: delete the copied `__pycache__` folders, which carry Ground's
      paths into tracebacks (Live L3 notes, 2026-10-19; seen again on the CI Robustness
      floor, a traceback naming `../../../HeLab/tests/…`, 2026-10-22). A setup hook step
-     does it ([setup](../.ai/maestri-setup.md#4-floor-setup-hook)).
+     does it (setup (`maestri-setup.md`)).
    - **Tests**: own `--basetemp`, and about `-n 4` per worker when several run.
      Two agents on one floor (a builder and a cross-checker) each get their own
      (`.ai/temp/pytest-<name>`): pytest empties its basetemp.
@@ -116,7 +117,7 @@ hook, landing): [.ai/maestri-setup.md](../.ai/maestri-setup.md).
    branch and posts `--state review`.
 5. The coordinator reviews, applies the handoff's doc changes, and asks Tony
    before landing or opening a PR. A floor lands only when the
-   [landing conditions](../.ai/maestri-setup.md#6-landing) hold: the reviewer
+   landing conditions (`maestri-setup.md`) hold: the reviewer
    has no open findings; the branch's latest CI run is green on all three OSes
    (every job, both test groups and the converter backends included), checked
    and quoted by run ID; the full suite and the type checks (also for
@@ -151,7 +152,7 @@ run is worth it, e.g. to check a fix on Windows (Tony, 2026-10-29).
 whole working tree, gitignored files too; folders are excluded only from the
 app's create dialog), the setup hooks, landing (a `git merge` on Ground, or
 Maestri's land with `--keep-floor`) and clean-up that keeps branches are in
-the [setup guide](../.ai/maestri-setup.md).
+the setup guide (`maestri-setup.md`).
 
 ## Cloud agents (kept open)
 
@@ -183,7 +184,7 @@ tooltips showing the default value all read it. **Done** 2026-10-22
 default-value tooltips (each editor needs its key; path rows show
 `default_app_dir(kind)`, and `dir_caches` goes through a cache move; tooltips
 need display text per row:
-[what they need](../.ai/sessions/2026-10-22-claude-ci-robustness-2/handoff.md#restore-default-and-default-tooltips-not-done-what-theyd-need)).
+what they need (`sessions/2026-10-22-claude-ci-robustness-2/handoff.md`)).
 
 **Profiles.** One resolved at startup, before any settings, cache or Dash
 import (including the frozen helper entry), gives the settings file and the
@@ -209,7 +210,7 @@ app folder (caches, temps, locks, `cache-move.json`):
   variable (name to decide, e.g. `HELAB_PROFILE_DIR`) can set settings, caches,
   temps and app folder from one root, and the existing `HELAB_DIR_*` and
   `HELAB_APP_DIR_OVERRIDE` variables keep working.
-- **One settings factory.** **Done 2026-10-21** (HeLab PR #7): `app_settings()`
+- **One settings factory.** **Done 2026-10-21** (pre-HeLabCore PR #7): `app_settings()`
   (`helab/utils/settings_store.py`) replaces the direct `QSettings(org, app)` calls
   in `main.py`, `constants.py`, `HelabMainWindow.py` and `SettingsDialog.py`, and
   `tests/test_settings_store.py` fails if anything else constructs the native store.

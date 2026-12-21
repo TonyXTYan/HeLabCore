@@ -4,7 +4,7 @@ Horizon: now (v0.0.5a). Added: 2026-10-10. Decisions agreed with Tony on 2026-10
 built over several sessions and commits, tracked in [Sessions](#sessions). **Done 2026-10-11**
 (S1–S11); settled summary: `.ai/memory/results/disk-cache-and-budgets.md`; native checks:
 `.ai/MANUAL_TODO.md`.
-Evidence and the old-browser assessment: [cache audit](../.ai/sessions/2026-10-10-claude-cache-audit/notes.md).
+Evidence and the old-browser assessment: cache audit (`sessions/2026-10-10-claude-cache-audit/notes.md`).
 Priority and completion: [overview](_readme.md).
 
 ## Why
@@ -558,7 +558,7 @@ folder** (checkable). They apply to that folder only, never to its parent or sub
 ## Old browser removal
 
 The current browser (`SnapshotFileSystemModel` + helpers) replaced `HelabFileSystemModel` in
-v0.0.5a. The audit ([notes](../.ai/sessions/2026-10-10-claude-cache-audit/notes.md#old-browser-assessment))
+v0.0.5a. The audit (`sessions/2026-10-10-claude-cache-audit/notes.md`)
 found it removable with low to medium risk. The only visible change is one Debug menu item.
 
 **Remove:**

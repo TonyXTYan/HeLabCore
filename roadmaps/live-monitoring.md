@@ -7,7 +7,7 @@ Priority and completion: [overview](_readme.md).
 
 Monitor the selected experiment folder as shots arrive, then update chosen
 analyses without repeated manual checking. Live L1 and L2 are implemented
-(2026-10-19): the selected folder's new settled shots join its data in RAM, saved
+(2026-10-19), and L3 too (stage table below): the selected folder's new settled shots join its data in RAM, saved
 every N shots, when Live stops and before quitting. Existing incremental loading and unsettled-file
 handling provide a foundation; automatic visible-folder status checks are not
 continuous monitoring.
@@ -81,7 +81,7 @@ Decided by Tony 2026-10-13; periodic saves decided 2026-10-15:
 The first local deployment can watch settled raw files, convert them to TXY,
 and run QC and fast analyses on the machine that acquires the data. Remote
 notification/push follows the remote connection stage. See the
-[working design](../.ai/sessions/2026-10-14-codex-planning-for-future/remote-headless.md#live-acquisition-machine-proposed-near-term-scenario).
+working design (`sessions/2026-10-14-codex-planning-for-future/remote-headless.md`).
 
 ## Stages
 
@@ -159,7 +159,7 @@ Built by the TXY Live floor (`6454b4a`) and the follow-ups (`c718c71`); mechanic
   then run the experiment" and for bringing the converter
   (`legacy/tdc_autoconverter`) into HeLab (L4).
 - **Ready for later stages, not built now:** plot parameter presets and the
-  disk result cache (R2) come later. L3 keeps results keyed by what reuse needs
+  disk result cache (R2) came later and are built ([presets](presets-and-workspaces.md), [result caching](result-caching.md)). L3 keeps results keyed by what reuse needs
   (analysis ID, version and file hash, input root key and signature, effective
   parameters, covered shots and fingerprints), with JSON-serializable
   parameters, and adds no storage.
@@ -193,5 +193,5 @@ has a defined recovery path.
 
 - Analysis cadence, automatic reruns and busy analyses: decided (L3 above).
 
-Use real-volume/manual checks from [.ai/MANUAL_TODO.md](../.ai/MANUAL_TODO.md);
+Use real-volume/manual checks from .ai/MANUAL_TODO.md (`MANUAL_TODO.md`);
 record execution evidence in sessions rather than in this feature plan.

@@ -68,7 +68,7 @@ build from a plain terminal. CI is unaffected.
    with QtSvg; drop pytablericons and pygame. About −35 MB.
 4. **QtWebEngine** (product decision). Dash already serves Plotly figures to a
    normal browser, and the Lab Side PC can't paint Qt web panes anyway
-   ([memory](../.ai/memory/results/lab-pc-qtwebengine-black-render.md)).
+   (memory (`memory/results/lab-pc-qtwebengine-black-render.md`)).
    Opening plots in the browser instead saves ~300 MB plus QtQuick/QML.
 
 Rough estimates, not measured: after 1–3, ~600 MB unpacked and ~200 MB zipped
@@ -80,6 +80,6 @@ on macOS; with 4, ~300 MB unpacked and ~100 MB zipped.
   still passes the archive stamp validation.
 - The built app on macOS and Windows starts, loads data, runs the example
   scripts and shows Plotly/Dash figures after the excludes (native check in
-  [MANUAL_TODO](../.ai/MANUAL_TODO.md)).
+  `MANUAL_TODO.md`).
 - Record sizes before and after each step (artifacts and unpacked app) in the
   session notes.

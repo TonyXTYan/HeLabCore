@@ -47,7 +47,7 @@ such as parameter saving and result caching; per-folder/script settings override
 those behaviours and may save changed parameters, shot selection and history.
 Parameter saving and result caching are separate settings. Every saved result retains its
 exact inputs, parameters and script identity. Detailed interaction rules and
-open cases: [planning notes](../.ai/sessions/2026-10-14-codex-planning-for-future/analysis-behaviour.md).
+open cases: planning notes (`sessions/2026-10-14-codex-planning-for-future/analysis-behaviour.md`).
 
 ### First analysis: 3D scatter (decided 2026-10-15)
 
@@ -60,7 +60,7 @@ action (2026-10-19) and is the real consumer for the dataset view, the job contr
 [result caching](result-caching.md) stage R1.
 
 - Show it in a browser tab as well as the plot area: lab PCs can't paint
-  QtWebEngine ([memory](../.ai/memory/results/lab-pc-qtwebengine-black-render.md)).
+  QtWebEngine (memory (`memory/results/lab-pc-qtwebengine-black-render.md`)).
 - WebGL scatter can't draw every event of a large folder. Any display sampling
   is labelled on the figure and never becomes the analysed data (see Export).
 - Defaults (Tony, 2026-10-19): auto-crop is configurable and by default keeps

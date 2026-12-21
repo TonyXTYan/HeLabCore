@@ -26,8 +26,8 @@ It runs on macOS, Windows and Linux.
 ## A few things HeLab always does
 
 - It never changes or deletes your raw data files or existing TXY files. It writes into a data
-  folder only the `.helab-root` marker you ask for and, if you turn it on for that folder,
-  converted TXY files.
+  folder only the `.helab-root` marker you ask for and converted TXY files, when you turn that on for the
+  folder or choose to write TXY beside the raw files.
 - It never reads a file that is still being written: a file modified within the last few
   seconds waits until it settles.
 - It never removes your cached data, settings or presets without asking, apart from the routine

@@ -6,14 +6,15 @@ a map, and a link here. Read the file for the area you are about to change.
 
 The text moved here word for word from AGENTS.md on 2026-10-28, when AGENTS.md was cut from
 92 KB to rules and a map (Tony asked for it; Codex loads only the first 32 KiB of project
-instructions). The full earlier AGENTS.md is `git show 55c9ca1^:AGENTS.md`: the cut is `55c9ca1`
-on `dev/v0.0.6`, which `main` holds only inside the squash `9c477c2`.
+instructions). The full earlier AGENTS.md is in the development history before this repository
+began, so it is not here. Commit hashes and `agent/` branch names in these files come from that
+history too: read them as labels, like the item IDs.
 
 | File | Covers |
 |---|---|
 | [io-and-browsing.md](io-and-browsing.md) | `IOService`, `io_helper` and `io_ops`; the three lanes (foreground, background, local), pausing and settling; Work Offline; cache first; I/O traces; files still being written; shot times; slots and timeouts; two-step browsing; folder icons; the `convert` operation's lane and `io_ops.helab_txy` (HeLab's TXY in loads) |
 | [data-roots.md](data-roots.md) | `.helab-root` markers, location keys, discovery, verification, placing, duplicates, Settings → Data roots, unsupported mounts, remounts |
-| [cache-store.md](cache-store.md) | `store-v3` and `CacheStore`; budgets, pending saves, large folders, folder flags and constants, presets, shot times; saved analysis results; store identity; saved listings; cache folders and moving them; folder metadata and scan history; derived status; data loading |
+| [cache-store.md](cache-store.md) store-v4 (the default from v0.0.8) and store-v3 (`CacheStore`, the older layout); budgets, pending saves, large folders, folder flags and constants, presets, shot times; saved analysis results; store identity; saved listings; cache folders and moving them; folder metadata and scan history; derived status; data loading |
 | [live.md](live.md) | Live checks, saves, errors, quitting, plots following Live, notifications; auto-convert; the launch folder |
 | [app-runtime-and-ui.md](app-runtime-and-ui.md) | logging and old logs, threading, window resizing, `FolderCache` memory and the RAM budget, the folder tree, Folder details and the status bar |
 | [plots-and-scripts.md](plots-and-scripts.md) | scripts and `DatasetAnalysis`, parameters, presets and reopening, results, Transfer fractions, the Settings panel and floating plots, plotting libraries, the Dash server |

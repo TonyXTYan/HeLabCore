@@ -1,9 +1,9 @@
 # Unsupervised smoke runs (build changes for computer use)
 
 Added 2026-10-28. Tony approved these in Chat the same day (Q5.2), after the first dry run of the
-[runbook](../.ai/sessions/2026-10-28-claude-smoke-automation/plan.md) on his Mac. The evidence is in
-[results](../.ai/sessions/2026-10-28-claude-smoke-mac/results.md) and
-[computer-use notes](../.ai/sessions/2026-10-28-claude-smoke-mac/computer-use-notes.md).
+runbook (`sessions/2026-10-28-claude-smoke-automation/plan.md`) on his Mac. The evidence is in
+`sessions/2026-10-28-claude-smoke-mac/results.md` and
+computer-use notes (`sessions/2026-10-28-claude-smoke-mac/computer-use-notes.md`).
 
 **Goal:** a model drives the whole release smoke pass (M1.1–M1.10) in the background, without
 taking the user's cursor or full-screen control, and saves its own screenshots.
@@ -38,7 +38,7 @@ on every control (test-enforced), the runner's items in the existing Debug menu 
 Q5.2.5), Save Window Screenshot (to a picked file or, without a dialog, to the temp folder). Of item 6
 and the Mac pass's extras (Q31.2): stable IDs, Dump State, Quit that confirms (with the quit window
 listing every pending operation), `--geometry` and the two plot bugs are done there; milestone log lines and the dev `.app` stub (`dev/dev_app.py`) landed from `agent/runner-tools` (`0316bae`); test data is Q31.4. Item 3 (`--smoke`)
-waits for v0.0.8. The runbook's routes: [runbook](../.ai/sessions/2026-10-28-claude-smoke-automation/plan.md#runner-routes-v007).
+was planned for v0.0.8 and is still not built in v0.0.10a1. The runbook's routes: runbook (`sessions/2026-10-28-claude-smoke-automation/plan.md`).
 
 ## Order (proposed)
 

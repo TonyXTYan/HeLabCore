@@ -6,8 +6,8 @@ Priority and completion: [overview](_readme.md).
 
 **Done 2026-10-26** (`agent/cache-only`, C0–C3, merge `9bb1ff7`; Harbor, reviewed by Vernier in four
 rounds): File › Work Offline. Design and decisions D1–D10 (Tony agreed all as proposed, D8 refreshing
-every tab): [design.md](../.ai/sessions/2026-10-26-claude-cache-only/design.md); handoff and on-screen
-checks: [handoff.md](../.ai/sessions/2026-10-26-claude-cache-only/handoff.md). Built: other tabs'
+every tab): `sessions/2026-10-26-claude-cache-only/design.md`; handoff and on-screen
+checks: `sessions/2026-10-26-claude-cache-only/handoff.md`. Built: other tabs'
 results during Refresh without I/O (C1, `9c75340`), saved listings (C2), mount hints for unmounted
 paths (D1) and the gate (C3; [io-and-browsing › Work Offline](../.ai/architecture/io-and-browsing.md)). Open decisions resolved: explicit switching
 only, remembered across restarts; going offline turns Live off and cancels source work, saves
@@ -41,7 +41,7 @@ dataset is still cached.
 remote results only if their artifacts are already downloaded. Do not display
 remote-only availability from old metadata or fetch an artifact while offline.
 Apply the same source and network gates to GUI, headless and CLI paths. See the
-[mode interaction](../.ai/sessions/2026-10-14-codex-planning-for-future/remote-headless.md#offlinecache-only-interaction).
+mode interaction (`sessions/2026-10-14-codex-planning-for-future/remote-headless.md`).
 
 ## Dependencies and acceptance
 
@@ -63,4 +63,4 @@ source load. Returning online has an explicit validation path.
 - Explicit-only switching versus automatic switching after an asynchronous
   reachability failure; automatic switching remains an idea, not a requirement.
 
-Historical context: [roadmap review](../.ai/sessions/2026-10-08-codex-roadmap-review/notes.md#cache-only-browsing).
+Historical context: roadmap review (`sessions/2026-10-08-codex-roadmap-review/notes.md`).

@@ -17,7 +17,8 @@ and have no experimental interpretation.
    off for this exercise. That option restricts HeLab to cached data, even for
    local files. Finish any Live session before switching tabs.
 3. Click **Plot counts per shot**. If the button is unavailable,
-   choose **Scripts › Basic Plots › Counts per shot › Plot**. Use all shots
+   in the **Scripts** panel choose **Basic Plots** in the group list, then **Plot**
+   beside **Counts per shot**. Use all shots
    and the shot ID on the horizontal axis.
 
 The line rises to twice the first count and then drops by six events.
@@ -39,8 +40,8 @@ folders. The archive contains the same three TXY files, a script, a reference
 table and an optional detector profile.
 
 1. Read `scripts/mean_t.py` before loading it. Python code runs during import.
-   Use **Scripts › Load Scripts…** and select only the extracted `scripts` folder.
-2. Choose **My scripts › Mean arrival time › Plot**. Leave **Minimum events**
+   In the **Scripts** panel, click **Load Scripts…** and select only the extracted `scripts` folder.
+2. Choose **My scripts** in the group list, then **Plot** beside **Mean arrival time**. Leave **Minimum events**
    at 10. Compare all three points with `reference.csv`. Allow 0.001 ms for
    numerical differences.
 3. In the plot settings set **Shots** to **range**, **From shot** to 2 and

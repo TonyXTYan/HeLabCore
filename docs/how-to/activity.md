@@ -26,6 +26,7 @@ Tasks are grouped by kind:
 | Cache upkeep | caching raw pulses, cleaning up and trimming the disk cache, moving the cache folder |
 | Analysis | each plot's run, queued or computing |
 | Scripts | test imports of your script folders, and a reload waiting for runs to end |
+| Other | any task that fits none of the groups above |
 
 Each row is one line: **Task**, **Tab** (or the plot it is for), **Folder**, **Progress** (files and
 per cent), **Elapsed**, **Left** (an estimate, while a load reads files) and **State**. Hover over a

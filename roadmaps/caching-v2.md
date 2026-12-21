@@ -8,11 +8,11 @@ off (Q28.3; [stages](#stages-each-needs-tonys-go)). Stage 1 landed `c2d0ece`; **
 2026-11-02), on the same floor: stage 3 landed `d4f28f3`, stage 4 `8071c04` (with `9f92daf`), so **stages 0–4
 are done**. The switch-on (`agent/v4-switch-on`) landed `92f9d1a` (Tony, 2026-11-03, before his Q50.18 check, which
 still comes before the PR), so v0.0.8 (0.0.8a1) ships with store-v4 on (Q47.4, refining Q45.11). Readiness for an unattended build: block 28; stage 1's
-design: the [addendum](../.ai/sessions/2026-10-31-claude-caching-v2/design-stage1.md). Evidence and options:
-[caching audit](../.ai/sessions/2026-10-29-claude-caching-audit/audit.md); the design:
-[store-v4 design note](../.ai/sessions/2026-10-29-claude-caching-audit/store-v4-design.md);
-decisions Q19.x and Q22.x in [DECISIONS_TODO](../.ai/DECISIONS_TODO.md), with Tony's answers so far
-in the [caching memory](../.ai/memory/results/caching-v2.md). Priority and completion:
+design: the addendum (`sessions/2026-10-31-claude-caching-v2/design-stage1.md`). Evidence and options:
+caching audit (`sessions/2026-10-29-claude-caching-audit/audit.md`); the design:
+store-v4 design note (`sessions/2026-10-29-claude-caching-audit/store-v4-design.md`);
+decisions Q19.x and Q22.x in `DECISIONS_TODO.md`, with Tony's answers so far
+in the caching memory (`memory/results/caching-v2.md`). Priority and completion:
 [overview](_readme.md).
 
 ## Why
@@ -98,7 +98,7 @@ Per shot, the raw file parsed into binary arrays and kept in the store, beside t
 ## Store v4 (Q19.4: a fresh store, Tony 2026-10-29)
 
 Caching v2 lives in a new `DIR_CACHES/store-v4`, not a migration of store-v3. The
-[design note](../.ai/sessions/2026-10-29-claude-caching-audit/store-v4-design.md) (`37c0a83`) has the
+design note (`sessions/2026-10-29-claude-caching-audit/store-v4-design.md`) (`37c0a83`) has the
 schema, keys, read and write paths, budget, tests and build order; in short:
 
 - **Tables:** the record tables carried over from store-v3 (listings, status, subtrees, data
@@ -178,13 +178,13 @@ design:
      with sample code (`helab.utils.hlb.read`), `helab cache dump FILE` and `helab cache export FILE|--folder
      FOLDER --to npz|mat|csv`; read only, no new dependency (`8627566`); the format page is
      [`docs/hlb-format.md`](../docs/hlb-format.md) (Q44.2).
-   - Review: checkpoint 3's C3-1–C3-6 fixed ([review](../.ai/sessions/2026-10-31-claude-caching-v2/review-checkpoint3.md)).
+   - Review: checkpoint 3's C3-1–C3-6 fixed (review (`sessions/2026-10-31-claude-caching-v2/review-checkpoint3.md`)).
      Follow-ups: A42.1, A42.2, A44.1 (export of stage 2's TXY layers), A44.2 (a Qt-free `helab cache`), all
      done in stage 2;
      on screen and in MATLAB: M44.1, M44.2.
 2. TXY layers per profile hash and the loading order above; identity by raw fingerprint +
    profile hash; every source mode disk cached. **Done behind the switch** (Tony's go 2026-11-02 with
-   Q45.1–Q45.11; landed `1cd586c`; design: the [stage 2 addendum](../.ai/sessions/2026-10-31-claude-caching-v2/design-stage2.md),
+   Q45.1–Q45.11; landed `1cd586c`; design: the stage 2 addendum (`sessions/2026-10-31-claude-caching-v2/design-stage2.md`),
    CoCo's answers S~1–S~5; mechanics: [cache-store](../.ai/architecture/cache-store.md#txy-layers-stage-2)).
    The switch stayed off through stages 3 and 4 and turned on with the switch-on's landing (`92f9d1a`, Q47.4);
    the row is kept one release. Steps:
@@ -202,17 +202,17 @@ design:
      `28d5844`);
    - [x] the integration check with the switch on (`a39a94d`).
    - Review: Assay's S2-1–S2-3, S3-1, S3-2, C2S2-1–C2S2-3 fixed, no open findings
-     ([checkpoint 1](../.ai/sessions/2026-10-31-claude-caching-v2/review-s2-checkpoint1.md),
-     [step 3](../.ai/sessions/2026-10-31-claude-caching-v2/review-s2-step3.md),
-     [checkpoint 2](../.ai/sessions/2026-10-31-claude-caching-v2/review-s2-checkpoint2.md)).
+     (checkpoint 1 (`sessions/2026-10-31-claude-caching-v2/review-s2-checkpoint1.md`),
+     step 3 (`sessions/2026-10-31-claude-caching-v2/review-s2-step3.md`),
+     checkpoint 2 (`sessions/2026-10-31-claude-caching-v2/review-s2-checkpoint2.md`)).
      Follow-ups: Q47.1 (decided: purge by age per kind plus everything, A47.4, done `5cbf1d4`), Q47.2
      (decided: A47.2 before the switch goes on, done `28d2112`), Q47.3 (decided as built, S4-4), A40.2 (done in
      stage 3), A47.1 (done in stage 3), A47.3 (done by Quick Fixes 9), A47.6 (done `9e8c576`); the A47
      checkpoint (A47.4, A47.2, A47.6, A47-1 `65f98d0`) landed `1d91897` after Assay's
-     [review](../.ai/sessions/2026-10-31-claude-caching-v2/review-a47.md); on screen and in the lab: M47.1, M47.2.
+     review (`sessions/2026-10-31-claude-caching-v2/review-a47.md`); on screen and in the lab: M47.1, M47.2.
 3. Convert on read: loads and Live convert from the raw layer, with A40.2 and A47.2 (before the switch
    goes on). **Done behind the switch** (Tony's go 2026-11-02 with S3-1–S3-6 as Q50.3–Q50.8; landed
-   `d4f28f3`; design: the [stage 3 note](../.ai/sessions/2026-10-31-claude-caching-v2/design-stage3.md), R~1
+   `d4f28f3`; design: the stage 3 note (`sessions/2026-10-31-claude-caching-v2/design-stage3.md`), R~1
    and R~2 yes; mechanics: [cache-store](../.ai/architecture/cache-store.md#convert-on-read-stage-3)).
    HeLab's TXY text output is unchanged: it keeps writing to the temp or cache folder as now, beside only per
    folder or on the command line, until Tony explicitly switches the default to **beside the raw d files**;
@@ -223,7 +223,7 @@ design:
    - [x] 3c: what users see: "converted when loaded" (S3-5) and "converted from raw" (S3-6) (`0cd133f`);
    - [x] 3d: the integration check with the switch on (`4e14535`).
    - Review: Assay's S3R-1 (a stalled read heartbeating) and S3R-2 (the count against the load) fixed in
-     `97c2554`, no open findings ([review](../.ai/sessions/2026-10-31-claude-caching-v2/review-s3.md)).
+     `97c2554`, no open findings (review (`sessions/2026-10-31-claude-caching-v2/review-s3.md`)).
      Open: Q50.1 (HeLab priority and MATLAB's TXY: option (a) built since, below), Q50.2 (Auto-convert keeps its
      label).
 4. The policy UI (per folder and global) and Make room's order. Stage 2 built a first version (Settings ›
@@ -246,7 +246,7 @@ design:
      couldn't be converted yet. (b), later if Tony wants it: HeLab's conversion over MATLAB's with a fallback
      to MATLAB's TXY.
    - Review: Assay's S4-1–S4-4, S4R-1, SR-1, SV-1, SQ-1 fixed, no open findings
-     ([review](../.ai/sessions/2026-10-31-claude-caching-v2/review-s4.md)). Q51.1 (every load lists
+     (review (`sessions/2026-10-31-claude-caching-v2/review-s4.md`)). Q51.1 (every load lists
      the folder once more for `raw_fill`, shares too): kept, Tony checks it with M47.2 (2026-11-03).
 
 **The switch-on and store-v3** (Tony, 2026-11-02; landed `92f9d1a` on 2026-11-03, before the PR at Tony's word, his
@@ -271,7 +271,7 @@ minutes".
 
 ## Open decisions
 
-In [DECISIONS_TODO](../.ai/DECISIONS_TODO.md):
+In `DECISIONS_TODO.md`:
 
 - Decided 2026-11-03 (Tony): Q50.1 (a) (HeLab priority converts on read only the shots MATLAB's TXY lacks; (b)
   only if asked later), Q50.2 (Auto-convert keeps its label), Q51.1 (a) (`raw_fill`'s extra listing kept for

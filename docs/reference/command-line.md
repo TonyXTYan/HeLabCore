@@ -100,7 +100,7 @@ helab convert --watch D:\data\run1 --output beside
 | Code | Meaning |
 |---|---|
 | 0 | Done, or stopped with Ctrl-C. |
-| 1 | With `--once`, the conversion failed; or you answered quit after a refused write beside the raw files. Without `--once`, a failed check is logged and the next one goes on. |
+| 1 | HeLab is being updated; with `--once`, the conversion failed; or you answered quit after a refused write beside the raw files. Without `--once`, a failed check is logged and the next one goes on. |
 | 2 | A usage error, a folder that doesn't exist, or a profile that can't be read. |
 
 ## helab cache

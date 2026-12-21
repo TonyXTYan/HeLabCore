@@ -42,7 +42,8 @@ Priority and completion: [overview](_readme.md).
   evidence never counts as a completed upload.
 - Required Python 3.13 tests/builds run on macOS, Windows and Ubuntu on every
   branch push and PR to `main`. Separate Python 3.11, 3.12 and 3.14 compatibility
-  matrices run only on PRs to `main` and remain non-blocking. The matrices share
+  matrices run only on PRs to `main`; their tests are required on PRs like 3.13's, their builds are
+  non-blocking, and the release gate needs neither. The matrices share
   reusable test/build workflows. On pushes, compatibility entries expand but their
   called jobs are disabled, recording explicit skips without starting runners.
   All matrices finish all configurations after a failure;
@@ -76,8 +77,8 @@ release triplet (`0.0.5`); separate `HeLabVersion`, `HeLabCommit` and `HeLabBuil
 plist fields retain full alpha/build identity (with `HeLabBranch`/`HeLabBuildRef`). There is no generated stamp in the
 source package, so a local build cannot leave a stale stamp used by later source runs.
 
-Validation evidence: [session notes](../.ai/sessions/2026-10-12-codex-app-versioning/notes.md).
-Native/Windows and live GitHub release checks: [MANUAL_TODO](../.ai/MANUAL_TODO.md).
+Validation evidence: session notes (`sessions/2026-10-12-codex-app-versioning/notes.md`).
+Native/Windows and live GitHub release checks: `MANUAL_TODO.md`.
 
 ## Historical investigation and alternatives
 
@@ -110,8 +111,8 @@ Consequences:
 - **Not every tag is a valid Python version.** PEP 440 has no `e` or `z` suffix, so
   `v0.0.2e` and `v0.0.1z` are invalid; CI skips them with `InvalidVersion`.
 - **Stray tags:** `v.0.0.1i`, `reverted-cicd`, `CI-CD-everything-passed`.
-- **Local and remote tags match** on all three remotes (`HeBECANU`, `TonyXTYan`,
-  `upstream`), but only through manual `git fetch --tags` / `git push --tags`.
+- **Local and remote tags matched** on all three remotes of the time, but only through manual
+  `git fetch --tags` / `git push --tags` (historical; HeLabCore is now the only release repository).
 
 ## Options
 
@@ -202,8 +203,8 @@ This matches what happened before: PR #4 (`dev` → `main`, v0.0.4a) was squash-
 **Hotfix on `main`** (like `ca45e22` after #4): bump the version in the same commit, so CI
 tags and releases it. Later dev branches start from `main` and include it.
 
-**Two repos:** the tag and release belong to the repo whose `main` received the merge. To have
-the tag in both, push it to the other remote (`git push HeBECANU v0.0.5a3`), or let CI mirror it.
+**Two repos (historical):** the tag and release belong to the repo whose `main` received the merge. While a
+second release repository was planned, the tag would have been pushed to it as well; HeLabCore is now the only one.
 
 ### Option A: version file plus build info
 

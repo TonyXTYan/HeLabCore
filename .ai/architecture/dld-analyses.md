@@ -3,8 +3,8 @@
 Reference detail for agents working in this area. It moved here verbatim from `AGENTS.md` on
 2026-10-28, when AGENTS.md was cut to rules and a map ([index](README.md)). AGENTS.md keeps the
 rules every task must follow; this file keeps the mechanics, names and behaviour. Keep it true:
-on Ground, update it in the same commit as the code; on a floor, propose the change in your handoff. Settled decisions and Tony's wording live in
-`.ai/memory/results/`; feature plans in `roadmaps/`.
+update it in the same commit as the code. Feature plans are in `roadmaps/`. Notes cited as
+`.ai/memory/…` or `sessions/…` were kept during development and are not in this repository.
 
 ## DLD analyses
 
@@ -36,4 +36,4 @@ on Ground, update it in the same commit as the code; on a floor, propose the cha
 
 ## Legacy MATLAB references
 
-**Legacy MATLAB references** (none is part of the Python package or needed to run HeLab): `legacy/tdc_autoconverter` is the one git submodule (`HeBECANU/tdc_autoconverter`), the lab's MATLAB TDC data auto-converter that turns raw `d*.txt` into `d_txy_forc*.txt`; the reference for a converter port is `tdc_auto_convert.m` and, in `lib/`, `dld_raw_to_txy_counts.m`, `dld_read_5channels_reconst_multi_imp.m` and `txy_importer.m`. The other two are cloned by hand at the commits the port was read from (README, "Legacy references"; gitignored since Q6.4, when a nested submodule of DLD_front_panel stopped Dependabot's scan). `legacy/Momentum_Bells_test` (`HeBECANU/Momentum_Bells_test`, branch `OneDrive-Yogesh`, commit `fdfcb6b`, ~400 MB) is the lab's MATLAB halo/momentum analysis, the reference for porting analyses such as `monitor_momentum.m` into plots. `legacy/DLD_front_panel` (`HeBECANU/DLD_front_panel`, branch `LaserMac-BECMachine-cloudstor`, commit `6c7352c`, ~40 MB checked out with its nested `Core_BEC_Analysis` submodules) is the lab's earlier MATLAB GUI for basic delay-line-detector data visualization and analysis; features to port: `roadmaps/dld-front-panel-port.md`.
+**Legacy MATLAB references** (none is part of the Python package or needed to run HeLab, and none is in this repository; the `legacy/…` paths below are where a developer clones them by hand): `legacy/tdc_autoconverter` (`HeBECANU/tdc_autoconverter`) is the lab's MATLAB TDC data auto-converter that turns raw `d*.txt` into `d_txy_forc*.txt`; the reference for a converter port is `tdc_auto_convert.m` and, in `lib/`, `dld_raw_to_txy_counts.m`, `dld_read_5channels_reconst_multi_imp.m` and `txy_importer.m`. The other two were cloned by hand at the commits the port was read from (gitignored since Q6.4, when a nested submodule of DLD_front_panel stopped Dependabot's scan). `legacy/Momentum_Bells_test` (`HeBECANU/Momentum_Bells_test`, branch `OneDrive-Yogesh`, commit `fdfcb6b`, ~400 MB) is the lab's MATLAB halo/momentum analysis, the reference for porting analyses such as `monitor_momentum.m` into plots. `legacy/DLD_front_panel` (`HeBECANU/DLD_front_panel`, branch `LaserMac-BECMachine-cloudstor`, commit `6c7352c`, ~40 MB checked out with its nested `Core_BEC_Analysis` submodules) is the lab's earlier MATLAB GUI for basic delay-line-detector data visualization and analysis; features to port: `roadmaps/dld-front-panel-port.md`.

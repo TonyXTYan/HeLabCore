@@ -24,7 +24,7 @@ User behaviour defaults may be overridden per folder and script. Saving changed
 parameters and caching results are separate toggles; a new folder/script starts
 from script parameter defaults. Each folder/script can retain run history with
 its own length and size limits. A workspace can hold multiple instances of one script,
-including pinned result panels. See [behaviour notes](../.ai/sessions/2026-10-14-codex-planning-for-future/analysis-behaviour.md).
+including pinned result panels. See behaviour notes (`sessions/2026-10-14-codex-planning-for-future/analysis-behaviour.md`).
 
 ## Stage 1 (done 2026-10-23, `agent/presets-reopen`, merge `c204d4b`)
 

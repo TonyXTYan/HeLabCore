@@ -1,6 +1,9 @@
 # Quick Scripts
 
-**Initial scope · 2026-12-20.** Start with A and B in Python. C remains an idea.
+**Status · 2026-12-21.** A and B are built in Python (`8e845e5`, #15): **Load File…**,
+**New Script… (function)** and **New Script… (class)** in the Scripts panel, and the
+`quickplot` decorator (`helab/scripts/quick.py`). C remains an idea. The plan below is
+kept as written on 2026-12-20.
 All three are independent of pack installation. See the [roadmap index](_readme.md).
 
 Today [Load Scripts…](../docs/how-to/write-a-script.md) imports the Python files
@@ -30,7 +33,7 @@ Offer a second template for an author who wants to compute one series without
 writing a class. One possible interface for discussion is shown below.
 
 ```python
-# Proposed API only
+# As proposed; the built signature is quickplot(title, *, xlabel, ylabel, group, analysis_id, version)
 @quickplot("Mean arrival time")
 def mean_time(shots):
     return [(shot.id, shot.t_seconds.mean() * 1000) for shot in shots]

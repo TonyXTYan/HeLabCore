@@ -4,7 +4,7 @@ Horizon: after the shared analysis/data boundaries. Added: 2026-10-14.
 Behaviour agreed with Tony; aggregation and file-selection rules are draft.
 Priority and completion: [overview](_readme.md).
 Detailed design and open cases:
-[planning notes](../.ai/sessions/2026-10-14-codex-planning-for-future/analysis-behaviour.md#qc-design-questions).
+planning notes (`sessions/2026-10-14-codex-planning-for-future/analysis-behaviour.md`).
 
 ## Purpose and scope
 
