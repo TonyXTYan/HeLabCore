@@ -92,13 +92,30 @@ within a shot, and shots are the samples for error bars and bootstrap. So:
     physical RAM (`REFUSE_RAM_SHARE`); the estimate is the TXY bytes on disk, about 1.45× the
     RAM they take, so it errs safe.
 
-  The rules: above the budget, a **warning** with the estimate, the budget and the options
-  (fewer shots, a larger budget, a streaming analysis), and the run can still start. Above a
-  **hard stop** the run can't start (its button greyed out, with the reason), because it would
-  swap onto the SSD and wear it; this is a fixed floor no setting, pack or "anyway" lifts.
-  **Open:** whether that hard stop is 30 % of physical RAM, matching today's load refusal, or
-  100 % as Tony first said. Streaming (`per_shot`, `chunked`) runs size their chunks to the
-  budget instead and never hit it.
+  The rules (Tony, 2026-12-21; question 1): a **warning** when the estimate reaches 50 % of the
+  RAM budget (`ESTIMATE_WARN_SHARE`, as today), with the estimate, the budget and the options
+  (fewer shots, a larger budget, a streaming analysis); the run can still start. A **hard
+  stop** when the estimate exceeds 75 % of physical RAM: the run can't start (its button
+  greyed out, with the reason), because it would swap onto the SSD and wear it. Streaming
+  (`per_shot`, `chunked`) runs size their chunks to the budget instead and never hit it.
+
+- **All RAM percentages become settings** in one group (Settings › Memory, Tony: "keep these
+  RAM percentages configurable"), each with bounds; a lab pack may preset them:
+
+  | Setting | Default | Bounds (Proposed) |
+  |---|---|---|
+  | RAM budget | 1/8 of RAM (today's default) | 1 GiB to 1/2 of RAM (today's) |
+  | Folder load asks above | 10 % of RAM, or the budget if lower | 1–50 % |
+  | Folder load refused above | 30 % of RAM | 10–75 %, and above "asks" |
+  | Cache and plots free memory from | 80 % of the budget | 50–95 % |
+  | Analysis warns from | 50 % of the budget | 10–100 % |
+  | Analysis hard stop above | 75 % of physical RAM | 25–90 % |
+
+  **Fixed floor:** no setting or pack can put a hard stop or a load refusal above 90 % of
+  physical RAM (Proposed), so a run is always refused before it would swap. The load refusal
+  (30 %) and the analysis stop (75 %) are separate settings: a load holds the dataset beside
+  every other plot and tab, while the analysis stop guards one run. **Open:** whether to
+  reconcile them into one value.
 
 **Proposed API** for a chunked analysis (beside `compute`, which stays for `in_memory`):
 
@@ -192,9 +209,9 @@ transport belongs to [network runners](network-runners-and-web.md) and result re
 
 ## Questions for Tony
 
-1. ~~Refuse or warn above the RAM budget?~~ **Answered (Tony, 2026-12-21):** warn above the
-   Settings budget; refuse (greyed out) above a hard stop, as a fixed floor. Still open: is
-   the hard stop 30 % of physical RAM (as loads today) or 100 %?
+1. ~~Refuse or warn above the RAM budget?~~ **Answered (Tony, 2026-12-21):** warn from 50 % of
+   the budget, hard stop above 75 % of physical RAM, every percentage a setting under a fixed
+   90 % floor. Still open: keep the load refusal (30 %) and the analysis stop (75 %) separate?
 2. ~~Which cross-shot normalisation?~~ **Deferred (Tony, 2026-12-21):** it will be worked
    out from the lab's MATLAB correlation code later; not a blocker for this design.
 3. Is a local spill of the run's arrays (about 0.6–0.8 × its TXY size, on the cache disk)
