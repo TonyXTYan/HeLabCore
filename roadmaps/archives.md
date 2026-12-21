@@ -70,7 +70,7 @@ originals is its own explicit action at the end ([Safety](#safety)).
 {
   "helab": "manifest", "version": 1,
   "run_id": "6b0f…",                     // UUID given when first indexed, kept by every copy
-  "content_id": "sha256:…",              // hash of the sorted (name, size, sha256) list
+  "content_id": "sha256:…",              // hash of the sorted (relative path, size, sha256) list
   "created_at": "2026-12-21T08:40:00Z",
   "made_by": {"helab_version": "0.0.11", "host_id": "<machine random id>"},
   "origin": {"root": "<root uuid>", "relative": "2026/12/run_042", "path_hint": "…"},
@@ -92,8 +92,9 @@ originals is its own explicit action at the end ([Safety](#safety)).
   layer reports each member's size and mtime from the manifest, so an archived run has the
   same fingerprints as the folder it came from, its cached data stays valid and its shot
   times stay exact. Extracting restores mtimes from the manifest (`os.utime`).
-- **content_id** says two copies hold the same bytes, wherever they are; **run_id** says
-  they descend from one indexing.
+- **content_id** says two copies hold the same bytes, wherever they are and whatever holds
+  them: a folder, a zip or a 7z of one run share it, since it ignores the container, its
+  compression and its timestamps. **run_id** says copies descend from one indexing.
 - **Where it lives.** Inside the archive as its first member, stored uncompressed (cheap to
   read without inflating anything), and as a sidecar `run_042.helab-manifest.json` next to
   the archive so a catalogue can be rebuilt without opening archives. **Proposed:** not
@@ -306,6 +307,24 @@ in the onedir build are the usual compatible arrangement (inferred, not legal ad
 - **Errors** (CRC mismatch, truncated archive, missing tool) show on the folder's line like a
   failed check, with the member named; the copy is marked bad in the catalogue.
 
+## 7 · Cloud copies (future direction, not planned)
+
+Tony (2026-12-21, voice call): once a run is packed, push it to the cloud, linked so nothing
+is duplicated and so it is provably the same data.
+
+- **A cold, offsite tier** beside the archive drives, never the place HeLab reads from day to
+  day. Candidates: a private Hugging Face dataset (CI already reads its test data from one),
+  and Zenodo for published runs, which gives each a DOI.
+- **Same identity everywhere.** The catalogue maps each `content_id` to all its copies: drive
+  copies as root UUID plus relative path, cloud copies as a URL. An upload is skipped when
+  that `content_id` already exists there.
+- **Proof of sameness.** Any copy, local or cloud, is checked by re-hashing its files against
+  the manifest, never by trusting its name or size. Per-file (so per-shot) hashes also show
+  partial matches: which shots two copies share, and which differ.
+- **Open:** storage quota and cost on each service, the lab's upload bandwidth (a 50 GB run at
+  100 Mbit/s up takes about an hour, inferred), and ANU's rules for unpublished data on
+  third-party hosts.
+
 ## The Live block
 
 **Tony's rule (2026-12-21): packing and moving a folder Live is following is refused, not
@@ -395,3 +414,5 @@ progress: cancel it first"). The message on refusal says which check failed and 
    last file change right?
 5. Optional dependencies: bundle `py7zr` and `pycdlib` (LGPL-2.1) in the frozen app, and
    support rar, which needs an `unrar` tool installed on each PC?
+6. Cloud copies, later: which service, what quota and cost, and do ANU's data rules allow
+   unpublished runs on a third-party host?
