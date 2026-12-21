@@ -32,7 +32,7 @@ from helab.utils.settings_defaults import (
     LIVE_LAUNCH_FOLDERS_SETTING,
 )
 from helab.utils.settings_store import app_settings
-from helab.views import live_launch
+from helab.views import explorer_live, live_launch
 from helab.views.FolderDetailsPanel import FolderDetailsPanel
 from helab.views.FolderExplorer import FolderExplorer
 from helab.views.explorer_live import ARM_AUTO_CONVERT, no_hits_text as live_no_hits, set_low_hits_threshold
@@ -221,9 +221,22 @@ def test_a_raw_file_arriving_during_live_is_converted_once_written_not_before(
     explorer.close_cleanup()
 
 
-@pytest.mark.parametrize("interval", [0.02, 0.0])
+class CoarseClock:
+    """``time`` with Windows' monotonic clock before Python 3.13 (GetTickCount64: 15.625 ms steps)."""
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(time, name)
+
+    @staticmethod
+    def monotonic() -> float:
+        return time.monotonic() // 0.015625 * 0.015625
+
+
+@pytest.mark.parametrize(("interval", "coarse"), [(0.02, False), (0.0, False), (0.02, True)],
+                         ids=["0.02", "0.0", "0.02-coarse-clock"])
 def test_a_converted_shot_asks_for_lives_next_check(
-    qtbot: QtBot, service: IOService, tmp_path: Path, interval: float,
+    qtbot: QtBot, service: IOService, tmp_path: Path, interval: float, coarse: bool,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """After a conversion writes a shot, Live's next check starts at once (it reads HeLab's TXY): the
     check running beside the conversion ends, then the next one comes without the wait.
@@ -231,6 +244,8 @@ def test_a_converted_shot_asks_for_lives_next_check(
     ``interval`` 0: every tick finds the conversion's interval over, as a slow machine's late ticks do
     (CI 41158349537, macOS: a RERUN). A tick then queues a conversion with the check ``cycle`` answers,
     so one is already queued, with no check out, before the next tick sends one."""
+    if coarse:
+        monkeypatch.setattr(explorer_live, "time", CoarseClock())
     explorer, path = watching_raw_folder(qtbot, tmp_path)
     cache = explorer.model.cache
     cache.live_interval = interval
@@ -239,6 +254,14 @@ def test_a_converted_shot_asks_for_lives_next_check(
     cycle(qtbot, explorer, path, tmp_path)  # (Records.)
     write_raw(Path(path), 1, raw_bytes(10_000))
     cycle(qtbot, explorer, path, tmp_path)  # (Seen once.)
+    # A tick may come before the clock shows the conversion's interval over (Windows' 15.6 ms monotonic
+    # clock before Python 3.13: CI 50745150631): its check then goes alone, and the conversion comes with
+    # the next tick, once that check is answered.
+    for _ in range(3):
+        qtbot.waitUntil(lambda: ("convert", path) in cache.jobs or job_of(cache, path) is not None)
+        if ("convert", path) in cache.jobs:
+            break
+        check(cache, path, tmp_path)
     qtbot.waitUntil(lambda: ("convert", path) in cache.jobs and session.request == "check")
     assert not session.check_soon
     assert [event["shot"] for event in of(run_convert(cache, path), "shot_converted")] == [1]

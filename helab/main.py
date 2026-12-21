@@ -356,6 +356,8 @@ def main() -> None:
         QTimer.singleShot(0, lambda: QMessageBox.information(main_window, "Disk cache", moved))
 
     code = app.exec()
+    from helab.analysis.runner import stop_external_runner
+    stop_external_runner()
     quit_watch.exit_soon(code)  # Never left running without windows (helab/views/quit_watch.py).
     # And where its thread can't run (a teardown stuck in Python's last collection): ended from C (GT-2).
     crash_file.exit_after(quit_watch.GRACE + quit_watch.NOTE_SECONDS + 2.0)

@@ -1374,9 +1374,10 @@ class HelabMainWindow(QMainWindow):
                 if not explorer.closed]
 
     def _activity_runners(self) -> list[Any]:
-        from helab.analysis.runner import get_analysis_runner
-        return list(dict.fromkeys([get_analysis_runner(), *(instance.runner for instance in
-                                                            self.panel_right_bottom_script_selector.instances())]))
+        from helab.analysis.runner import get_analysis_runner, get_external_runner
+        runners = [get_analysis_runner(), get_external_runner()]
+        runners.extend(instance.runner for instance in self.panel_right_bottom_script_selector.instances())
+        return list(dict.fromkeys(runners))
 
     def log_memory(self) -> str:
         """While Live is on: one log line of the process's RSS, the RAM budget's use, the results kept, the

@@ -36,6 +36,7 @@ from helab.utils.settings_store import app_settings
 from helab.views.ElidedLabel import ElidedLabel
 from helab.views.gaps import LABEL_GAP
 from helab.views.plots.dock import AnalysisDock, DockTabCloser
+from helab.views.plots.external import ExternalScriptDialog
 from helab.views.plots.instance import AnalysisInstance, LinkedAnalysisInstance
 if TYPE_CHECKING:
     from helab.views.plots.arrangement import FolderWait
@@ -521,7 +522,7 @@ class TreePanelWidget(QWidget):
 
         # Add script directory button; its menu: the remembered folders and auto-reload.
         self.load_dir_button = identify(QToolButton(), "load_scripts", "Load Scripts...",
-                                        "Choose a folder, or use the arrow to load or create a single Python file")
+                                        "Choose a folder, or use the arrow to load or create a Python, MATLAB or Wolfram script")
         self.load_dir_button.setText("Load Scripts...")
         self.load_dir_button.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
         self.load_dir_button.clicked.connect(self._on_load_directory)
@@ -641,17 +642,18 @@ class TreePanelWidget(QWidget):
             self.group_selector.setCurrentIndex(0)
 
     def _choose_script(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "Load a Python script", "", "Python files (*.py)")
+        path, _ = QFileDialog.getOpenFileName(self, "Load a script", "",
+                                              "Scripts (*.py *.m *.wls);;Python (*.py);;MATLAB (*.m);;Wolfram (*.wls)")
         if path:
             self.add_file(path)
 
-    def _new_script(self, source: str) -> None:
-        path, _ = QFileDialog.getSaveFileName(self, "Create a Python script", "mean_time.py",
-                                              "Python files (*.py)", options=QFileDialog.Option.DontConfirmOverwrite)
+    def _new_script(self, source: str, suffix: str = ".py") -> None:
+        path, _ = QFileDialog.getSaveFileName(self, "Create a script", "mean_time" + suffix,
+                                              f"Scripts (*{suffix})", options=QFileDialog.Option.DontConfirmOverwrite)
         if not path:
             return
-        if not path.endswith(".py"):
-            path += ".py"
+        if not path.endswith(suffix):
+            path += suffix
         try:
             with open(path, "x", encoding="utf-8") as handle:
                 handle.write(source)
@@ -677,9 +679,17 @@ class TreePanelWidget(QWidget):
         """Trust individual files for this session. A folder remains one reload unit for shared helpers.
         ``from_template``: a file New Script… just wrote from HeLab's own template, loaded without the
         trust question (its code is HeLab's)."""
+        if Path(path).suffix.lower() in (".m", ".wls"):
+            if on_network(path):
+                QMessageBox.warning(self, "Local scripts only", "Save a local copy of this script before running it.")
+                return
+            current = self.workspace.current_dataset_view if self.workspace else lambda: None
+            dialog = ExternalScriptDialog(Path(path), current, self)
+            dialog.show()
+            return
         folder, name = os.path.split(ScriptsManager.normal(path))
         if not name.endswith(".py"):
-            QMessageBox.warning(self, "Load a script", "Choose a Python file ending in .py.")
+            QMessageBox.warning(self, "Load a script", "Choose a .py, .m or .wls file.")
             return
         manager = self.script_manager
         folder = next((f for f in self._remembered if os.path.normcase(f) == os.path.normcase(folder)), folder)
@@ -972,6 +982,8 @@ class TreePanelWidget(QWidget):
             ("Load File…", "load_script_file", self._choose_script),
             ("New Script… (function)", "new_script_function", lambda: self._new_script(templates.FUNCTION)),
             ("New Script… (class)", "new_script_class", lambda: self._new_script(templates.CLASS)),
+            ("New MATLAB Script…", "new_script_matlab", lambda: self._new_script(templates.MATLAB, ".m")),
+            ("New Wolfram Script…", "new_script_wolfram", lambda: self._new_script(templates.WOLFRAM, ".wls")),
         ):
             action = QAction(label, menu)
             action.setObjectName(key)

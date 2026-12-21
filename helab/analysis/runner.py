@@ -115,3 +115,20 @@ def get_analysis_runner() -> AnalysisRunner:
     if _runner is None:
         _runner = AnalysisRunner()
     return _runner
+
+
+_external: AnalysisRunner | None = None
+
+
+def get_external_runner() -> AnalysisRunner:
+    """One separate queue so starting a runtime never queues Python plots behind it."""
+    global _external
+    if _external is None:
+        _external = AnalysisRunner(RamResults(limit=4))
+    return _external
+
+
+def stop_external_runner() -> None:
+    """After the Qt event loop, cancel and reap any remaining external command."""
+    if _external is not None:
+        _external.stop()

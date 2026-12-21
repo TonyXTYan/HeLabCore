@@ -11,8 +11,8 @@ workflow has been chosen. The numbering groups related questions. Scope, names,
 order and release plans remain open.
 
 [Quick Scripts](../quick-scripts.md) will work with or without a project. The initial
-plan covers single Python files and a lightweight function interface. Support for
-[other languages](../analysis-job-runner.md#candidate-language-adapters) is a separate proposal.
+plan covers single Python files and a lightweight function interface. The [MATLAB and Wolfram trial](../analysis-job-runner.md#candidate-language-adapters)
+is independent of packs.
 
 ## What works now
 

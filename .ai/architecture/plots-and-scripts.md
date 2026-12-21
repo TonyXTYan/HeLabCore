@@ -8,6 +8,15 @@ on Ground, update it in the same commit as the code; on a floor, propose the cha
 
 ## Script system
 
+`ExternalScriptDialog` handles individual MATLAB and Wolfram scripts only.
+Each explicit Run captures the current tab, shot range and local source bytes.
+`ExternalAnalysis` exports, launches, validates and cleans up on a separate
+single-worker `AnalysisRunner` so runtime startup cannot delay Python plots.
+Job IDs have an external prefix in Activity. Cancel and close signal the worker,
+and shutdown stops it after the Qt loop. No folder discovery, Live, disk reuse
+or automatic reopen. The optional integration test runs both installed tools
+with `HELAB_TEST_EXTERNAL_RUNTIMES=1 pytest tests/test_external_scripts.py`.
+
 Quick Scripts use the folder reload pipeline with a session-only selection of
 entry points per directory (`ScriptsManager.select_files`). A probe captures
 those names when queued. The GUI loader, watcher and probe read the same set.

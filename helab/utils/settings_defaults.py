@@ -68,6 +68,9 @@ OPEN_PLOTS_SETTING = "open_plots"
 # a script is saved (helab/views/plots/script_tree.py).
 SCRIPT_FOLDERS_SETTING = "script_folders"
 SCRIPT_AUTO_RELOAD_SETTING = "script_auto_reload"
+MATLAB_PATH = "matlab_executable"
+WOLFRAM_PATH = "wolframscript_executable"
+EXTERNAL_TIME_LIMIT = "external_script_time_limit_seconds"
 # The main window's folder and settings panels' widths, the plots taking the rest (Q33.2).
 MAIN_SPLIT_SETTING = "main_window_split"
 # The Activity window's size (Q62.1; helab/views/ActivityWindow.py).
@@ -179,6 +182,11 @@ SETTINGS: tuple[Setting, ...] = (
             "The script folders added with Load Scripts… (the Scripts panel), as a JSON list of paths, loaded again "
             "at start; removed only with Remove from the list in Load Scripts…'s menu. A folder that isn't there "
             "stays listed with \"folder not found\". Unset: none."),
+    Setting(MATLAB_PATH, str, "", "Local MATLAB executable for manual runs. Empty selects automatic detection."),
+    Setting(WOLFRAM_PATH, str, "", "Local wolframscript executable. Empty selects automatic detection."),
+    Setting(EXTERNAL_TIME_LIMIT, int, 600,
+            "The time limit of one MATLAB or Wolfram script run, in seconds (30 s to 24 h; the run window's "
+            "Time limit, saved after a completed run). MATLAB alone can take 10–30 s to start."),
     Setting(SCRIPT_AUTO_RELOAD_SETTING, bool, False,
             "Reload a script folder when one of its scripts or helper modules is saved (Load Scripts…'s menu, "
             "\"Reload when a script is saved\"); off: only the Reload button does. Watches the script folders only, "

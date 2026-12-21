@@ -21,7 +21,7 @@ How to use it:
 - 2026-12-20 · [Standalone use and optional lab, project and paper packs](lab-packs/README.md)
   — 2, 4 and 6 in progress. Draft 3 uses one optional project per tab. 5 and 7 remain drafts.
 - 2026-12-20 · [Other analysis languages](analysis-job-runner.md#candidate-language-adapters)
-  — explore MATLAB, Wolfram Language and Julia through the shared runner. No runtime chosen yet.
+  — manual MATLAB and Wolfram Language trial in progress. Julia and other adapters remain drafts.
 
 ## Historical planning for v0.0.9
 
