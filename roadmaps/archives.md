@@ -370,8 +370,9 @@ progress: cancel it first"). The message on refusal says which check failed and 
   - the Live block passes.
   The dialog lists the folder, file count and bytes, and where the verified copies are; the
   user types the folder's name to confirm. **It renames, it doesn't delete** (Tony,
-  2026-12-21; question 3): `run_042` becomes `run_042.helab-deletable`, on local disks and
-  shares alike, in one rename on the same disk. HeLab stops showing it as a run (a
+  2026-12-21; question 3): `run_042` becomes `run_042 (deletable)` (Tony's wording: append
+  "(deletable)" to the name), on local disks and shares alike, in one rename on the same disk.
+  If that name is taken, HeLab stops and says so; it never overwrites. HeLab stops showing it as a run (a
   "deletable" badge, no loads or scans), and the catalogue records it. Deleting it is a later,
   separate step: a **Delete deletable folders…** list with its own typed confirmation, which
   re-checks the two verified copies first, or the user's own file manager. Nothing is ever
@@ -436,7 +437,7 @@ progress: cancel it first"). The message on refusal says which check failed and 
    sample of shots against the manifest and the cache, then uses the cache, with no prompt.
 3. ~~Removing originals: rename or delete, and how many copies first?~~ **Answered (Tony,
    2026-12-21):** two verified copies first, then rename the folder to mark it deletable
-   (`run_042.helab-deletable`); deletion happens later, separately.
+   (`run_042 (deletable)`); deletion happens later, separately.
 4. The quiet time before packing a folder from the acquisition PC: is 10 minutes since the
    last file change right?
 5. Optional dependencies: bundle `py7zr` and `pycdlib` (LGPL-2.1) in the frozen app, and
