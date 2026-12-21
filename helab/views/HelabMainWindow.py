@@ -2134,6 +2134,7 @@ class HelabMainWindow(QMainWindow):
         self.offline_button.setVisible(offline)
         self._update_live_action()
         self._update_folder_status_action()
+        self._update_folder_details()  # (The example's hint buttons show only while online.)
 
     def _update_roots_button(self) -> None:
         count = len(get_folder_cache(get_io_service()).root_duplicates)
