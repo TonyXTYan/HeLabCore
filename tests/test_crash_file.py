@@ -400,6 +400,11 @@ HELD_FILE_CHILD = r"""
 import logging, os, sys, time
 sys.path.insert(0, sys.argv[1])
 from helab.utils import console_tee
+# Room for every line as a chunk of its own: a pump that keeps up with the logging reads each line alone, and
+# past FILE_CHUNKS (1024) chunks held, the rest is lost by design (CI 50764606933, Ubuntu 3.14: 1734 lines kept,
+# "26,600 bytes of output lost"); a slower pump reads many lines at once. This test is about the pump never
+# waiting on the file; ``test_what_the_files_writer_couldnt_hold_is_noted_where_it_was`` covers the loss.
+console_tee.FILE_CHUNKS = 4096
 report = os.fdopen(os.dup(1), "w", buffering=1)
 tee = console_tee.ConsoleTee(os.path.join(sys.argv[2], "console-held.txt"))
 real_write, held = tee.write, [False]

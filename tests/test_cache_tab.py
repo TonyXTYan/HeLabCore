@@ -387,9 +387,29 @@ def test_a_lowered_budget_is_checked_against_what_is_cached_by_then(
         service.shutdown()
 
 
+class CoarseWallClock:
+    """``time`` with Windows' wall clock before Python 3.13 (``GetSystemTimeAsFileTime``: 15.625 ms steps)."""
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(time, name)
+
+    @staticmethod
+    def time() -> float:
+        return time.time() // 0.015625 * 0.015625
+
+
+@pytest.mark.parametrize("coarse", [False, True], ids=["clock", "coarse-clock"])
 def test_a_budget_job_that_fails_may_have_recorded_it_so_the_budget_in_effect_is_sent_again(
-    qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+    qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, coarse: bool,
 ) -> None:
+    """The budget in effect is set again with a later time than the failed change's (which the store may
+    have recorded), so the store takes it back, even on a clock that hasn't moved since (CI 50764606933:
+    Windows, Python 3.12, the two times were equal)."""
+    if coarse:
+        from helab.utils import folder_cache, order_clock
+        from helab.views import CacheTab as CacheTab_module
+        for module in (folder_cache, order_clock, CacheTab_module):
+            monkeypatch.setattr(module, "time", CoarseWallClock())
     service, cache = frozen_cache(monkeypatch)
     monkeypatch.setattr("helab.utils.folder_cache._disk_budget", 8 * GB)
     monkeypatch.setattr("helab.utils.folder_cache._disk_budget_set_at", 0.0)

@@ -26,7 +26,8 @@ from helab.views import explorer_live
 from helab.views.FolderExplorer import FolderExplorer
 from test_convert_helab import raw_bytes
 from test_live import deliver, job_of, producer, service  # noqa: F401
-from test_live_convert import check, cycle, of, one_worker, run_convert, watching_raw_folder, write_raw  # noqa: F401
+from test_live_convert import (  # noqa: F401
+    CoarseClock, check, cycle, of, one_worker, run_convert, watching_raw_folder, write_raw)
 
 
 def control_timer_active(explorer: FolderExplorer) -> bool:
@@ -57,13 +58,17 @@ def run_check(cache: FolderCache, path: str, tmp_path: Path) -> tuple[IORequest,
     return request, sent
 
 
+@pytest.mark.parametrize("coarse", [False, True], ids=["clock", "coarse-clock"])
 @pytest.mark.parametrize("converted", ["during the check", "after its answer"])
 def test_a_check_started_between_an_answer_and_its_done_is_its_own(
-        qtbot: QtBot, service: IOService, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, converted: str) -> None:
+        qtbot: QtBot, service: IOService, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, converted: str,
+        coarse: bool) -> None:
     """The lab's stall: a conversion writes shot 1 while a Live check runs (``check_soon``), or just after it
     answered; that check answers ``live_unchanged`` (it listed the folder before the TXY was renamed in), and its
     ``done`` comes a drain later. The check Live starts at once must reach a helper, and read shot 1."""
     monkeypatch.setattr(convert, "DAMAGED_SECONDS", 1e9)
+    if coarse:
+        monkeypatch.setattr(explorer_live, "time", CoarseClock())
     explorer, path = watching_raw_folder(qtbot, tmp_path)
     cache = explorer.model.cache
     session = explorer.live
@@ -71,6 +76,15 @@ def test_a_check_started_between_an_answer_and_its_done_is_its_own(
     cycle(qtbot, explorer, path, tmp_path)  # (Records.)
     write_raw(Path(path), 1, raw_bytes(10_000))
     cycle(qtbot, explorer, path, tmp_path)  # (Seen once.)
+    # A tick may come before the clock shows the conversion's interval over (Windows' 15.6 ms monotonic
+    # clock before Python 3.13: CI 50764606933): its check then goes alone, and the conversion comes with
+    # the next tick, once that check is answered (as in test_live_convert). Answered as the lab's would be,
+    # without converting on read: ``check`` would read shot 1 here, and the conversion below find it read.
+    for _ in range(3):
+        qtbot.waitUntil(lambda: ("convert", path) in cache.jobs or job_of(cache, path) is not None)
+        if ("convert", path) in cache.jobs:
+            break
+        deliver(cache, *run_check(cache, path, tmp_path))
     qtbot.waitUntil(lambda: ("convert", path) in cache.jobs and session.request == "check")
     cache.live_interval = 30.0  # Long: only the converted shot asks for a check soon.
 
