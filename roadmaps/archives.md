@@ -189,7 +189,8 @@ never a rename across drives.
    macOS, unbuffered reads on Windows, `posix_fadvise(DONTNEED)` on Linux), and offer
    **Verify again later** from the catalogue, which a scheduled drive check also does.
 6. Record the new copy in the [catalogue](#5--the-multi-drive-catalogue).
-7. Only then offer **Remove originals…** ([Safety](#safety)).
+7. Only then offer **Remove originals…**, which renames the source to mark it deletable
+   ([Safety](#safety)).
 
 Throughput is limited by the slower drive or the network; the task shows the rate and
 yields to foreground work like other background I/O (pausable, one transfer at a time by
@@ -368,9 +369,13 @@ progress: cancel it first"). The message on refusal says which check failed and 
     moment; any difference refuses);
   - the Live block passes.
   The dialog lists the folder, file count and bytes, and where the verified copies are; the
-  user types the folder's name to confirm. On local disks the folder goes to the Trash or
-  Recycle Bin; on shares, which have none, **Open** (rename to `run_042.helab-removed` and
-  delete later, or delete after the typed confirmation).
+  user types the folder's name to confirm. **It renames, it doesn't delete** (Tony,
+  2026-12-21; question 3): `run_042` becomes `run_042.helab-deletable`, on local disks and
+  shares alike, in one rename on the same disk. HeLab stops showing it as a run (a
+  "deletable" badge, no loads or scans), and the catalogue records it. Deleting it is a later,
+  separate step: a **Delete deletable folders…** list with its own typed confirmation, which
+  re-checks the two verified copies first, or the user's own file manager. Nothing is ever
+  deleted on a schedule.
 - **No overwrites.** Every write is exclusive create into a staging name
   (`.<name>.helab-moving`, as cache moves use) and a rename after verification. Cancel and
   recovery remove only staging that carries this task's own `.helab-move-<id>` marker.
@@ -429,9 +434,9 @@ progress: cancel it first"). The message on refusal says which check failed and 
 2. ~~Should an archived run share its original's cached data automatically?~~
    **Answered (Tony, 2026-12-21):** yes. A zip is treated like a folder: HeLab spot-checks a
    sample of shots against the manifest and the cache, then uses the cache, with no prompt.
-3. Removing originals on a share (no Trash): rename now and delete later, or delete after the
-   typed confirmation? (**Answered in part**, Tony, 2026-12-21: removal needs two verified
-   copies first.)
+3. ~~Removing originals: rename or delete, and how many copies first?~~ **Answered (Tony,
+   2026-12-21):** two verified copies first, then rename the folder to mark it deletable
+   (`run_042.helab-deletable`); deletion happens later, separately.
 4. The quiet time before packing a folder from the acquisition PC: is 10 minutes since the
    last file change right?
 5. Optional dependencies: bundle `py7zr` and `pycdlib` (LGPL-2.1) in the frozen app, and
