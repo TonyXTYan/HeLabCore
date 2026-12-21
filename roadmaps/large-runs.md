@@ -135,6 +135,30 @@ count toward it; the shot store evicts resident shots least recently used first,
 existing eviction applies. A streaming run sizes its chunks to a share of the budget
 (**Proposed:** an eighth), so two streaming plots and the GUI fit beside each other.
 
+## Future direction: precomputed intermediates (brainstorm, not planned)
+
+Tony (2026-12-21, voice call): the converter PC could run simple analyses right after
+conversion, so other machines fetch results over the network instead of reading every TXY,
+and those analyses should stay generic enough for other people's settings, for example
+cropping. No current script needs distributed computing, so this is direction only; the
+transport belongs to [network runners](network-runners-and-web.md) and result reuse to
+[result caching](result-caching.md).
+
+- **Settings-agnostic intermediates.** Precompute fine-binned, uncropped histograms (1D in
+  t, x, y and a summed 3D histogram per run, plus per-shot counts and 1D marginals) as
+  sufficient statistics. A later crop or rebin is then a slice and a sum, with no TXY read.
+  It is exact when crop edges and new bins fall on the fine bin edges; otherwise HeLab falls
+  back to the events.
+- **Size bound (Inferred).** A 512³ float32 histogram is 512 MB, so 3D stays per run, never
+  per shot; per-shot statistics (bootstrap, shot-to-shot noise) use the per-shot 1D parts.
+- **Where it stops working.** Pair correlations aren't recoverable from single-particle
+  histograms. A fine pair-difference histogram can be precomputed, but a crop on where
+  particles sit (a halo selection) changes which pairs count, so those analyses still need
+  events.
+- **Never in the way.** Run at low priority on the converter PC, behind conversion and Live,
+  and key each result by its inputs' hash, the script's version and its settings, as
+  results are keyed today.
+
 ## Staged plan (each stage needs Tony's go)
 
 1. Measure on one large run: TXY bytes, RAM after load, time to load from folder, `.npy`
