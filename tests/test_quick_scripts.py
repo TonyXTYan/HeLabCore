@@ -40,7 +40,8 @@ def test_template_and_probe(key: str, source: str, qtbot: QtBot, tmp_path: Path,
     path = tmp_path / "my analysis.py"
     panel = TreePanelWidget()
     qtbot.addWidget(panel)
-    trust(monkeypatch)
+    # HeLab's own template, just written: loaded without asking to trust it.
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: pytest.fail("asked to trust HeLab's template"))
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: (str(path), ""))
     launched: list[str] = []
     def launch(program: str, args: list[str]) -> bool:
@@ -147,3 +148,41 @@ def test_pending_probe_keeps_selection_after_removal(qtbot: QtBot, tmp_path: Pat
     panel.remove_folder(str(tmp_path))
     item, = panel._probes._queue
     assert item.selected == ("one.py",)
+
+
+def test_a_refused_file_is_refused_before_the_trust_question(qtbot: QtBot, tmp_path: Path,
+                                                            monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(script_tree, "PROBING", False)
+    panel = TreePanelWidget()
+    qtbot.addWidget(panel)
+    (tmp_path / "one.py").write_text(templates.FUNCTION)
+    panel.add_folder(str(tmp_path))
+    told: list[str] = []
+    monkeypatch.setattr(QMessageBox, "information", lambda parent, title, text: told.append(title))
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: pytest.fail("asked before refusing"))
+    panel.add_file(str(tmp_path / "one.py"))
+    assert told == ["Folder already listed"]
+    panel.remove_folder(str(tmp_path))
+
+
+def test_a_quick_plot_updates_in_place_and_keeps_the_view(qtbot: QtBot) -> None:
+    view = build_view(dataset())
+
+    @quickplot("Position")
+    def positions(shots: tuple[Shot, ...]) -> list[tuple[float, float]]:
+        return [(s.id, float(s.x_metres.mean())) for s in shots]
+
+    script = positions()
+    context = AnalysisContext("plot", "Plot", view, {}, script.get_metadata().identity())
+    first = AnalysisResult.of(context, "completed", script.compute("Plot", context))
+    pane = script.render(first)
+    qtbot.addWidget(pane)
+    assert isinstance(pane, pg.PlotWidget)
+    pane.getViewBox().setXRange(-5, 5, 0)
+    newer = AnalysisResult.of(context, "completed", np.array([[1.0, 3.0], [2.0, 4.0], [3.0, 5.0]]))
+    assert script.update(pane, newer)
+    curve, = pane.listDataItems()
+    np.testing.assert_array_equal(curve.getData()[1], [3, 4, 5])
+    np.testing.assert_allclose(pane.getViewBox().viewRange()[0], [-5, 5])
+    empty = AnalysisResult.of(context, "completed", np.empty((0, 2)))
+    assert not script.update(pane, empty)  # (Drawn anew: the empty-plot message.)

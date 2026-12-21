@@ -671,24 +671,19 @@ class TreePanelWidget(QWidget):
                          ("gnome-text-editor", "kate", "gedit", "mousepad", "xed"))
         if not opened:
             QMessageBox.information(self, "Script saved", f"Open this file in a text editor to edit it:\n{path}")
-        self.add_file(path)
+        self.add_file(path, from_template=True)
 
-    def add_file(self, path: str) -> None:
-        """Trust individual files for this session. A folder remains one reload unit for shared helpers."""
+    def add_file(self, path: str, *, from_template: bool = False) -> None:
+        """Trust individual files for this session. A folder remains one reload unit for shared helpers.
+        ``from_template``: a file New Script… just wrote from HeLab's own template, loaded without the
+        trust question (its code is HeLab's)."""
         folder, name = os.path.split(ScriptsManager.normal(path))
         if not name.endswith(".py"):
             QMessageBox.warning(self, "Load a script", "Choose a Python file ending in .py.")
             return
-        answer = QMessageBox.question(
-            self, "Trust this Python script?",
-            f"{path}\n\nLoading runs Python code, including imports, during the check and again in HeLab. "
-            "Only load code you trust. Reload on save also runs future edits when enabled. "
-            "Load for this session?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.Cancel)
-        if answer != QMessageBox.StandardButton.Yes:
-            return
         manager = self.script_manager
         folder = next((f for f in self._remembered if os.path.normcase(f) == os.path.normcase(folder)), folder)
+        # Refusals first: never ask to trust a file only to turn it away.
         if folder in self._round:
             QMessageBox.information(self, "Checking scripts", "Try again after this folder finishes loading.")
             return
@@ -697,6 +692,15 @@ class TreePanelWidget(QWidget):
             QMessageBox.information(self, "Folder already listed",
                                     "The whole folder is listed. Remove it from the list before loading one file.")
             return
+        if not from_template:
+            answer = QMessageBox.question(
+                self, "Trust this Python script?",
+                f"{path}\n\nLoading runs Python code, including imports, during the check and again in HeLab. "
+                "Only load code you trust. Reload on save also runs future edits when enabled. "
+                "Load for this session?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.Cancel)
+            if answer != QMessageBox.StandardButton.Yes:
+                return
         if not any(os.path.normcase(n) == os.path.normcase(name) for n in selected):
             manager.select_files(folder, (*selected, name))
         if not selected:
