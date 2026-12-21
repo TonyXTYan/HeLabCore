@@ -19,6 +19,7 @@ from helab.utils.constants import AUTO_SCAN_VISIBLE_SETTING, SIMULTANEOUS_IO_SET
 from helab.utils.folder_cache import FolderCache, get_folder_cache, store_options
 from helab.utils.io_service import IORequest, IOService
 from helab.utils.settings_store import app_settings
+from helab.views import FolderExplorer as FolderExplorer_module
 from helab.views.FolderExplorer import FolderExplorer
 from helab.views.FolderTabWidget import FolderTabWidget
 from helab.views.HelabMainWindow import HelabMainWindow
@@ -654,19 +655,35 @@ def test_queue_mode_keeps_queued_loads_in_the_foreground(
     finish(explorer, service)
 
 
+class CoarseClock:
+    """``time`` with Windows' monotonic clock before Python 3.13 (GetTickCount64: 15.625 ms steps)."""
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(time, name)
+
+    @staticmethod
+    def monotonic() -> float:
+        return time.monotonic() // 0.015625 * 0.015625
+
+
+@pytest.mark.parametrize("coarse", [False, True], ids=["clock", "coarse-clock"])
 def test_an_automatic_load_waits_for_the_selection_to_settle_only_while_loads_are_busy(
-    qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+    qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, coarse: bool,
 ) -> None:
     """Finish mode: an isolated selection loads at once; while loads are busy (or one started
     moments ago), a load waits until the selection settles, so folders passed on the way start
     nothing (nor a cached read). Data in RAM still shows at once."""
     monkeypatch.setattr(FolderExplorer, "SETTLE_MAX", 1.0)
+    if coarse:
+        monkeypatch.setattr(FolderExplorer_module, "time", CoarseClock())
     service, cache, explorer, (a, b, c, d, _) = make_explorer(qtbot, monkeypatch, tmp_path, "finish")
     select(explorer, a)
     assert ("load", a) in cache.jobs and not explorer.settling  # Idle: at once.
     start_load(cache, a)
     complete_load(cache, a)
-    explorer._auto_load_at -= FolderExplorer.SELECTION_SETTLE_SECONDS  # A while later.
+    # A while later: well past the settle time. Exactly SELECTION_SETTLE_SECONDS back reads as just under it
+    # when no clock tick passed since (float rounding), as on Windows' coarse clock before Python 3.13.
+    explorer._auto_load_at -= FolderExplorer.SELECTION_SETTLE_SECONDS + 1.0
     select(explorer, b)
     assert ("load", b) in cache.jobs and not explorer.settling
     cache._observe_cache(c, {"disk_cached": True, "cache_info": {"saved_at": time.time(), "signature": "v1"}})
@@ -730,7 +747,7 @@ def test_a_status_update_during_the_settle_wait_keeps_its_deadline(
     assert explorer.settling and ("load", b) not in cache.jobs
     if loads == "idle":
         complete_load(cache, a)
-        explorer._auto_load_at -= FolderExplorer.SELECTION_SETTLE_SECONDS
+        explorer._auto_load_at -= FolderExplorer.SELECTION_SETTLE_SECONDS + 1.0  # (Well past it: see above.)
         assert explorer.settle_seconds(b) == 0.0  # Selected now, B would load at once.
     qtbot.wait(100)  # Part of the wait passes: a restarted timer would have more time left.
     before = explorer._dwell.remainingTime()
