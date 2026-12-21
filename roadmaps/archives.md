@@ -298,6 +298,9 @@ in the onedir build are the usual compatible arrangement (inferred, not legal ad
 - **Immutable.** Every member counts as settled (no settle wait); the archive's own
   (size, mtime) stands in for the folder mtime, so the quick check is one stat.
 - **Live is refused** on an archive or pointer ("Archived runs don't change").
+- **Other tools (MATLAB)** read archived runs through an OS or third-party mount of the
+  archive, accepted as slower (Tony, 2026-12-21; question 1); HeLab keeps no plain-folder
+  copy for them.
 - **Converting** an archived run writes HeLab's TXY to the cache or temp folder only; "beside"
   is refused (HeLab never writes into an archive).
 - **Identity and cache.** The archive's key is its own data-root key
@@ -404,8 +407,11 @@ progress: cancel it first"). The message on refusal says which check failed and 
 
 ## Questions for Tony
 
-1. Do the lab's MATLAB scripts still need to read archived runs as plain folders? If yes,
-   keep the original folders or offer "Extract to…"; zip alone won't do for them.
+1. ~~Do the lab's MATLAB scripts still need to read archived runs as plain folders?~~
+   **Answered (Tony, 2026-12-21):** no plain-folder copies are required. MATLAB reads an
+   archive through a mount: ISO natively on Windows and macOS, DMG natively on macOS, zip and
+   7z through a third-party mount tool. Tony accepts that this is slower. "Extract to…"
+   stays an optional convenience, not a requirement.
 2. Should an archived run share its original's cached data automatically when its manifest
    matches, or ask first as data roots do for copies?
 3. Removing originals on a share (no Trash): rename now and delete later, or delete after the
