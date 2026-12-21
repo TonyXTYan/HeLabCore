@@ -18,6 +18,7 @@ from typing import Any
 from PyQt6.QtCore import QSettings
 
 from helab.utils import number_format
+from helab.utils.ram_limits import BOUND
 from helab.utils.settle_time import DEFAULT_SETTLE_SECONDS
 
 
@@ -37,6 +38,19 @@ SIMULTANEOUS_IO_SETTING = "simultaneous_folder_io_operations"
 AUTO_SCAN_VISIBLE_SETTING = "auto_basic_scan_visible_folders"
 DISK_BUDGET_SETTING = "disk_cache_budget"
 RAM_BUDGET_SETTING = "ram_budget_steps"
+# Every RAM limit in whole percent (Settings → Cache › RAM limits; ``helab.utils.ram_limits``, which holds
+# their defaults and bounds; ``constants.read_ram_limits`` reads them).
+RAM_STATUS_SETTING = "ram_status_percent"
+RAM_WINDOW_SETTING = "ram_window_percent"
+RAM_RELEASE_SETTING = "ram_release_percent"
+RAM_ESTIMATE_WARN_SETTING = "ram_estimate_warn_percent"
+RAM_LOAD_ASK_SETTING = "ram_load_ask_percent"
+RAM_LOAD_REFUSE_SETTING = "ram_load_refuse_percent"
+RAM_ANALYSIS_STOP_SETTING = "ram_analysis_stop_percent"
+# Each ``RamLimits`` field's key.
+RAM_LIMIT_SETTINGS = {"status": RAM_STATUS_SETTING, "window": RAM_WINDOW_SETTING, "release": RAM_RELEASE_SETTING,
+                      "estimate_warn": RAM_ESTIMATE_WARN_SETTING, "load_ask": RAM_LOAD_ASK_SETTING,
+                      "load_refuse": RAM_LOAD_REFUSE_SETTING, "analysis_stop": RAM_ANALYSIS_STOP_SETTING}
 LIVE_INTERVAL_SETTING = "live_check_interval_seconds"
 # A file modified this recently may still be being written: never read (Q33.7; io_ops.fingerprints).
 SETTLE_SECONDS_SETTING = "settle_seconds"
@@ -119,6 +133,27 @@ SETTINGS: tuple[Setting, ...] = (
     Setting(RAM_BUDGET_SETTING, int, 16,
             "The RAM budget in steps of 1/128 of the computer's RAM, at least max(1 GiB, 1 step), at "
             "most 64 (Settings → Cache)."),
+    Setting(RAM_STATUS_SETTING, int, BOUND["status"].default,
+            "From this percent of the RAM budget the status bar shows RAM in use, 10 to 100 (Settings → Cache › "
+            "RAM limits)."),
+    Setting(RAM_WINDOW_SETTING, int, BOUND["window"].default,
+            "At this percent of the RAM budget a window lists the biggest plots and folders, once per crossing "
+            "(again after use drops 5 points below it), 10 to 100 (Settings → Cache › RAM limits)."),
+    Setting(RAM_RELEASE_SETTING, int, BOUND["release"].default,
+            "Above this percent of the RAM budget, loaded folders no tab shows are dropped and then plots not "
+            "viewed lately are released, until under it, 10 to 100 (Settings → Cache › RAM limits)."),
+    Setting(RAM_ESTIMATE_WARN_SETTING, int, BOUND["estimate_warn"].default,
+            "A plot whose estimated memory reaches this percent of the RAM budget warns on its settings page "
+            "(it still runs), 10 to 100 (Settings → Cache › RAM limits)."),
+    Setting(RAM_LOAD_ASK_SETTING, int, BOUND["load_ask"].default,
+            "A folder larger than this percent of the computer's RAM, or than the RAM budget, isn't loaded "
+            "automatically and asks first, 1 to 90 and at most the refusal (Settings → Cache › RAM limits)."),
+    Setting(RAM_LOAD_REFUSE_SETTING, int, BOUND["load_refuse"].default,
+            "A folder larger than this percent of the computer's RAM is never loaded, 1 to 90 (Settings → Cache "
+            "› RAM limits)."),
+    Setting(RAM_ANALYSIS_STOP_SETTING, int, BOUND["analysis_stop"].default,
+            "A plot whose estimated memory is over this percent of the computer's RAM doesn't run, 10 to 90 "
+            "(Settings → Cache › RAM limits)."),
     Setting(LIVE_INTERVAL_SETTING, float, 3.0,
             "Seconds from the end of one Live check to the start of the next, 0.5 to 600 "
             "(Settings → General)."),

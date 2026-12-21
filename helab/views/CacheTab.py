@@ -21,18 +21,18 @@ from PyQt6.QtWidgets import (
     QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget,
 )
 
-from helab.analysis.budget_core import RELEASE_SHARE
 from helab.utils.accessible import identify, identify_buttons
 from helab.utils.cache_store import KINDS, purge_estimate, results_purge_estimate, trim_estimate
 from helab.utils.constants import (
     DISK_BUDGET_SETTING, LIVE_AUTOSAVE_SETTING, PLOT_AUTO_RELOAD_SETTING, MAX_LIVE_AUTOSAVE, MIN_DISK_BUDGET, RAM_BUDGET_SETTING, RAM_STEPS,
     read_disk_budget, cache_dir_refused, read_live_autosave, read_plot_auto_reload, read_ram_budget_steps, ram_step_bytes, ram_step_range,
-    total_ram,
+    read_ram_limits, total_ram,
 )
 from helab.utils import file_manager, folder_cache, gui_delivery
 from helab.utils.folder_cache import FolderCache
 from helab.utils.number_format import byte_size, byte_unit
-from helab.utils.settings_defaults import CACHE_POLICY_SETTING, RESULT_REUSE_SETTING, read_setting
+from helab.utils.ram_limits import BOUND, CEILING_PERCENT, REARM_GAP, RamLimits
+from helab.utils.settings_defaults import CACHE_POLICY_SETTING, RAM_LIMIT_SETTINGS, RESULT_REUSE_SETTING, read_setting
 from helab.utils.time_format import relative_age
 from helab.views.ElidedLabel import ElidedLabel
 from helab.views.gaps import COLUMN_GAP, ROW_SPACING
@@ -184,6 +184,31 @@ def read_result_reuse(settings: QSettings) -> bool:
 
 def plural(count: int, noun: str) -> str:
     return f"{count:,} {noun}{'' if count == 1 else 's'}"
+
+
+# Settings → Cache › RAM limits (``helab.utils.ram_limits``): each limit's label and tooltip, shares of the RAM
+# budget first, then shares of the computer's RAM.
+RAM_LIMIT_ROWS: dict[str, tuple[str, str]] = {
+    "status": ("Status bar shows RAM from",
+               "From this share of the RAM budget, the status bar shows how much RAM loaded folders and plots use."),
+    "window": ("Biggest plots window at",
+               "At this share of the RAM budget a window lists the biggest plots and folders, once per crossing; "
+               f"it opens again only after use drops {REARM_GAP} points below it."),
+    "release": ("Release plots above",
+                "Above this share of the RAM budget, loaded folders no tab shows are dropped, then plots not viewed "
+                "lately are released (each keeps a picture), until under it."),
+    "estimate_warn": ("Plot memory warning from",
+                      "A plot whose estimated memory reaches this share of the RAM budget says so on its settings "
+                      "page, with Undo and Cancel. It still runs."),
+    "load_ask": ("Folder load asks above",
+                 "A folder larger than this share of the computer's RAM (or than the RAM budget) isn't loaded "
+                 "automatically: Load anyway… asks first. At most the refusal below."),
+    "load_refuse": ("Folder never loads above",
+                    "A folder larger than this share of the computer's RAM is never loaded, with no override."),
+    "analysis_stop": ("Plot doesn't run above",
+                      "A plot whose estimated memory is over this share of the computer's RAM doesn't run: its "
+                      "settings page says so, with Undo. Rerun runs it once the settings bring it under."),
+}
 
 
 class RamBudgetSpinBox(QSpinBox):
@@ -511,10 +536,10 @@ class CacheTab(QWidget):
         self.ram_budget.setValue(read_ram_budget_steps(settings, self.ram_budget.total))
         self.ram_budget.setToolTip(
             "Loaded folders not shown in a tab are dropped from RAM, least recently used first, until the rest "
-            "fit. Plots count too: from 50 % the status bar says so, at 75 % a window lists the biggest plots and "
-            f"folders, and above {RELEASE_SHARE:.0%} plots not viewed lately are released (each keeps a picture). "
-            "Folders shown in tabs and the shown, running or Live plots are never dropped, so HeLab can use "
-            "more than this.")
+            "fit. Plots count too: the shares below (RAM limits) say when the status bar says so, when a window "
+            "lists the biggest plots and folders, and above which plots not viewed lately are released (each "
+            "keeps a picture). Folders shown in tabs and the shown, running or Live plots are never dropped, so "
+            "HeLab can use more than this.")
         memory.addWidget(self.ram_budget)
         self.memory_label = QLabel("")
         memory.addWidget(self.memory_label, 1)
@@ -526,6 +551,7 @@ class CacheTab(QWidget):
             "its settings) draws it again from RAM or the disk cache, never from its folder. Off: only its "
             "Reload button does.")
         layout.addWidget(self.plot_auto_reload)
+        layout.addWidget(self._ram_limits(read_ram_limits(settings)))
         layout.addStretch(1)
 
         self._identify()
@@ -535,6 +561,55 @@ class CacheTab(QWidget):
         self.show_memory()
         self._update()
         self.refresh()
+
+    def _ram_limits(self, limits: RamLimits) -> QWidget:
+        """RAM limits: a box per limit (``ram_limit_boxes``), the shares of the RAM budget first, then those of the
+        computer's RAM, none of these above ``CEILING_PERCENT``. One column of rows: two side by side made the tab
+        950 px wide with Windows' fonts, past Settings' 800 px."""
+        box = QWidget()
+        grid = QGridLayout(box)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(COLUMN_GAP)
+        grid.addWidget(self._heading("RAM limits"), 0, 0, 1, 2)
+        self.ram_limit_boxes: dict[str, QSpinBox] = {}
+        row = 1
+        captions = {"budget": "Shares of the RAM budget",
+                    "ram": f"Shares of this computer's RAM (at most {CEILING_PERCENT} %)"}
+        for of, caption in captions.items():
+            grid.addWidget(QLabel(caption), row, 0, 1, 2)
+            row += 1
+            for name, (title, tip) in RAM_LIMIT_ROWS.items():
+                bound = BOUND[name]
+                if bound.of != of:
+                    continue
+                spin = QSpinBox()
+                spin.setRange(bound.low, bound.high)
+                spin.setSuffix(" %")
+                spin.setToolTip(f"{tip} {bound.low} to {bound.high} %, default {bound.default} %.")
+                label = QLabel(title)
+                label.setBuddy(spin)
+                label.setToolTip(spin.toolTip())
+                grid.addWidget(label, row, 0)
+                grid.addWidget(spin, row, 1)
+                row += 1
+                identify(spin, f"ram_limit_{name}", title)
+                self.ram_limit_boxes[name] = spin
+        grid.setColumnStretch(2, 1)
+        # The question never above the refusal (``RamLimits.checked`` lowers a saved one too).
+        self.ram_limit_boxes["load_refuse"].valueChanged.connect(self.ram_limit_boxes["load_ask"].setMaximum)
+        self.show_ram_limits(limits)
+        return box
+
+    def show_ram_limits(self, limits: RamLimits) -> None:
+        """Show ``limits`` (the saved ones, or after Reset all settings)."""
+        boxes = self.ram_limit_boxes
+        boxes["load_refuse"].setValue(limits.load_refuse)  # (First: it bounds the question.)
+        for name, spin in boxes.items():
+            spin.setValue(int(getattr(limits, name)))
+
+    def ram_limits(self) -> RamLimits:
+        """The limits as set here."""
+        return RamLimits.checked({name: spin.value() for name, spin in self.ram_limit_boxes.items()})
 
     @staticmethod
     def _row() -> QHBoxLayout:
@@ -1204,6 +1279,9 @@ class CacheTab(QWidget):
                           self._acknowledged if self._acknowledged is not None else read_disk_budget(settings))
         settings.setValue(RAM_BUDGET_SETTING, self.ram_budget.value())
         settings.setValue(PLOT_AUTO_RELOAD_SETTING, self.plot_auto_reload.isChecked())
+        limits = self.ram_limits()
+        for name, key in RAM_LIMIT_SETTINGS.items():
+            settings.setValue(key, int(getattr(limits, name)))
         settings.setValue(RESULT_REUSE_SETTING, self.result_reuse.isChecked())
         if self.cache is not None:
             self.cache.set_result_reuse(self.result_reuse.isChecked())  # (The folder rows' badge.)

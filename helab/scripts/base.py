@@ -198,10 +198,13 @@ class DatasetAnalysis(HelabAnalysisScript):
         """The most memory a run with these parameter ``values`` would take, in bytes, estimated from
         the values alone (no data); 0 for no estimate (the default).
 
-        When it reaches half of HeLab's RAM budget, the plot's settings page says so as the settings
-        change, with Undo (the settings as they were while under it) and Cancel (the run in flight);
-        the run still goes ahead. A run gets the budget as ``AnalysisContext.ram_budget``, to say so in
-        its own notes. Called on the GUI thread as the settings change: keep it quick. It is never
+        When it reaches the warning share of HeLab's RAM budget (half by default; Settings › Cache ›
+        RAM limits), the plot's settings page says so as the settings change, with Undo (the settings as
+        they were while under it) and Cancel (the run in flight); the run still goes ahead. When it is over
+        the stop share of the computer's RAM (75 % by default, at most 90 %), the plot doesn't run until
+        its settings bring it under. A run gets the budget and the limits as ``AnalysisContext.ram_budget``
+        and ``AnalysisContext.ram_limits``, to say so in its own notes
+        (``budget_core.estimate_over(estimate, context.ram_budget, context.ram_limits)``). Called on the GUI thread as the settings change: keep it quick. It is never
         part of a result or its reuse key. One that raises is logged and counts as 0.
         """
         return 0

@@ -21,6 +21,7 @@ from helab.analysis.dataset_view import DatasetView
 from helab.analysis.parameters import effective, unused_parameters
 from helab.analysis.results import AnalysisContext, AnalysisResult, Cancelled, Coverage, RamResults, State
 from helab.scripts.base import DatasetAnalysis, ScriptMetadata
+from helab.utils.ram_limits import DEFAULT_LIMITS, RamLimits
 
 _Job = tuple[DatasetAnalysis, AnalysisContext]
 _Call = TypeVar("_Call", bound=Callable[..., None])
@@ -90,17 +91,19 @@ class AnalysisQueue:
     def submit(self, script: DatasetAnalysis, metadata: ScriptMetadata, action: str,
                view: DatasetView, values: Optional[Mapping[str, Any]] = None,
                constants: Optional[Mapping[str, Mapping[str, float]]] = None, owner: str = "",
-               live: bool = False, ram_budget: int = 0) -> AnalysisContext:
+               live: bool = False, ram_budget: int = 0,
+               ram_limits: Optional[RamLimits] = None) -> AnalysisContext:
         """``prepare`` the run and ``enqueue`` it (GUI thread)."""
         context = self.prepare(script, metadata, action, view, values, constants, owner=owner, live=live,
-                               ram_budget=ram_budget)
+                               ram_budget=ram_budget, ram_limits=ram_limits)
         self.enqueue(script, context)
         return context
 
     def prepare(self, script: DatasetAnalysis, metadata: ScriptMetadata, action: str,
                 view: DatasetView, values: Optional[Mapping[str, Any]] = None,
                 constants: Optional[Mapping[str, Mapping[str, float]]] = None, owner: str = "",
-                live: bool = False, to_cache: bool = False, ram_budget: int = 0) -> AnalysisContext:
+                live: bool = False, to_cache: bool = False, ram_budget: int = 0,
+                ram_limits: Optional[RamLimits] = None) -> AnalysisContext:
         """Queue ``action`` on ``view`` with ``values`` validated against its declared parameters,
         and the lab and folder layers of the constants taken now (``constants``: {"lab": …,
         "folder": …}; GUI thread). An analysis that uses constants gets them resolved with its own
@@ -109,7 +112,8 @@ class AnalysisQueue:
         ``owner``: the plot asking (``AnalysisContext.owner``); ``live``: a rerun following Live
         (``AnalysisContext.live``); ``to_cache``: pack its completed result for the disk cache
         (``AnalysisContext.to_cache``); ``ram_budget``: HeLab's RAM budget in bytes, 0 unknown
-        (``AnalysisContext.ram_budget``). Queues nothing: ``enqueue`` runs it (a plot may first find
+        (``AnalysisContext.ram_budget``); ``ram_limits``: HeLab's RAM limits, the defaults when None
+        (``AnalysisContext.ram_limits``). Queues nothing: ``enqueue`` runs it (a plot may first find
         its result in the disk cache, result caching R2)."""
         parameters = effective(script.parameters(action), values)
         try:
@@ -135,7 +139,8 @@ class AnalysisQueue:
                                   unused=unused_parameters(script.parameters(action), parameters),
                                   coverage=coverage, constants=layers, resolved_constants=resolved,
                                   constant_keys=keys if resolved is not None else (), owner=owner, live=live,
-                                  to_cache=to_cache, ram_budget=max(0, int(ram_budget)))
+                                  to_cache=to_cache, ram_budget=max(0, int(ram_budget)),
+                                  ram_limits=ram_limits if ram_limits is not None else DEFAULT_LIMITS)
         return context
 
     def enqueue(self, script: DatasetAnalysis, context: AnalysisContext) -> None:

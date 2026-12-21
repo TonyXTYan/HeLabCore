@@ -16,7 +16,7 @@ A load's save checks the disk budget (`store_options()["budget"]`, default 8 GB 
 
 ## Large folders
 
-Large folders (`helab/utils/large_folder.py`): a load's or cached read's estimate is its TXY files' size on disk, unscaled; above the RAM budget or 10% of RAM, automatic loads never start (amber "Large folder · ~X in RAM" with **Load anyway…**) and deliberate ones ask (`LargeFolderDialog`); above 30% of RAM nothing loads. The tab decides from saved sizes before submitting (`FolderCache.large_estimate`, `FolderExplorer._large_blocked`), and helpers check again (`limits`, `allow_large`, `too_large` events).
+Large folders (`helab/utils/large_folder.py`): a load's or cached read's estimate is its TXY files' size on disk, unscaled; above the RAM budget or the load question's share of RAM (`RamLimits.load_ask`, 10% by default), automatic loads never start (amber "Large folder · ~X in RAM" with **Load anyway…**) and deliberate ones ask (`LargeFolderDialog`); above the refusal's share (`load_refuse`, 30% by default) nothing loads. Both shares are settings ([RAM limits](app-runtime-and-ui.md#ram-limits)): `FolderCache.large_limits` turns them into bytes and sends them with every load and cached read; a helper with no `limits` uses the default refusal. The tab decides from saved sizes before submitting (`FolderCache.large_estimate`, `FolderExplorer._large_blocked`), and helpers check again (`limits`, `allow_large`, `too_large` events).
 
 ## Folder flags
 

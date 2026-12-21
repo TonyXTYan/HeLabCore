@@ -30,7 +30,8 @@ from helab.utils.settings_defaults import (
     RAM_BUDGET_SETTING as RAM_BUDGET_SETTING,
     SIMULTANEOUS_IO_SETTING as SIMULTANEOUS_IO_SETTING,
     TXY_SOURCE_SETTING as TXY_SOURCE_SETTING,
-    CONVERT_OUTPUTS, LOG_KEEP_SETTING, read_setting, setting_default)
+    CONVERT_OUTPUTS, LOG_KEEP_SETTING, RAM_LIMIT_SETTINGS, read_setting, setting_default)
+from helab.utils.ram_limits import RamLimits, total_ram as total_ram
 if TYPE_CHECKING:
     from helab.convert.profile import DetectorProfile
 # from PyQt6.QtGui import QFontDatabase, QFont
@@ -140,11 +141,6 @@ MAX_RAM_STEPS = 64
 MIN_RAM_BUDGET = byte_unit(3, "ram")[0]  # 1 GiB: RAM is in powers of 1024 on every OS (Q26.1)
 
 
-def total_ram() -> int:
-    import psutil
-    return int(psutil.virtual_memory().total)
-
-
 def ram_step_bytes(total: int | None = None) -> int:
     return max(1, (total_ram() if total is None else total) // RAM_STEPS)
 
@@ -168,6 +164,11 @@ def read_ram_budget_steps(settings: QSettings, total: int | None = None) -> int:
 def read_ram_budget(settings: QSettings, total: int | None = None) -> int:
     """The saved RAM budget in bytes."""
     return read_ram_budget_steps(settings, total) * ram_step_bytes(total)
+
+
+def read_ram_limits(settings: QSettings) -> RamLimits:
+    """Every RAM limit (Settings → Cache › RAM limits), each within its bounds (``ram_limits.BOUNDS``)."""
+    return RamLimits.checked({name: read_setting(settings, key) for name, key in RAM_LIMIT_SETTINGS.items()})
 
 
 def read_io_concurrency(settings: QSettings) -> int:

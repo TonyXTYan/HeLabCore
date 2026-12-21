@@ -23,8 +23,8 @@ from helab.analysis.constant_layers import (changed_keys, describe_constants, so
                                            without_constants)
 from helab.analysis.physics import TABLE, ResolvedConstants
 from helab.analysis.budget import RamBudget
-from helab.analysis.budget_core import (RELOAD_GRACE, Restored, estimate_over, estimate_text, hollow, restore,
-                                        shots_list, view_buffers)
+from helab.analysis.budget_core import (RELOAD_GRACE, Restored, analysis_refused, estimate_over, estimate_text,
+                                        hollow, refused_text, restore, shots_list, view_buffers)
 from helab.analysis.dataset_view import DatasetView, ViewKey, revise, view_of
 from helab.analysis.follow import FOLLOW, Follow, LivePolicy, changes, live_specs, policy_of, shots_text
 from helab.analysis.live_feed import LiveFeed
@@ -43,6 +43,7 @@ from helab.utils.io_service import IORequest, get_io_service
 from helab.utils.number_format import byte_size
 from helab.utils import gui_delivery, txy_sources
 from helab.utils.ram_buffers import Buffers, arrays_in, buffers
+from helab.utils.ram_limits import DEFAULT_LIMITS, RamLimits
 from helab.views.plots.cached_results import PENDING_NOTE, VERIFY_NOTE, CachedRuns
 from helab.views.plots.dock import AnalysisDock, release_figures
 from helab.views.plots.memory_row import MemoryRow
@@ -227,6 +228,8 @@ class AnalysisInstance(LinkedAnalysisInstance):
         self.memory_row: Optional[MemoryRow] = None
         self._memory_under: Optional[Dict[str, Any]] = None
         self._memory_logged: Optional[str] = None
+        # The settings' estimate is over the analysis stop's share of RAM (``RamLimits.analysis_stop``): no run.
+        self._memory_refused = False
         self._memory_timer = QTimer(self)
         self._memory_timer.setSingleShot(True)
         self._memory_timer.setInterval(0)
@@ -402,7 +405,7 @@ class AnalysisInstance(LinkedAnalysisInstance):
         self.parameter_root.sigTreeStateChanged.connect(self._memory_soon)
         self._memory_check()
         self.rerun_button = identify(QPushButton("Rerun with these settings"), "plot_rerun")
-        self.rerun_button.setEnabled(bool(specs))
+        self.rerun_button.setEnabled(bool(specs) and not self._memory_refused)
         self.rerun_button.clicked.connect(self.run)
         layout.addWidget(self.rerun_button)
         layout.addWidget(self.status_label)
@@ -442,6 +445,24 @@ class AnalysisInstance(LinkedAnalysisInstance):
         """HeLab's RAM budget in bytes, 0 when unknown (no plot area: tests of the plot alone)."""
         return self.budget.cache.max_data_bytes if self.budget is not None else 0
 
+    def _ram_limits(self) -> RamLimits:
+        """HeLab's RAM limits (Settings → Cache › RAM limits); the defaults with no plot area."""
+        return self.budget.cache.ram_limits if self.budget is not None else DEFAULT_LIMITS
+
+    def _total_ram(self) -> int:
+        """The computer's RAM in bytes, as the cache measured it; 0 when unknown (no plot area)."""
+        return self.budget.cache.total_ram if self.budget is not None else 0
+
+    def _estimate(self, values: Mapping[str, Any]) -> int:
+        """The script's memory estimate for ``values`` in bytes (``estimated_bytes``), 0 for none."""
+        estimate = self._hook("estimated_bytes", 0, values)
+        return estimate if isinstance(estimate, int) and not isinstance(estimate, bool) else 0
+
+    def _refusal(self, values: Mapping[str, Any]) -> str:
+        """Why a run with ``values`` mustn't start (its estimate over the stop share of RAM), "" when it may."""
+        estimate, total, limits = self._estimate(values), self._total_ram(), self._ram_limits()
+        return refused_text(estimate, total, limits.analysis_stop) if analysis_refused(estimate, total, limits) else ""
+
     def _memory_soon(self, *_: Any) -> None:
         if not self.is_closed:
             self._memory_timer.start()
@@ -454,19 +475,27 @@ class AnalysisInstance(LinkedAnalysisInstance):
         if self.is_closed or row is None or sip.isdeleted(row) or self.parameter_root is None:
             return
         values = self.values()
-        estimate = self._hook("estimated_bytes", 0, values)
-        estimate = estimate if isinstance(estimate, int) and not isinstance(estimate, bool) else 0
-        budget = self._ram_budget()
-        if not estimate_over(estimate, budget):
+        estimate = self._estimate(values)
+        budget, total, limits = self._ram_budget(), self._total_ram(), self._ram_limits()
+        refused = analysis_refused(estimate, total, limits)
+        self._memory_refused = refused
+        button = getattr(self, "rerun_button", None)
+        if button is not None and not sip.isdeleted(button):
+            button.setEnabled(bool(self.script.parameters(self.action)) and not refused)
+        if refused:
+            text = refused_text(estimate, total, limits.analysis_stop)
+            row.show_refusal(text, self._memory_changes(values))
+        elif estimate_over(estimate, budget, limits):
+            text = estimate_text(estimate, budget)
+            row.show_warning(text, self._memory_changes(values))
+        else:
             self._memory_under, self._memory_logged = values, None
             row.hide()
             return
-        text = estimate_text(estimate, budget)
-        row.show_warning(text, self._memory_changes(values))
-        key = f"{budget}:{sorted(values.items())!r}"
+        key = f"{budget}:{total}:{limits!r}:{sorted(values.items())!r}"
         if key != self._memory_logged:
             self._memory_logged = key
-            logging.warning("%s (%s): %s; it still runs", self.name, self.instance_id, text)
+            logging.warning("%s (%s): %s%s", self.name, self.instance_id, text, "" if refused else "; it still runs")
 
     def _memory_changes(self, values: Mapping[str, Any]) -> str:
         """What Undo puts back: each setting changed since the settings last under the warning ("" for none)."""
@@ -587,6 +616,13 @@ class AnalysisInstance(LinkedAnalysisInstance):
             logging.exception("Parameters of %s failed", self.name)
             self.status_label.setText(f"Failed: {error}")
             return
+        if refusal := self._refusal(values):
+            # Over the analysis stop's share of RAM (Settings → Cache › RAM limits): nothing is submitted, Live's
+            # reruns and reloads included; the settings page says so (``_memory_check``), with Undo.
+            # (Logged once per change of settings, by ``_memory_check``.)
+            self.status_label.setText(f"Not run: {refusal.removesuffix(': not run')}")
+            self._memory_soon()
+            return
         if constants is None:
             constants = self.constant_layers(view.identity.source_path)
         link = self._cached_runs() if one_off and not live else None
@@ -596,7 +632,7 @@ class AnalysisInstance(LinkedAnalysisInstance):
             self.dock_widget.setProperty("plotReuse", cached)
         context = self.runner.prepare(self.script, self.metadata, self.action, view, values, constants,
                                       owner=self.instance_id, live=live, to_cache=cached,
-                                      ram_budget=self._ram_budget())
+                                      ram_budget=self._ram_budget(), ram_limits=self._ram_limits())
         waiting = cached and link is not None and link.start(context)
         if not waiting:
             try:
@@ -1875,6 +1911,13 @@ class AnalysisInstance(LinkedAnalysisInstance):
             lost.append(f"shot{'' if len(missing) == 1 else 's'} {shots_list(missing)} missing")
         self._reload_note = (f"Reloaded from {where} without {len(changed) + len(missing):,} of its "
                              f"{asked:,} shots: {'; '.join(lost)}") if lost else ""
+        if refusal := self._refusal(self._reload_values if self._reload_values is not None else self.values()):
+            # Over the analysis stop's share of RAM: no run to end the reload, so it isn't marked busy (Reload
+            # stays on for when the limit or the settings change), and Rerun's settings wait for it.
+            self.released.set_state(f"not reloaded: {refusal.removesuffix(': not run')}")
+            self.status_label.setText(f"Not run: {refusal.removesuffix(': not run')}")
+            self._memory_soon()
+            return
         values, self._reload_values = self._reload_values, None
         constants, self._reload_constants = self._reload_constants, None
         self.released.set_state(f"reloading from {where}…", busy=True)
