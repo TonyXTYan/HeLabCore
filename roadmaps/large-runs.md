@@ -85,14 +85,20 @@ within a shot, and shots are the samples for error bars and bootstrap. So:
 - **Shown in the UI**: a badge in the Scripts panel and the plot's settings ("Streams" /
   "Needs the whole run in RAM").
 - **Check before start** (Tony, 2026-12-21; question 1), for an `in_memory` run, from the
-  run's estimated RAM:
-  - above the RAM budget (Settings › Cache, the existing setting): a warning with the estimate
-    and the budget, and the options of fewer shots, a larger budget or a streaming analysis;
-    the run can still start. Tony spoke of "50 % or whatever the budget the settings says";
-    today's default is 1/8 of RAM, and whether to raise it is **Open**;
-  - above the computer's **physical RAM**: the run can't start (its button is greyed out,
-    with the reason), because it would swap onto the SSD and wear it. This is a fixed floor:
-    no setting, pack or "anyway" button lifts it.
+  run's estimated RAM. It reuses HeLab's existing limits rather than adding new ones:
+  - the RAM budget (Settings › Cache: steps of 1/128 of RAM, default 1/8, at most 1/2);
+  - `budget_core.ESTIMATE_WARN_SHARE`: a run's own estimate warns from 50 % of the budget;
+  - `large_folder.py`: a load asks above min(budget, 10 % of RAM) and is refused above 30 % of
+    physical RAM (`REFUSE_RAM_SHARE`); the estimate is the TXY bytes on disk, about 1.45× the
+    RAM they take, so it errs safe.
+
+  The rules: above the budget, a **warning** with the estimate, the budget and the options
+  (fewer shots, a larger budget, a streaming analysis), and the run can still start. Above a
+  **hard stop** the run can't start (its button greyed out, with the reason), because it would
+  swap onto the SSD and wear it; this is a fixed floor no setting, pack or "anyway" lifts.
+  **Open:** whether that hard stop is 30 % of physical RAM, matching today's load refusal, or
+  100 % as Tony first said. Streaming (`per_shot`, `chunked`) runs size their chunks to the
+  budget instead and never hit it.
 
 **Proposed API** for a chunked analysis (beside `compute`, which stays for `in_memory`):
 
@@ -122,8 +128,8 @@ when the function takes one shot, so most quick plots stream for free.
   single-particle densities, which is chunked; (b) pair each shot with its next *k* shots
   only (a sliding window of k+1 shots in RAM), which is local and close to the full
   cross-shot average when shots are exchangeable; (c) two passes, the first storing small
-  per-shot histograms. Which one matches the MATLAB references' normalisation is a check
-  against those references before porting (**Open**, per analysis).
+  per-shot histograms. Which one matches the MATLAB references' normalisation will be worked out
+  from the lab's MATLAB correlation code before porting (Tony, 2026-12-21: deferred).
 - **Bootstrap and error bars**: keep per-shot sufficient statistics (counts, sums, small
   histograms) in RAM, which are tiny, and resample those, never the events.
 - **Medians, quantiles, auto-ranges from the data**: two passes, or mergeable sketches
@@ -187,9 +193,9 @@ transport belongs to [network runners](network-runners-and-web.md) and result re
 ## Questions for Tony
 
 1. ~~Refuse or warn above the RAM budget?~~ **Answered (Tony, 2026-12-21):** warn above the
-   Settings budget; refuse (greyed out) above physical RAM, as a fixed floor. Still open:
-   raise the budget's default from 1/8 of RAM?
-2. For the momentum-correlation analyses, which cross-shot normalisation does the lab's MATLAB
-   use, and is the sliding-window approximation acceptable if it matches within error bars?
+   Settings budget; refuse (greyed out) above a hard stop, as a fixed floor. Still open: is
+   the hard stop 30 % of physical RAM (as loads today) or 100 %?
+2. ~~Which cross-shot normalisation?~~ **Deferred (Tony, 2026-12-21):** it will be worked
+   out from the lab's MATLAB correlation code later; not a blocker for this design.
 3. Is a local spill of the run's arrays (about 0.6–0.8 × its TXY size, on the cache disk)
    acceptable, or must large runs stream from the source every time?
