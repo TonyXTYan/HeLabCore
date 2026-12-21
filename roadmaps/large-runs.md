@@ -84,10 +84,15 @@ within a shot, and shots are the samples for error bars and bootstrap. So:
   working unchanged on runs that fit.
 - **Shown in the UI**: a badge in the Scripts panel and the plot's settings ("Streams" /
   "Needs the whole run in RAM").
-- **Check before start**: an `in_memory` run on a view estimated above the RAM budget is
-  refused with the estimate and the budget, and the options: choose fewer shots, raise the
-  budget, or use a streaming analysis. Between half and all of the budget it warns, as
-  `estimated_bytes` does today. **Open:** refuse or warn above the budget.
+- **Check before start** (Tony, 2026-12-21; question 1), for an `in_memory` run, from the
+  run's estimated RAM:
+  - above the RAM budget (Settings › Cache, the existing setting): a warning with the estimate
+    and the budget, and the options of fewer shots, a larger budget or a streaming analysis;
+    the run can still start. Tony spoke of "50 % or whatever the budget the settings says";
+    today's default is 1/8 of RAM, and whether to raise it is **Open**;
+  - above the computer's **physical RAM**: the run can't start (its button is greyed out,
+    with the reason), because it would swap onto the SSD and wear it. This is a fixed floor:
+    no setting, pack or "anyway" button lifts it.
 
 **Proposed API** for a chunked analysis (beside `compute`, which stays for `in_memory`):
 
@@ -181,7 +186,9 @@ transport belongs to [network runners](network-runners-and-web.md) and result re
 
 ## Questions for Tony
 
-1. Above the RAM budget, should an `in_memory` analysis be refused, or warned and allowed?
+1. ~~Refuse or warn above the RAM budget?~~ **Answered (Tony, 2026-12-21):** warn above the
+   Settings budget; refuse (greyed out) above physical RAM, as a fixed floor. Still open:
+   raise the budget's default from 1/8 of RAM?
 2. For the momentum-correlation analyses, which cross-shot normalisation does the lab's MATLAB
    use, and is the sliding-window approximation acceptable if it matches within error bars?
 3. Is a local spill of the run's arrays (about 0.6–0.8 × its TXY size, on the cache disk)

@@ -394,6 +394,9 @@ A suffix must change the name and contain no path separator; destinations must b
   for the typed folder name; deletion is a separate later step with its own confirmation.
 - Every pack and copy is verified by reading back before it counts; nothing is overwritten;
   the source is only read while it is packed or copied.
+- An in-memory analysis estimated above the computer's physical RAM can't start
+  ([large runs](large-runs.md#3--capability-flag-on-every-analysis)), so it never swaps onto
+  the SSD.
 
 ## Safety
 
