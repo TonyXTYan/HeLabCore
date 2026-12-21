@@ -158,6 +158,13 @@ transport belongs to [network runners](network-runners-and-web.md) and result re
 - **Never in the way.** Run at low priority on the converter PC, behind conversion and Live,
   and key each result by its inputs' hash, the script's version and its settings, as
   results are keyed today.
+- **Where the shared results live: an SSD, never the archive drives.** Tony (2026-12-21):
+  "the archive drive is a slow spinning disk, so we need it on an SSD." Small random reads
+  of many results suit an SSD; a spinning disk pays a seek for each. Results are keyed by
+  data root (`.helab-root` UUID plus relative path) and by input hash, script version and
+  settings, so they stay valid when a run moves between drives. The likely place is the
+  converter PC's local SSD, with other machines pulling from it over the network.
+  **Open:** where exactly; Tony hasn't decided.
 
 ## Staged plan (each stage needs Tony's go)
 
