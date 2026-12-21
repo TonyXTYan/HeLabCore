@@ -28,7 +28,11 @@ if TYPE_CHECKING:
 
 LANGUAGES = {".m": "MATLAB", ".wls": "Wolfram Language"}
 PROGRAMS = {".m": "matlab", ".wls": "wolframscript"}
-TIMEOUT = 120.0
+# A run's time limit in seconds (the run window's Time limit, saved as EXTERNAL_TIME_LIMIT). MATLAB
+# alone can take 10–30 s to start, and an analysis of many shots minutes more.
+TIMEOUT = 600.0
+MIN_TIMEOUT = 30
+MAX_TIMEOUT = 24 * 3600
 MAX_POINTS = 100_000
 MAX_SCRIPT = 1024 * 1024
 MAX_EVENTS = 2_000_000
@@ -64,6 +68,17 @@ def _installed(suffix: str) -> list[Path]:
     else:
         candidates.append(Path("/usr/local/bin/wolframscript"))
     return sorted(candidates, reverse=True)
+
+
+def timeout_seconds(value: Any) -> float:
+    """A saved or entered time limit as seconds within MIN_TIMEOUT–MAX_TIMEOUT; TIMEOUT if unreadable."""
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError):
+        return TIMEOUT
+    if seconds != seconds:  # NaN
+        return TIMEOUT
+    return float(min(max(seconds, MIN_TIMEOUT), MAX_TIMEOUT))
 
 
 def executable(suffix: str, override: str) -> str:
@@ -106,7 +121,7 @@ def _stop(process: subprocess.Popen[bytes]) -> None:
     process.wait(timeout=3)
 
 
-def _execute(command: list[str], work: Path, context: AnalysisContext) -> None:
+def _execute(command: list[str], work: Path, context: AnalysisContext, timeout: float = TIMEOUT) -> None:
     context.check()
     env = os.environ.copy()
     if getattr(sys, "frozen", False):
@@ -122,12 +137,13 @@ def _execute(command: list[str], work: Path, context: AnalysisContext) -> None:
                                  stdout=output, stderr=subprocess.STDOUT, start_new_session=sys.platform != "win32",
                                  creationflags=0x08000000 if sys.platform == "win32" else 0)
         try:
-            deadline = time.monotonic() + TIMEOUT
+            deadline = time.monotonic() + timeout
             while child.poll() is None:
                 if context.cancel_event.wait(0.1):
                     context.check()
                 if time.monotonic() >= deadline:
-                    raise TimeoutError(f"Runtime exceeded {TIMEOUT:g} seconds")
+                    raise TimeoutError(f"Runtime exceeded its {timeout:g} s time limit. "
+                                       "Raise Time limit if the script needs longer.")
         finally:
             _stop(child)
     context.check()
@@ -183,8 +199,9 @@ def _export(work: Path, context: AnalysisContext) -> None:
 class ExternalAnalysis(DatasetAnalysis):
     """One explicit run of a reviewed source snapshot, with no live reload or disk reuse."""
 
-    def __init__(self, path: Path, source: bytes, override: str) -> None:
+    def __init__(self, path: Path, source: bytes, override: str, timeout: float = TIMEOUT) -> None:
         self.path, self.source, self.override = path, source, override
+        self.timeout = timeout
         self.suffix = path.suffix.lower()
         self.language = LANGUAGES[self.suffix]
 
@@ -207,7 +224,7 @@ class ExternalAnalysis(DatasetAnalysis):
             work = Path(folder)
             (work / ("helab_analysis" + self.suffix)).write_bytes(self.source)
             _export(work, context)
-            _execute(_command(program, self.suffix, work), work, context)
+            _execute(_command(program, self.suffix, work), work, context, self.timeout)
             return _curve(work, program)
 
     def result_found(self, action_name: str, data: Curve) -> dict[str, Any]:

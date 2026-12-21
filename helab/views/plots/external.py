@@ -12,9 +12,10 @@ from PyQt6.QtWidgets import (QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLa
 from helab.analysis.dataset_view import DatasetView
 from helab.analysis.results import AnalysisResult
 from helab.analysis.runner import get_external_runner
+from helab.scripts import external as runtime
 from helab.scripts.external import ExternalAnalysis, LANGUAGES, MAX_SCRIPT, PROGRAMS
 from helab.utils.accessible import identify
-from helab.utils.settings_defaults import MATLAB_PATH, WOLFRAM_PATH, read_setting
+from helab.utils.settings_defaults import EXTERNAL_TIME_LIMIT, MATLAB_PATH, WOLFRAM_PATH, read_setting
 from helab.utils.settings_store import app_settings
 
 
@@ -66,6 +67,13 @@ class ExternalScriptDialog(QDialog):
         shots.addWidget(QLabel("through"))
         shots.addWidget(self.last)
         form.addRow("Shots", shots)
+        self.limit = identify(QSpinBox(), "external_time_limit", "Time limit")
+        self.limit.setRange(runtime.MIN_TIMEOUT, runtime.MAX_TIMEOUT)
+        self.limit.setSingleStep(60)
+        self.limit.setSuffix(" s")
+        self.limit.setToolTip("Stop a run that takes longer. MATLAB alone can take 10–30 s to start.")
+        self.limit.setValue(int(runtime.timeout_seconds(read_setting(app_settings(), EXTERNAL_TIME_LIMIT))))
+        form.addRow("Time limit", self.limit)
         controls = QHBoxLayout()
         layout.addLayout(controls)
         self.run_button = identify(QPushButton("Run on current tab"), "external_run")
@@ -94,7 +102,7 @@ class ExternalScriptDialog(QDialog):
             self.program.setText(path)
 
     def _busy(self, running: bool) -> None:
-        for widget in (self.run_button, self.program, self.browse, self.first, self.last):
+        for widget in (self.run_button, self.program, self.browse, self.first, self.last, self.limit):
             widget.setEnabled(not running)
         self.cancel_button.setEnabled(running)
 
@@ -121,7 +129,7 @@ class ExternalScriptDialog(QDialog):
                 source = stream.read(MAX_SCRIPT + 1)
             if not source.strip() or len(source) > MAX_SCRIPT:
                 raise ValueError("Choose a nonempty script up to 1 MiB.")
-            script = ExternalAnalysis(self.path, source, override)
+            script = ExternalAnalysis(self.path, source, override, runtime.timeout_seconds(self.limit.value()))
             ctx = self.runner.prepare(script, script.get_metadata(), "Run", view, values)
             # Job counters are per runner. Activity combines both queues.
             ctx = replace(ctx, job_id="external-" + ctx.job_id)
@@ -164,6 +172,7 @@ class ExternalScriptDialog(QDialog):
         self.plot = pane
         self.area.addWidget(pane)
         app_settings().setValue(self.key, self.script.override)
+        app_settings().setValue(EXTERNAL_TIME_LIMIT, int(self.script.timeout))
         self.status.setText(f"Completed in {result.finished_at - result.started_at:.1f} s · {result.data.executable}")
         self.caption.setText(f"{result.input.short()} · shots {self.first.text()}–{self.last.text()} · "
                              f"script {result.analysis.file_hash[:12]}")

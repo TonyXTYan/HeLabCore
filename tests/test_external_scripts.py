@@ -17,6 +17,7 @@ from helab.analysis.runner import AnalysisRunner
 from helab.scripts import external, templates
 from helab.utils import file_manager
 from helab.utils.constants import SYNTHETIC_SHOTS
+from helab.utils import settings_defaults
 from helab.utils.settings_defaults import read_setting
 from helab.utils.settings_store import app_settings
 from helab.views.plots import external as ui
@@ -165,7 +166,7 @@ def test_stopping_a_runtime(window: TreePanelWidget, qtbot: QtBot, monkeypatch: 
     dialog = open_script(window, view, path)
     runner = dialog.runner
     if stop == "timeout":
-        monkeypatch.setattr(external, "TIMEOUT", 0.3)
+        monkeypatch.setattr(external, "timeout_seconds", lambda value: 0.3)
     dialog.program.setText(sys.executable)
     dialog.run_button.click()
     qtbot.waitUntil(lambda: bool(work_dirs) and (work_dirs[0] / "console.txt").exists())
@@ -175,7 +176,7 @@ def test_stopping_a_runtime(window: TreePanelWidget, qtbot: QtBot, monkeypatch: 
         if stop == "cancel":
             dialog.cancel_button.click()
         wait(qtbot, dialog)
-        assert ("Cancelled" if stop == "cancel" else "exceeded") in dialog.status.text()
+        assert ("Cancelled" if stop == "cancel" else "exceeded its 0.3 s time limit") in dialog.status.text()
     qtbot.waitUntil(lambda: not runner.in_flight(), timeout=10_000)
     assert not work_dirs[0].exists()
     assert runner.stop()
@@ -206,3 +207,44 @@ def test_installed_runtime(window: TreePanelWidget, view: DatasetView, qtbot: Qt
         check_plot(dialog, first)
     dialog.close()
     assert dialog.runner.stop()
+
+
+def test_time_limit_defaults_long_enough_for_matlab_and_clamps() -> None:
+    assert external.timeout_seconds(None) == external.TIMEOUT >= 300  # (MATLAB's start alone: 10–30 s.)
+    assert external.timeout_seconds("900") == 900
+    assert external.timeout_seconds(5) == external.MIN_TIMEOUT
+    assert external.timeout_seconds(10 ** 9) == external.MAX_TIMEOUT
+    assert external.timeout_seconds("soon") == external.timeout_seconds(float("nan")) == external.TIMEOUT
+
+
+def test_the_runs_time_limit_reaches_the_process(view: DatasetView, tmp_path: Path,
+                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[float] = []
+
+    def execute(command: list[str], work: Path, context: AnalysisContext, timeout: float) -> None:
+        seen.append(timeout)
+        (work / "curve.csv").write_text("1,2\n")
+
+    monkeypatch.setattr(external, "_execute", execute)
+    script = external.ExternalAnalysis(tmp_path / "plot.m", b"trial", sys.executable, 1234.0)
+    meta = script.get_metadata()
+    script.compute("Run", AnalysisContext("job", "Run", view, {}, meta.identity()))
+    assert seen == [1234.0]
+
+
+def test_the_dialog_reads_and_saves_the_time_limit(window: TreePanelWidget, view: DatasetView, qtbot: QtBot,
+                                                   tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    app_settings().setValue(settings_defaults.EXTERNAL_TIME_LIMIT, 1800)
+    path = tmp_path / "mean.m"
+    path.write_text("% stand-in")
+    monkeypatch.setattr(external, "_command", lambda program, ext, work: [program, "-I", "-c", (
+        "from pathlib import Path; Path('curve.csv').write_text('1,100\\n')")])
+    dialog = open_script(window, view, path)
+    assert dialog.limit.value() == 1800
+    dialog.limit.setValue(2400)
+    dialog.program.setText(sys.executable)
+    dialog.run_button.click()
+    wait(qtbot, dialog)
+    assert "Completed" in dialog.status.text(), dialog.status.text()
+    assert int(read_setting(app_settings(), settings_defaults.EXTERNAL_TIME_LIMIT)) == 2400
+    dialog.close()

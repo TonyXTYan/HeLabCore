@@ -82,8 +82,10 @@ file before running again.
 | `labels.txt` | Optional UTF-8 output with the X and Y labels on two lines, including units |
 
 CSV files use commas and no header. At least one selected event is required.
-The initial limits are 1 MiB of source, 2 million input events, 120 seconds of
-runtime, and 100,000 output points within 8 MiB. Keep labels within 512 bytes.
+The limits are 1 MiB of source, 2 million input events and 100,000 output points
+within 8 MiB. Keep labels within 512 bytes. A run stops after its **Time limit**
+(10 minutes unless you change it, 30 s to 24 h; MATLAB alone can take 10–30 s to
+start). HeLab remembers the limit of the last completed run.
 External jobs run one at a time. The window shows the last successful curve
 and a short hash of its source. Keep your original scripts and data for later use.
 
