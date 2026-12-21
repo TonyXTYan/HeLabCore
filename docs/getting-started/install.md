@@ -69,10 +69,10 @@ a normal launch cannot write to.
 
 ## Try the example first
 
-With no Live folder set to open at launch, the first tab and new tabs show the
-local examples folder. [Try three synthetic shots](example.md) or open your own
-folder directly. If you previously relied on HeLab finding a mounted lab drive
-at startup, open that path explicitly with **File › Open**.
+With no Live folder set to open at launch, the first tab and new tabs open the
+lab's data folder when it is there (a mounted lab drive, as before), and
+otherwise the local examples folder. [Try three synthetic shots](example.md) or
+open your own folder with **File › Open**.
 
 If you open freshly extracted example files and see “TXY files are still being
 written”, wait for the files to settle (five seconds by default) and choose

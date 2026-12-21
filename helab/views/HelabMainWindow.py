@@ -32,6 +32,7 @@ from helab.views.PresetsInspector import set_script_finder
 from helab.views.plots.script_tree import TreePanelWidget
 from helab.views.plots.workspace import PlotWorkspace
 from helab.resources.icons import ToolIcons
+from helab.analysis.presets import ScriptRef
 from helab.scripts.standard_v2.counts_per_shot import CountsPerShot
 from helab.utils.constants import (
     APP_BUILD_INFO, APP_COMMIT_HASH, APP_VERSION, DEFAULT_LOAD_MODE, DIR_TEMPS, LOAD_MODE_LABELS,
@@ -95,6 +96,11 @@ ACTIVITY_HINT = "Click for Activity"
 # Started by the updater: how long to look for its run's outcome (it records it right after seeing the started mark).
 UPDATE_OUTCOME_WAIT_S = 20.0
 
+
+
+def _same_path(path: str | None, other: str) -> bool:
+    """Whether two paths name the same folder, as ``bundled_example_folder`` compares (no I/O)."""
+    return path is not None and os.path.normcase(os.path.normpath(path)) == os.path.normcase(os.path.normpath(other))
 
 class HelabMainWindow(QMainWindow):
     DEFAULT_WIDTH = 1600
@@ -1453,18 +1459,25 @@ class HelabMainWindow(QMainWindow):
         """Allow an explicit load without changing the user's Auto Load preference."""
         explorer = self.current_explorer()
         if (explorer is not None and self.action_example.isEnabled()
-                and explorer.selected_path_globally == SYNTHETIC_SHOTS and not explorer.loading):
+                and _same_path(explorer.selected_path_globally, SYNTHETIC_SHOTS) and not explorer.loading):
             explorer.load_to_ram_cache(SYNTHETIC_SHOTS, dwell=False, explicit=True)
 
     def _plot_example(self) -> None:
         """Use the normal plot runner. Recheck the selection in case it changed since the last hint."""
         explorer = self.current_explorer()
         if (explorer is None or not self.action_example.isEnabled()
-                or explorer.selected_path_globally != SYNTHETIC_SHOTS
-                or explorer.folder_opened_path != SYNTHETIC_SHOTS):
+                or not _same_path(explorer.selected_path_globally, SYNTHETIC_SHOTS)
+                or not _same_path(explorer.folder_opened_path, SYNTHETIC_SHOTS)):
             return
-        script = CountsPerShot()
-        self.panel_right_bottom_script_selector.run_analysis(script.get_metadata(), script, "Plot")
+        # The registered entry (its script id), so the plot counts on Basic Plots' row like any other.
+        panel = self.panel_right_bottom_script_selector
+        found = panel.find_script(ScriptRef(CountsPerShot().get_metadata().identity().analysis_id, "Plot"))
+        if isinstance(found, str):
+            logging.warning("Counts per shot isn't registered (%s): plotting the example without it", found)
+            script = CountsPerShot()
+            found = script.get_metadata(), script
+        metadata, analysis = found
+        panel.run_analysis(metadata, analysis, "Plot")
 
     def open_folder_path_dialog(self) -> None:
         # Native file dialogs can themselves block on remote mount metadata.
@@ -2220,10 +2233,10 @@ class HelabMainWindow(QMainWindow):
         self.plots.central_placeholder.set_hint(*HelabMainWindow.central_hint(explorer))
         path = explorer.selected_path_globally
         available = explorer.live is None and not explorer.model.cache.offline
-        example = available and path == SYNTHETIC_SHOTS
+        example = available and _same_path(path, SYNTHETIC_SHOTS)
         loaded = explorer.folder_opened_path == path
         self.plots.central_placeholder.show_example_actions(
-            start=available and path == os.path.dirname(SYNTHETIC_SHOTS),
+            start=available and _same_path(path, os.path.dirname(SYNTHETIC_SHOTS)),
             load=example and not loaded and not explorer.auto_load_ram and not explorer.loading,
             plot=example and loaded and not explorer.load_error)
 
@@ -2259,12 +2272,12 @@ class HelabMainWindow(QMainWindow):
             return (f"{name}: {text[0].lower()}{text[1:]}" + ("" if large[1] else " — Load anyway… asks first"),
                     REFUSED_TOOLTIP if large[1] else LARGE_TOOLTIP)
         if explorer.folder_opened_path == path:
-            if path == SYNTHETIC_SHOTS:
+            if _same_path(path, SYNTHETIC_SHOTS):
                 return "Synthetic shots loaded. Counts per shot should show 12, 24 and 18 events.", ""
             return f"Loaded {name} — run a script to plot it", ""
         if shown:
             return f"Showing previous data for {name} — see Folder details", ""
-        if path == os.path.dirname(SYNTHETIC_SHOTS) and not explorer.model.cache.offline:
+        if _same_path(path, os.path.dirname(SYNTHETIC_SHOTS)) and not explorer.model.cache.offline:
             return "Open your data or try Synthetic shots, a three-shot example.", ""
         node = explorer.model.nodes.get(path)
         if node is not None and node.report is not None and not node.error and not explorer.scan_message:

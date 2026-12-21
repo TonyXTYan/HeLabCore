@@ -66,6 +66,20 @@ def series_plot(points: _Vector, xlabel: str, ylabel: str, parent: QWidget | Non
     return cast("QWidget", plot)
 
 
+def update_series(widget: QWidget, points: _Vector) -> bool:
+    """Show new points in a plot ``series_plot`` drew, keeping the user's zoom and pan; False (draw
+    anew) when the widget isn't that plot or there are no points."""
+    import pyqtgraph as pg
+
+    if not isinstance(widget, pg.PlotWidget) or not len(points):
+        return False
+    items = widget.listDataItems()
+    if len(items) != 1:
+        return False
+    items[0].setData(points[:, 0], points[:, 1])
+    return True
+
+
 _Series = Callable[[tuple[Shot, ...]], Iterable[tuple[float, float]]]
 
 
@@ -120,6 +134,9 @@ def quickplot(title: str, *, xlabel: str = "Shot number", ylabel: str = "Value",
 
             def render(self, result: AnalysisResult, parent: QWidget | None = None) -> QWidget:
                 return series_plot(result.data, xlabel, ylabel, parent)
+
+            def update(self, widget: QWidget, result: AnalysisResult) -> bool:
+                return update_series(widget, result.data)
 
         # The ordinary loader discovers classes defined in the selected module.
         QuickPlot.__module__ = function.__module__
