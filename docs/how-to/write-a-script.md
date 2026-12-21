@@ -1,8 +1,50 @@
 # Write an analysis script
 
-An analysis script is a Python file with a class that derives from `DatasetAnalysis`. HeLab lists
-it in the Scripts panel; clicking one of its actions runs it on the data the current tab shows and
-draws the result in a new plot.
+You can write a small Python function for a single curve or a `DatasetAnalysis`
+class for a custom plot. Both run on the data shown in the current tab.
+
+## Try one file
+
+1. Open the [three synthetic shots](../getting-started/example.md).
+2. In Scripts, use the arrow beside **Load Scripts…**. Choose **New Script… (function)**
+   or **New Script… (class)** and save to a new local file. HeLab tries to open a
+   text editor. You can also edit the file in your usual IDE.
+3. HeLab loads the new file straight away, because the template is its own. To use
+   an existing file, choose **Load File…** from the same menu: review the file and
+   its imports before you accept the trust prompt.
+4. In the **Quick Scripts** group, click **Plot**. Both templates show 100, 120
+   and 110 ms. Set **Shots** to **range** and **From shot** to 2 for the last
+   two points.
+5. Enable **Reload when a script is saved** in that menu or click **Reload**
+   after editing. The automatic option applies to all loaded local script folders.
+   It runs future edits without another prompt. Network shares use manual reload.
+
+A single-file choice lasts until you remove it or quit HeLab. Files chosen in the
+same directory reload together and share one removal action. Only selected files
+are entry points. They can still import other code. To switch between individual
+files and a whole folder, remove the current entry from the menu first.
+
+### Write a function
+
+```python
+from helab.scripts.quick import quickplot
+
+
+@quickplot("Mean arrival time", xlabel="Shot number", ylabel="Mean T (ms)")
+def mean_time(shots):
+    return [(s.id, float(s.t_seconds.mean()) * 1000) for s in shots if s.t_seconds.size]
+```
+
+The function runs on a worker thread and returns numeric (x, y) pairs in plot
+order. HeLab draws the curve on the GUI thread. Each selected shot has an `id`
+and read-only NumPy arrays `t_seconds`, `x_metres` and `y_metres`. Shots arrive in
+ascending ID order. Return an empty list for no points. When no shots are selected,
+HeLab shows an empty plot without calling the function.
+
+Try replacing the return line with `return [(s.id, len(s.t_seconds)) for s in shots]`
+and changing the vertical label to `Events`. With all shots selected, expect 12,
+24 and 18. Give the decorator an explicit `analysis_id` and `version` for a shared
+analysis. The default ID uses the filename stem and function name.
 
 ## Load and reload your scripts
 

@@ -18,7 +18,7 @@ if "--helab-io-helper" in sys.argv:
 if "--helab-script-probe" in sys.argv:
     probe_arg = sys.argv.index("--helab-script-probe")
     from helab.scripts.probe import main as probe_main
-    raise SystemExit(probe_main(sys.argv[probe_arg + 1:probe_arg + 3]))
+    raise SystemExit(probe_main(sys.argv[probe_arg + 1:probe_arg + 4]))
 
 
 UPDATING = ("HeLab is being updated. It starts again by itself when the update has finished; start it then if it "

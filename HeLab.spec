@@ -88,7 +88,7 @@ a = Analysis(
            # The built-in detector profiles as JSON (A10.3; read by ``profile.builtin_files``).
            (str(ROOT / 'helab/convert/builtin_profiles/*.json'), 'helab/convert/builtin_profiles'),
            (str(metadata_path), 'helab')],
-    hiddenimports=["helab.io_helper"] + backend_imports,
+    hiddenimports=["helab.io_helper", "helab.scripts.quick"] + backend_imports,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

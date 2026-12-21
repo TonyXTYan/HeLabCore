@@ -831,3 +831,107 @@ def test_the_panels_polish_runs_no_python_code(qtbot: QtBot, monkeypatch: pytest
     scripts.ensurePolished()
     assert QEvent.Type.PaletteChange not in seen and QEvent.Type.StyleChange not in seen
     assert scripts.start_note.palette().color(QPalette.ColorRole.WindowText).name().lower() == AMBER.lower()
+
+
+def _editor_replace(qtbot: QtBot, source: Path, destination: Path) -> None:
+    """Model an editor saving over a watched file during a brief Windows sharing conflict."""
+    # Only retry the OS rename, never the watcher, script load or plot assertions.
+    for attempt in range(21):
+        try:
+            source.replace(destination)
+            return
+        except PermissionError as error:
+            if getattr(error, "winerror", None) not in (5, 32, 33) or attempt == 20:
+                raise
+            qtbot.wait(50)  # Let Qt process pending directory/file events between attempts.
+
+
+@pytest.mark.parametrize("code", [5, 32, 33, None])
+def test_editor_replace_only_retries_windows_conflicts(qtbot: QtBot, tmp_path: Path,
+                                                       monkeypatch: pytest.MonkeyPatch,
+                                                       code: Optional[int]) -> None:
+    source, target = tmp_path / "editor.tmp", tmp_path / "live.py"
+    source.write_text("new")
+    target.write_text("old")
+    original = Path.replace
+    calls = 0
+
+    def replace(path: Path, dest: Path) -> Path:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            error = PermissionError("blocked")
+            setattr(error, "winerror", code)
+            raise error
+        return original(path, dest)
+
+    monkeypatch.setattr(Path, "replace", replace)
+    if code is None:
+        with pytest.raises(PermissionError):
+            _editor_replace(qtbot, source, target)
+        assert calls == 1
+    else:
+        _editor_replace(qtbot, source, target)
+        assert calls == 2 and target.read_text() == "new"
+
+
+def test_single_file_live_edit(qtbot: QtBot, cache: FolderCache, windows: Windows,
+                               tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    window = new_window(qtbot, cache, windows)
+    write_script(tmp_path, "qs_live_helper", "before")
+    panel = window.scripts
+    monkeypatch.setattr(QMessageBox, "question", lambda *a: QMessageBox.StandardButton.Yes)
+    path = tmp_path / "live.py"
+    panel.add_file(str(path))
+    panel.set_auto_reload(True)
+    panel._settle.setInterval(50)
+    instance = open_plot(qtbot, window, cache)
+    assert shown_tag(instance) == "before"
+    set_values(instance, {"bins": 8})
+    original = instance.metadata.file_hash
+    helper = tmp_path / "qs_live_helper.py"
+    assert str(helper) in panel.watched()
+    helper.write_text("TAG = 'after edit'\n")
+    qtbot.waitUntil(lambda: instance.shown is not None and shown_tag(instance) == "after edit", timeout=10_000)
+    assert instance.metadata.file_hash != original
+    good = path.read_text()
+    replacement = tmp_path / "editor.tmp"
+    replacement.write_text("def broken(:\n")
+    _editor_replace(qtbot, replacement, path)
+    qtbot.waitUntil(lambda: "SyntaxError" in instance._script_note, timeout=10_000)
+    assert shown_tag(instance) == "after edit"
+    replacement.write_text(good.replace("qs_live_helper.TAG,", "'fixed',"))
+    _editor_replace(qtbot, replacement, path)
+    qtbot.waitUntil(lambda: instance.shown is not None and shown_tag(instance) == "fixed", timeout=10_000)
+    assert not instance._script_note and instance.values()["bins"] == 8
+
+
+def test_function_edit_reruns_with_original_selection(qtbot: QtBot, cache: FolderCache, windows: Windows,
+                                                       tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from helab.scripts.templates import FUNCTION
+
+    window = new_window(qtbot, cache, windows)
+    window.view = view_of(dataset("run", range(1, 4)), cache.root_of(folder("run")))
+    panel = window.scripts
+    path = tmp_path / "mean.py"
+    path.write_text(FUNCTION)
+    monkeypatch.setattr(QMessageBox, "question", lambda *a: QMessageBox.StandardButton.Yes)
+    panel.add_file(str(path))
+    meta, = panel.script_manager.get_scripts_in_group("Quick Scripts")
+    cls = panel.script_manager.get_script(meta.script_id)
+    assert cls is not None
+    script = cls()
+    assert isinstance(script, DatasetAnalysis)
+    instance = panel.run_analysis(meta, script, "Plot")
+    assert instance is not None
+    qtbot.waitUntil(lambda: instance.shown is not None, timeout=10_000)
+    assert instance.shown is not None
+    assert instance.shown.data.tolist() == [[1, 1000], [2, 2000], [3, 3000]]
+    set_values(instance, {"first_shot": 2})
+    # Change the active view before the edit. The open plot owns its original data.
+    window.view = view_of(dataset("other", range(5, 7)), cache.root_of(folder("other")))
+    path.write_text(FUNCTION.replace("* 1000", "* 1").replace("(ms)", "(s)"))
+    panel.reload_scripts()
+    qtbot.waitUntil(lambda: instance.shown is not None and instance.shown.data.tolist() == [[2, 2], [3, 3]],
+                    timeout=10_000)
+    assert instance.metadata.file_hash != meta.file_hash

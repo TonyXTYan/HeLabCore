@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import runpy
 from pathlib import Path
 import subprocess
 import sys
@@ -69,6 +70,42 @@ def check_example(app: Path, work: Path) -> None:
         assert done["loaded"] and done["seconds"] < 10, done
         assert (work / "plot-action").exists(), "The example's Plot action could not be imported"
         (work / "plot-action").unlink()
+
+    # Run the two editable templates inside the frozen probe, including the
+    # real rendering backend. A neighbouring file must never be imported.
+    sources = runpy.run_path(str(Path(__file__).resolve().parents[1] / "helab/scripts/templates.py"))
+    (scripts / "unselected.py").write_text("from pathlib import Path\nPath('unselected').touch()\n")
+    for key, symbol in (("CLASS", "MeanArrivalTime"), ("FUNCTION", "mean_time")):
+        name = f"quick_{key}.py"
+        (scripts / name).write_text(sources[key] + f"""
+from pathlib import Path
+import numpy as np
+from helab.analysis.dataset_view import build_view
+from helab.analysis.parameters import effective
+from helab.analysis.results import AnalysisContext, AnalysisResult
+from helab.utils.folder_cache import Dataset
+
+data = {{i: np.load(f"shots/{{i}}.npy", allow_pickle=False) for i in (1, 2, 3)}}
+view = build_view(Dataset("example", "synthetic", data, {{}}, 0))
+script = {symbol}()
+for first, expected in ((1, [100, 120, 110]), (2, [120, 110])):
+    params = effective(script.parameters("Plot"), {{"first_shot": first}})
+    ctx = AnalysisContext("example", "Plot", view, params, script.get_metadata().identity())
+    result = AnalysisResult.of(ctx, "completed", script.compute("Plot", ctx))
+    pane = script.render(result)
+    curve, = pane.listDataItems()
+    x, y = curve.getData()
+    np.testing.assert_array_equal(x, list(range(first, 4)))
+    np.testing.assert_allclose(y, expected, atol=0.001, rtol=0)
+    pane.close()
+Path("{key}.ok").touch()
+""", encoding="utf-8")
+        response = work / f"{key}.jsonl"
+        subprocess.run([app, "--helab-script-probe", scripts, response, json.dumps([name])],
+                       cwd=work, env=env, check=True, timeout=120)
+        assert not (work / "unselected").exists()
+        assert (work / f"{key}.ok").exists(), f"{key} template failed to draw the example"
+        print("Frozen Quick Script verified", key)
 
 
 if __name__ == "__main__":

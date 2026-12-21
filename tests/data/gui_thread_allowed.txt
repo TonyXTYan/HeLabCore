@@ -17,3 +17,5 @@ helab/views/plots/script_tree.py:on_network:cache_paths.current_mounts  # mount 
 # Other.
 helab/views/plots/script_tree.py:FolderProbes._ended:shutil.rmtree  # the probe's own small temp folder (local)
 helab/views/quit_watch.py:exit_soon.watch:time.sleep  # the quit watch's own daemon thread, never the GUI thread
+helab/views/plots/script_tree.py:TreePanelWidget._choose_script:QFileDialog.getOpenFileName  # explicit Python file selection from the Scripts menu
+helab/views/plots/script_tree.py:TreePanelWidget._new_script:QFileDialog.getSaveFileName  # explicit template destination from the Scripts menu

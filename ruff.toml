@@ -5,6 +5,7 @@
 # (ruff is in requirements-docs.txt, not in the app's requirements).
 include = [
     "helab/scripts/base.py",
+    "helab/scripts/quick.py",
     "helab/analysis/dataset_view.py",
     "helab/analysis/parameters.py",
     "helab/analysis/selection.py",

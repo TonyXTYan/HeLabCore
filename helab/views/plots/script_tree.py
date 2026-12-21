@@ -17,18 +17,18 @@ from PyQt6 import sip
 from PyQt6.QtCore import (QCoreApplication, QFileSystemWatcher, QObject, QProcess, QProcessEnvironment, Qt, QTimer,
                           pyqtSignal, pyqtSlot)
 from PyQt6.QtGui import QAction, QBrush, QColor, QPalette
-from PyQt6.QtWidgets import (QComboBox, QDockWidget, QHBoxLayout, QHeaderView, QLabel, QMainWindow,
+from PyQt6.QtWidgets import (QComboBox, QDockWidget, QFileDialog, QHBoxLayout, QHeaderView, QLabel, QMainWindow,
                              QMenu, QMessageBox, QPushButton, QStyle, QToolButton, QTreeWidget, QTreeWidgetItem,
                              QVBoxLayout, QWidget)
 
 from helab.analysis.dataset_view import DatasetView
 from helab.analysis.presets import SavedPlot, ScriptRef, waiting_view
 from helab.analysis.runner import AnalysisRunner, get_analysis_runner
-from helab.scripts import dld, probe, standard, standard_v2
+from helab.scripts import dld, probe, standard, standard_v2, templates
 from helab.scripts.base import DatasetAnalysis, ScriptMetadata
 from helab.scripts.scripts_manager import FolderReads, LoadError, ScriptsManager
 from helab.views.folder_dialog import choose_folder
-from helab.utils import activity
+from helab.utils import activity, file_manager
 from helab.utils.accessible import id_part, identify, identify_buttons
 from helab.utils.colours import AMBER
 from helab.utils.settings_defaults import SCRIPT_AUTO_RELOAD_SETTING, SCRIPT_FOLDERS_SETTING, read_setting
@@ -215,6 +215,7 @@ class _Probe:
     seconds: Optional[float] = None  # How long its import took (``done``'s).
     reads_said: bool = False  # Its ``reads`` line came (after ``done``; its reads may still be None).
     killed: str = ""  # Why it was killed ("": it wasn't).
+    selected: Tuple[str, ...] = ()  # Capture at enqueue. A removal must never widen a pending import.
 
 
 class FolderProbes(QObject):
@@ -240,6 +241,7 @@ class FolderProbes(QObject):
         self._reads: Dict[str, FolderReads] = {}
         # Each passed folder's latest import time in its probe (``import_seconds``): normcase folder -> seconds.
         self._seconds: Dict[str, float] = {}
+        self.selected_files: Callable[[str], Tuple[str, ...]] = lambda folder: ()
         application = QCoreApplication.instance()
         if application is not None:
             application.aboutToQuit.connect(self.stop)
@@ -274,7 +276,8 @@ class FolderProbes(QObject):
             return
         self._rounds.append(({}, set(folders), answer))
         known = {probe.folder for probe in (*self._queue, *self._running.values())}
-        self._queue.extend(_Probe(folder) for folder in folders if folder not in known)
+        self._queue.extend(_Probe(folder, selected=self.selected_files(folder))
+                           for folder in folders if folder not in known)
         self._start_more()
 
     @pyqtSlot()
@@ -309,6 +312,8 @@ class FolderProbes(QObject):
         item.process, item.started = process, time.monotonic()
         self._running[id(process)] = item
         program, arguments = probe.command(item.folder, item.response)
+        if item.selected:
+            arguments.append(json.dumps(item.selected))
         process.start(program, arguments)
         self._timer.start()
 
@@ -516,7 +521,7 @@ class TreePanelWidget(QWidget):
 
         # Add script directory button; its menu: the remembered folders and auto-reload.
         self.load_dir_button = identify(QToolButton(), "load_scripts", "Load Scripts...",
-                                        "Load analysis scripts from a folder; the menu lists the folders loaded")
+                                        "Choose a folder, or use the arrow to load or create a single Python file")
         self.load_dir_button.setText("Load Scripts...")
         self.load_dir_button.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
         self.load_dir_button.clicked.connect(self._on_load_directory)
@@ -597,6 +602,7 @@ class TreePanelWidget(QWidget):
         # meanwhile waits for it); the folders added by Load Scripts… in that round (their own notice); those
         # whose last test import failed (the start note's tooltip says how they were checked).
         self._probes = FolderProbes(self)
+        self._probes.selected_files = self.script_manager.selected_files
         self._probing = False
         # C-4: the round's folders (a plot of one opened meanwhile is held from its start, ``_hold_if_reloading``),
         # and, once its test imports answered, what the real import waits with until no run of them is in flight.
@@ -633,6 +639,74 @@ class TreePanelWidget(QWidget):
         self._update_groups()
         if self.group_selector.count() > 0:
             self.group_selector.setCurrentIndex(0)
+
+    def _choose_script(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Load a Python script", "", "Python files (*.py)")
+        if path:
+            self.add_file(path)
+
+    def _new_script(self, source: str) -> None:
+        path, _ = QFileDialog.getSaveFileName(self, "Create a Python script", "mean_time.py",
+                                              "Python files (*.py)", options=QFileDialog.Option.DontConfirmOverwrite)
+        if not path:
+            return
+        if not path.endswith(".py"):
+            path += ".py"
+        try:
+            with open(path, "x", encoding="utf-8") as handle:
+                handle.write(source)
+        except FileExistsError:
+            QMessageBox.warning(self, "Script already exists", "Choose a new filename to keep the existing file.")
+            return
+        except OSError as error:
+            QMessageBox.warning(self, "Could not save the script", str(error))
+            return
+        # A .py file's default application may execute it. Request a text editor explicitly.
+        if sys.platform == "darwin":
+            opened = file_manager.launch("open", ["-t", path])
+        elif sys.platform == "win32":
+            opened = file_manager.launch("notepad.exe", [path])
+        else:
+            opened = any(file_manager.launch(editor, [path]) for editor in
+                         ("gnome-text-editor", "kate", "gedit", "mousepad", "xed"))
+        if not opened:
+            QMessageBox.information(self, "Script saved", f"Open this file in a text editor to edit it:\n{path}")
+        self.add_file(path, from_template=True)
+
+    def add_file(self, path: str, *, from_template: bool = False) -> None:
+        """Trust individual files for this session. A folder remains one reload unit for shared helpers.
+        ``from_template``: a file New Script… just wrote from HeLab's own template, loaded without the
+        trust question (its code is HeLab's)."""
+        folder, name = os.path.split(ScriptsManager.normal(path))
+        if not name.endswith(".py"):
+            QMessageBox.warning(self, "Load a script", "Choose a Python file ending in .py.")
+            return
+        manager = self.script_manager
+        folder = next((f for f in self._remembered if os.path.normcase(f) == os.path.normcase(folder)), folder)
+        # Refusals first: never ask to trust a file only to turn it away.
+        if folder in self._round:
+            QMessageBox.information(self, "Checking scripts", "Try again after this folder finishes loading.")
+            return
+        selected = manager.selected_files(folder)
+        if self._is_remembered(folder) and not selected:
+            QMessageBox.information(self, "Folder already listed",
+                                    "The whole folder is listed. Remove it from the list before loading one file.")
+            return
+        if not from_template:
+            answer = QMessageBox.question(
+                self, "Trust this Python script?",
+                f"{path}\n\nLoading runs Python code, including imports, during the check and again in HeLab. "
+                "Only load code you trust. Reload on save also runs future edits when enabled. "
+                "Load for this session?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.Cancel)
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+        if not any(os.path.normcase(n) == os.path.normcase(name) for n in selected):
+            manager.select_files(folder, (*selected, name))
+        if not selected:
+            self._remembered.append(folder)
+        self._adding.add(folder)
+        self.reload_scripts([folder])
 
     def _on_load_directory(self) -> None:
         """Handle loading a new script directory selected by the user.
@@ -674,6 +748,8 @@ class TreePanelWidget(QWidget):
             stuck = None
         chosen: List[str] = []
         for folder in self._remembered:
+            if self.script_manager.selected_files(folder):
+                continue
             if stuck is not None:
                 self._skipped[folder] = (f"HeLab stopped while loading {stuck} last time" if stuck else
                                          "HeLab stopped while loading script folders last time")
@@ -837,6 +913,13 @@ class TreePanelWidget(QWidget):
         """Load Scripts…: a new folder is loaded and remembered; one loaded already reloads (its plots
         take the new code)."""
         folder = ScriptsManager.normal(folder)
+        if self.script_manager.selected_files(folder):
+            QMessageBox.information(self, "Individual files already listed",
+                                    "Remove the session’s files from the list before loading the whole folder.")
+            return
+        if folder in self._round and not self._is_remembered(folder):
+            QMessageBox.information(self, "Checking scripts", "Try again after this folder finishes loading.")
+            return
         if any(os.path.normcase(known) == os.path.normcase(folder)
                for known in (*self.script_manager.folders(), *self._remembered)):
             self.reload_scripts([folder])
@@ -874,7 +957,9 @@ class TreePanelWidget(QWidget):
             self._stop_waiting()  # (A reload waiting only for this folder's runs: nothing waits now, L2.)
 
     def _save_folders(self) -> None:
-        app_settings().setValue(SCRIPT_FOLDERS_SETTING, json.dumps(self._remembered))
+        # Never persist a single file selection as permission to load the entire directory.
+        folders = [f for f in self._remembered if not self.script_manager.selected_files(f)]
+        app_settings().setValue(SCRIPT_FOLDERS_SETTING, json.dumps(folders))
 
     def _fill_folders_menu(self) -> None:
         menu = self.folders_menu
@@ -882,12 +967,24 @@ class TreePanelWidget(QWidget):
         for old in self._submenus:  # (clear() deletes the actions, not the submenus: N2.)
             old.deleteLater()
         self._submenus = []
+        menu.addSection("Quick Scripts")
+        for label, key, callback in (
+            ("Load File…", "load_script_file", self._choose_script),
+            ("New Script… (function)", "new_script_function", lambda: self._new_script(templates.FUNCTION)),
+            ("New Script… (class)", "new_script_class", lambda: self._new_script(templates.CLASS)),
+        ):
+            action = QAction(label, menu)
+            action.setObjectName(key)
+            action.triggered.connect(callback)
+            menu.addAction(action)
         folders = list(self._remembered)
         if folders:
             menu.addSection("Script folders")
         for folder in folders:
             why = self._skipped.get(folder)
-            sub = menu.addMenu(folder + (f" (not loaded: {why})" if why else ""))
+            selected = self.script_manager.selected_files(folder)
+            label = f"{', '.join(selected)} (session only) — {folder}" if selected else folder
+            sub = menu.addMenu(label + (f" (not loaded: {why})" if why else ""))
             assert sub is not None
             self._submenus.append(sub)
             reload = sub.addAction("Reload")
@@ -1020,6 +1117,13 @@ class TreePanelWidget(QWidget):
             else:
                 self._skip_folder(folder, failure)
         self._refresh()
+        for folder in sorted(adding):
+            if self.script_manager.selected_files(folder):
+                for script_id in self.script_manager.script_ids(folder):
+                    metadata = self.script_manager.get_script_metadata(script_id)
+                    if metadata is not None:
+                        self.group_selector.setCurrentText(entry_of(metadata.group))
+                        break
         self._show_start_note()
         self._sync_watch()
         adopted, kept = self._adopt(folders)
