@@ -354,7 +354,7 @@ and again just before the final rename:
    containing it.
 2. **Refused:** an in-app conversion or auto-convert targets the folder or writes beside it.
 3. **Warned, then the user decides:** a file in it changed within the warning window
-   (`archive.recent_change_warning`, default 10 minutes, Tony's choice), or has
+   (`archive.recent_change_warning`, default 10 minutes), or has
    an mtime ahead of this PC's clock. This hints at acquisition or a headless
    `helab convert --watch` on another PC, which this HeLab can't see. The dialog names the
    newest file and its age, with Pack anyway and Cancel.
@@ -368,21 +368,22 @@ progress: cancel it first"). The message on refusal says which check failed and 
 
 ## Settings and fixed safety floors
 
-Tony (2026-12-21): HeLabCore's configuration should be as adaptable as possible; what is
-specific to his lab goes in a lab pack ([optional packs](lab-packs/03-optional-packs.md)),
-not into HeLabCore. So every choice above is a setting with a neutral default, which a lab
-pack can preset and the user can see in Settings › Archives.
+Tony (2026-12-21): HeLabCore's configuration should be as adaptable as possible, and values
+specific to one lab don't belong in HeLabCore. So every choice above is a setting with a
+neutral default, shown in Settings › Archives; a lab pack
+([optional packs](lab-packs/03-optional-packs.md)) may preset any of them, for example its
+archive drives or a higher number of copies before removal.
 
-| Setting | HeLabCore default | Tony's lab (set in its lab pack) |
-|---|---|---|
-| `archive.destinations` (archive drives, by data root) and folder layout | none: Browse… only | the lab's two archive drives |
-| `archive.copies_before_removal` | 1 | 2 |
-| `archive.recent_change_warning` | 10 minutes (0 turns the warning off) | 10 minutes |
-| `archive.deletable_suffix` | ` (deletable)` | ` (deletable)` |
-| `archive.pack_format`, compression | zip, Deflate | zip, Deflate |
-| `archive.backends` (optional formats: zstd, rar) | those installed | rar to decide (question 5) |
-| `results.shared_location` ([large runs](large-runs.md)) | HeLab's own cache folder | an SSD, likely the converter PC's |
-| `archive.cloud` ([cloud copies](#7--cloud-copies-future-direction-not-planned)) | off | to decide (question 6) |
+| Setting | HeLabCore default |
+|---|---|
+| `archive.destinations` (archive drives, by data root) and folder layout | none: Browse… only |
+| `archive.copies_before_removal` | 1 (never fewer) |
+| `archive.recent_change_warning` | 10 minutes (0 turns the warning off) |
+| `archive.deletable_suffix` | ` (deletable)` |
+| `archive.pack_format`, compression | zip, Deflate |
+| `archive.backends` (optional formats: zstd, rar) | those installed (rar: question 5) |
+| `results.shared_location` ([large runs](large-runs.md)) | HeLab's own cache folder |
+| `archive.cloud` ([cloud copies](#7--cloud-copies-future-direction-not-planned)) | off (question 6) |
 
 A suffix must change the name and contain no path separator; destinations must be data roots.
 
@@ -405,7 +406,8 @@ A suffix must change the name and contain no path separator; destinations must b
   copy or verify. Removing originals is a separate action, **Remove originals…**, offered
   only when:
   - the run has the configured number of verified copies (`archive.copies_before_removal`,
-    never fewer than 1; Tony's lab sets 2, one on each archive drive; question 3). With
+    never fewer than 1; a lab pack may require more, such as one per archive drive;
+    question 3). With
     fewer, the action is refused and says how many verified copies exist and where;
   - the source still matches the manifest file by file (re-listed and re-stat'ed at that
     moment; any difference refuses);
@@ -417,7 +419,7 @@ A suffix must change the name and contain no path separator; destinations must b
   If that name is taken, HeLab stops and says so; it never overwrites. HeLab stops showing it as a run (a
   "deletable" badge, no loads or scans), and the catalogue records it. Deleting it is a later,
   separate step: a **Delete deletable folders…** list with its own typed confirmation, which
-  re-checks the two verified copies first, or the user's own file manager. Nothing is ever
+  re-checks the required verified copies first, or the user's own file manager. Nothing is ever
   deleted on a schedule.
 - **No overwrites.** Every write is exclusive create into a staging name
   (`.<name>.helab-moving`, as cache moves use) and a rename after verification. Cancel and
@@ -478,7 +480,8 @@ A suffix must change the name and contain no path separator; destinations must b
    **Answered (Tony, 2026-12-21):** yes. A zip is treated like a folder: HeLab spot-checks a
    sample of shots against the manifest and the cache, then uses the cache, with no prompt.
 3. ~~Removing originals: rename or delete, and how many copies first?~~ **Answered (Tony,
-   2026-12-21):** two verified copies first, then rename the folder to mark it deletable
+   2026-12-21):** the required number of verified copies first (a setting; a lab pack may
+   ask for more than one), then rename the folder to mark it deletable
    (`run_042 (deletable)`); deletion happens later, separately.
 4. ~~The quiet time before packing~~ **Answered (Tony, 2026-12-21):** no automatic packing;
    a change within the last 10 minutes gives a warning, not a refusal.

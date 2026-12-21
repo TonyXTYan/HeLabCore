@@ -165,7 +165,7 @@ existing eviction applies. A streaming run sizes its chunks to a share of the bu
 
 ## Future direction: precomputed intermediates (brainstorm, not planned)
 
-Tony (2026-12-21, voice call): the converter PC could run simple analyses right after
+Tony (2026-12-21, voice call): a lab's conversion PC could run simple analyses right after
 conversion, so other machines fetch results over the network instead of reading every TXY,
 and those analyses should stay generic enough for other people's settings, for example
 cropping. No current script needs distributed computing, so this is direction only; the
@@ -183,17 +183,17 @@ transport belongs to [network runners](network-runners-and-web.md) and result re
   histograms. A fine pair-difference histogram can be precomputed, but a crop on where
   particles sit (a halo selection) changes which pairs count, so those analyses still need
   events.
-- **Never in the way.** Run at low priority on the converter PC, behind conversion and Live,
+- **Never in the way.** Run at low priority on the conversion PC, behind conversion and Live,
   and key each result by its inputs' hash, the script's version and its settings, as
   results are keyed today.
 - **Where the shared results live: an SSD, never the archive drives.** Tony (2026-12-21):
   "the archive drive is a slow spinning disk, so we need it on an SSD." Small random reads
   of many results suit an SSD; a spinning disk pays a seek for each. Results are keyed by
   data root (`.helab-root` UUID plus relative path) and by input hash, script version and
-  settings, so they stay valid when a run moves between drives. The likely place is the
-  converter PC's local SSD, with other machines pulling from it over the network. It is a
-  setting (`results.shared_location`, default HeLab's own cache folder) that a lab pack
-  presets; HeLabCore names no machine. **Open:** where exactly; Tony hasn't decided.
+  settings, so they stay valid when a run moves between drives. A natural place is an SSD on
+  the PC that converts the data, with other machines pulling from it over the network. It is a
+  setting (`results.shared_location`, default HeLab's own cache folder) that a lab pack may
+  preset; HeLabCore names no machine. **Open:** where exactly.
 
 ## Staged plan (each stage needs Tony's go)
 
