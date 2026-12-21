@@ -1911,6 +1911,13 @@ class AnalysisInstance(LinkedAnalysisInstance):
             lost.append(f"shot{'' if len(missing) == 1 else 's'} {shots_list(missing)} missing")
         self._reload_note = (f"Reloaded from {where} without {len(changed) + len(missing):,} of its "
                              f"{asked:,} shots: {'; '.join(lost)}") if lost else ""
+        if refusal := self._refusal(self._reload_values if self._reload_values is not None else self.values()):
+            # Over the analysis stop's share of RAM: no run to end the reload, so it isn't marked busy (Reload
+            # stays on for when the limit or the settings change), and Rerun's settings wait for it.
+            self.released.set_state(f"not reloaded: {refusal.removesuffix(': not run')}")
+            self.status_label.setText(f"Not run: {refusal.removesuffix(': not run')}")
+            self._memory_soon()
+            return
         values, self._reload_values = self._reload_values, None
         constants, self._reload_constants = self._reload_constants, None
         self.released.set_state(f"reloading from {where}…", busy=True)

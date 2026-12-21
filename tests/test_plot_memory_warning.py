@@ -212,3 +212,30 @@ def test_no_stop_with_the_ram_unknown(window: Window, qtbot: QtBot, budgeted: Fo
     set_scale(instance, 10)
     qtbot.waitUntil(lambda: shown(instance))
     assert instance.rerun_button.isEnabled() and "not run" not in row_of(instance).label.text()
+
+
+def test_a_released_plot_over_the_stop_isnt_left_reloading(window: Window, qtbot: QtBot,
+                                                            budgeted: FolderCache) -> None:
+    """A released plot whose reload is over the stop (the limit lowered since it ran): nothing runs, and its
+    picture says so with Reload still on, not "reloading…" for ever. Under the stop again, Reload draws it."""
+    from test_plot_ram_budget import folder, hold
+    budgeted.total_ram = 8 * GIB
+    hold(budgeted, dataset("heavy", range(1, 3)))
+    script = Heavy()
+    instance = open_plot(window, qtbot, budgeted.datasets[(folder("heavy"), "sig-heavy-2", 0)], script)
+    open_plot(window, qtbot, dataset("other", range(1, 2)))
+    set_scale(instance, 4)
+    qtbot.wait(20)
+    instance.run()
+    qtbot.waitUntil(lambda: not instance.job_id, timeout=10_000)
+    runs = len(script.budgets)
+    assert instance.release()
+    released = instance.released
+    assert released is not None
+    budgeted.set_ram_limits(RamLimits.checked({"analysis_stop": 40}))  # 3.2 GiB: under 4.
+    instance.run()  # (Rerun on a released plot reloads it.)
+    qtbot.waitUntil(lambda: "not reloaded" in released.state.text())
+    assert released.reload_button.isEnabled() and not instance.job_id and len(script.budgets) == runs
+    budgeted.set_ram_limits(DEFAULT_LIMITS)
+    released.reload_button.click()
+    qtbot.waitUntil(lambda: len(script.budgets) == runs + 1, timeout=10_000)
