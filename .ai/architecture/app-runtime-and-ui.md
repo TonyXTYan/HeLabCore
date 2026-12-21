@@ -8,8 +8,11 @@ on Ground, update it in the same commit as the code; on a floor, propose the cha
 
 ## Standalone example
 
-An ordinary first tab or new tab resolves only the bundled examples folder
-(`DEFAULT_DATA_PATH`). The historical lab paths remain in the test source guard.
+An ordinary first tab or new tab opens the first lab data folder that exists
+(`lab_data_paths(DEV_POTENTIAL_DATA_PATHS)` in `FolderTabWidget.py`: the lab paths without the
+working directory, which always exists), checked by the I/O helper's `resolve` after the window is
+shown, and falls back to the bundled examples folder (`DEFAULT_DATA_PATH`). Tests patch the lab
+paths to none, and the source guard refuses them.
 A configured Live launch still takes precedence. Work Offline retains the existing
 cache-only startup path. File › Try example data opens `SYNTHETIC_SHOTS` in a
 new tab via the usual helper. The action is disabled during Live and Work Offline.

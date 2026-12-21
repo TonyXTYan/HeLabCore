@@ -22,6 +22,7 @@ from helab.convert.profile import builtin_profile
 from helab.convert.user_profiles import ProfileLibrary
 from helab.scripts.base import DatasetAnalysis
 from helab.utils.constants import DEFAULT_DATA_PATH, SYNTHETIC_SHOTS
+from helab.views.FolderExplorer import FolderExplorer
 from helab.views.HelabMainWindow import HelabMainWindow
 
 
@@ -53,6 +54,7 @@ def test_first_plot(qtbot: QtBot, monkeypatch: pytest.MonkeyPatch) -> None:
     assert not hint.try_example.isVisible()
     hint.plot_example.click()
     instance, = window.panel_right_bottom_script_selector.instances()
+    assert instance.metadata.script_id  # (The registered Counts per shot: its row counts the plot.)
     qtbot.waitUntil(lambda: instance.result is not None, timeout=10_000)
     result = instance.result
     assert result is not None and result.state == "completed"
@@ -262,15 +264,22 @@ def test_a_new_tab_falls_back_to_the_example_without_lab_data(
     monkeypatch.setattr("helab.views.FolderTabWidget.DEV_POTENTIAL_DATA_PATHS",
                         [str(tmp_path / "not mounted"), os.getcwd()])
     monkeypatch.setattr("helab.views.FolderTabWidget.DEFAULT_DATA_PATH", DEFAULT_DATA_PATH)
+    resolved: list[str] = []
+    open_to_path = FolderExplorer.open_to_path
+
+    def record(self: FolderExplorer, path: str) -> None:
+        resolved.append(path)
+        open_to_path(self, path)
+
+    monkeypatch.setattr(FolderExplorer, "open_to_path", record)
     window = HelabMainWindow()
     qtbot.addWidget(window)
     qtbot.waitUntil(lambda: window.tab_widget.count() == 1)
     explorer = window.current_explorer()
     assert explorer is not None
-    # (The tab shows the example while the lab paths are checked: give that check time to answer.)
-    qtbot.wait(1000)
-    qtbot.waitUntil(lambda: not any(r.operation == "resolve" for r in explorer.model.cache.requests(explorer.model.owner)),
-                    timeout=10_000)
+    # (The tab shows the example while the lab paths are checked: wait for that check's answer.)
+    qtbot.waitUntil(lambda: bool(resolved), timeout=10_000)
+    assert resolved == [DEFAULT_DATA_PATH]
     assert explorer.target_path == DEFAULT_DATA_PATH
     assert explorer.selected_path_globally == DEFAULT_DATA_PATH
     window.close()
