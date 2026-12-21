@@ -267,6 +267,20 @@ def test_a_process_that_wont_stop_keeps_the_runs_own_outcome(monkeypatch: pytest
         def wait(self, timeout: float) -> int:
             raise subprocess.TimeoutExpired("runtime", timeout)
 
+    class Unreaped(Stubborn):
+        def kill(self) -> None:
+            pass  # (Killed, but never reaped: the wait times out.)
+
     monkeypatch.setattr(os, "killpg", lambda pid, sig: None, raising=False)
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: None)
     external._stop(Stubborn())  # type: ignore[arg-type]
+    external._stop(Unreaped())  # type: ignore[arg-type]
+
+
+def test_escape_deletes_the_run_window(window: TreePanelWidget, view: DatasetView, qtbot: QtBot,
+                                       tmp_path: Path) -> None:
+    path = tmp_path / "mean.m"
+    path.write_text("% stand-in")
+    dialog = open_script(window, view, path)
+    dialog.reject()  # (What Esc does. Qt 6 deletes a WA_DeleteOnClose dialog here too.)
+    qtbot.waitUntil(lambda: window.findChild(ui.ExternalScriptDialog) is None, timeout=5_000)
