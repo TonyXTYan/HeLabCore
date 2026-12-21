@@ -10,8 +10,9 @@ For a local `.m` or `.wls` file, see [Run MATLAB or Wolfram Language](#run-matla
 2. In Scripts, use the arrow beside **Load Scripts…**. Choose **New Script… (function)**
    or **New Script… (class)** and save to a new local file. HeLab tries to open a
    text editor. You can also edit the file in your usual IDE.
-3. Review the file and its imports before accepting the trust prompt. To use an
-   existing file, choose **Load File…** from the same menu.
+3. HeLab loads the new file straight away, because the template is its own. To use
+   an existing file, choose **Load File…** from the same menu: review the file and
+   its imports before you accept the trust prompt.
 4. In the **Quick Scripts** group, click **Plot**. Both templates show 100, 120
    and 110 ms. Set **Shots** to **range** and **From shot** to 2 for the last
    two points.

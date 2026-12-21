@@ -77,6 +77,19 @@ def test_example_respects_cache_only_mode(qtbot: QtBot) -> None:
     window.close()
 
 
+def test_work_offline_hides_the_example_buttons_at_once(qtbot: QtBot, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("helab.views.FolderTabWidget.DEFAULT_DATA_PATH", DEFAULT_DATA_PATH)
+    window = HelabMainWindow()
+    qtbot.addWidget(window)
+    window.show()
+    hint = window.plots.central_placeholder
+    qtbot.waitUntil(hint.try_example.isVisible, timeout=10_000)
+    window.set_work_offline(True)
+    assert not hint.try_example.isVisible() and not hint.open_data.isVisible()
+    window.set_work_offline(False)
+    window.close()
+
+
 def test_downloaded_example(qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A fresh copy works with the public app alone, including the documented analysis and units."""
     hook = Path(__file__).resolve().parents[1] / "docs/hooks/first_plot.py"
