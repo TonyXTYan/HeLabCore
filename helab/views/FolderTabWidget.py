@@ -8,7 +8,7 @@ from PyQt6.QtCore import QDir
 from PyQt6.QtWidgets import QTabWidget, QWidget, QTabBar
 
 from helab.utils.accessible import identify
-from helab.utils.constants import DEFAULT_DATA_PATH
+from helab.utils.constants import DEFAULT_DATA_PATH, DEV_POTENTIAL_DATA_PATHS
 from helab.models.SnapshotFileSystemModel import SnapshotFileSystemModel
 from helab.views.FolderExplorer import FolderExplorer
 
@@ -69,7 +69,9 @@ class FolderTabWidget(QTabWidget):
         if model_root_path is None:
             model_root_path = QDir.rootPath()
 
-        default_candidates = [DEFAULT_DATA_PATH] if target_path is None else None
+        # A lab computer opens its data folder (the first of the lab paths that exists, checked off
+        # the GUI thread); the bundled example is the fallback for everyone else.
+        default_candidates = [*DEV_POTENTIAL_DATA_PATHS, DEFAULT_DATA_PATH] if target_path is None else None
         if target_path is None:
             target_path = DEFAULT_DATA_PATH
 

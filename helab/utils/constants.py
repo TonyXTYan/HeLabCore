@@ -526,7 +526,8 @@ def record_cache_folder() -> None:
 # DIR_CACHES = os.path.join(CURRENT_WORKING_DIRECTORY, 'helab_caches')
 # DIR_TEMP = "/tmp/cache"
 
-# Legacy lab paths are retained for the test source guard only. Never probe them at startup.
+# The lab's data folders: a new tab opens the first that exists (resolved by the I/O helper after the
+# window is shown, never by a stat here), else the bundled example. Tests refuse them (io_ops.infra).
 DEV_POTENTIAL_DATA_PATHS = [
     '/Volumes/dld_output',
     os.path.join(OS_WORKING_DIRECTORY,'tests_sample_data'),
