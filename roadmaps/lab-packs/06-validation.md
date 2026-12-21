@@ -27,6 +27,17 @@ a separate upgrade trial with representative existing preferences.
 - Follow the README on a fresh machine. Verify the versioned help site, version menu
   and offline fallback against the installed release.
 
+## Project and paper trials
+
+- Open a standalone project without a lab folder. Switch between two projects
+  that use different revisions of one profile. Check for settings or scripts
+  left over from the previous project and compare both results after a restart.
+- Update the lab profile, then remove the revision a project requested. Check
+  whether a user can distinguish a missing dependency from a deliberate change.
+- Give a second researcher only the [paper example](07-paper-packs.md) and its
+  documented prerequisites. Try a matching run, a changed input and a missing
+  helper. Compare the reported differences with what actually changed.
+
 Record OS, build, input and script versions, effective settings, expected and observed
 values, timings and any reruns. Label untested cases explicitly. Decide the supported
 matrix and release criteria only after reviewing the evidence.

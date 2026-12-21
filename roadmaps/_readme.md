@@ -18,7 +18,8 @@ How to use it:
 
 ## Ideas under discussion
 
-- 2026-12-20 · [Standalone use and optional lab packs](lab-packs/README.md) — drafts 2–6.
+- 2026-12-20 · [Standalone use and optional lab, project and paper packs](lab-packs/README.md)
+  — drafts 2–7.
   Scope and sequence are open. No implementation or release is scheduled.
 
 ## Historical planning for v0.0.9
