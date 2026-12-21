@@ -31,7 +31,7 @@ from helab.utils.folder_cache import (NEEDS_ROOT_TOOLTIP, OFFLINE_TOOLTIP, PENDI
                                       PLACE_ROOT_ACTION, PLACE_ROOT_TOOLTIP, REVIEW_ROOT_TOOLTIP, Dataset,
                                       pending_root_text, marker_path)
 from helab.utils.number_format import byte_size
-from helab.utils.constants import DEFAULT_LOAD_MODE
+from helab.utils.constants import DEFAULT_LOAD_MODE, bundled_example_folder
 from helab.utils.load_clock import LoadClock
 from helab.utils.time_format import byte_rate, clock as stopwatch, duration, relative_age
 from helab.utils.cache_freshness import CacheFreshness, data_as_of, freshness_tooltip, metadata_date
@@ -2469,6 +2469,8 @@ class FolderExplorer(QWidget):
 
     def place_root_state(self, path: str) -> tuple[bool, str]:
         """Whether Place .helab-root here… is offered for this folder, and its tooltip (memory only)."""
+        if bundled_example_folder(path):
+            return False, "The bundled examples are read-only. Choose a folder of your own."
         cache = self.model.cache
         if not folder_cache.store_options():
             return False, "The disk cache is off for this session"
@@ -2487,6 +2489,8 @@ class FolderExplorer(QWidget):
         marker in the chosen folder, or adopt the one there. Whether it was submitted."""
         from helab.views.DataRootDialogs import ask_place_root
         if self.closed or not folder_cache.store_options() or self.model.cache.offline:
+            return False
+        if bundled_example_folder(path):
             return False
         target = ask_place_root(self, self.model.cache, path)
         if target is None:

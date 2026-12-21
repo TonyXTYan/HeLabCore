@@ -8,7 +8,7 @@ from PyQt6.QtCore import QDir
 from PyQt6.QtWidgets import QTabWidget, QWidget, QTabBar
 
 from helab.utils.accessible import identify
-from helab.utils.constants import DEFAULT_DATA_PATH, DEV_POTENTIAL_DATA_PATHS
+from helab.utils.constants import DEFAULT_DATA_PATH, DEV_POTENTIAL_DATA_PATHS, OS_WORKING_DIRECTORY
 from helab.models.SnapshotFileSystemModel import SnapshotFileSystemModel
 from helab.views.FolderExplorer import FolderExplorer
 
@@ -25,6 +25,13 @@ def root_on_target_drive(model_root_path: str, target_path: str, path: ModuleTyp
     if target_drive and path.normcase(target_drive) != path.normcase(path.splitdrive(model_root_path)[0]):
         return target_drive + sep
     return model_root_path
+
+
+def lab_data_paths(paths: list[str]) -> list[str]:
+    """The data folders a new tab may open before the bundled example: the working directory always
+    exists, so it would hide the example (and any lab path listed after it)."""
+    here = os.path.normcase(os.path.abspath(OS_WORKING_DIRECTORY))
+    return [path for path in paths if path and os.path.normcase(os.path.abspath(path)) != here]
 
 
 class FolderTabWidget(QTabWidget):
@@ -69,7 +76,9 @@ class FolderTabWidget(QTabWidget):
         if model_root_path is None:
             model_root_path = QDir.rootPath()
 
-        default_candidates = DEV_POTENTIAL_DATA_PATHS if target_path is None else None
+        # A lab computer opens its data folder (the first of the lab paths that exists, checked off
+        # the GUI thread); the bundled example is the fallback for everyone else.
+        default_candidates = [*lab_data_paths(DEV_POTENTIAL_DATA_PATHS), DEFAULT_DATA_PATH] if target_path is None else None
         if target_path is None:
             target_path = DEFAULT_DATA_PATH
 

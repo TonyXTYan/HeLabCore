@@ -6,7 +6,7 @@ import random
 
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QMouseEvent
-from PyQt6.QtWidgets import QLabel, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QLabel, QPushButton, QVBoxLayout, QWidget
 
 from helab.utils.accessible import identify
 from helab.views.explorer_text import breakable
@@ -54,6 +54,14 @@ class CentralHint(QWidget):
         self.hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.hint.setWordWrap(True)
         self._layout.addWidget(self.hint)
+        # Keep the narrowest plot area usable. The buttons only take space on example tabs.
+        self.open_data = identify(QPushButton("Open data folder…"), "first_open_data")
+        self.try_example = identify(QPushButton("Try example data"), "first_try_example")
+        self.load_example = identify(QPushButton("Load synthetic shots"), "first_load_example")
+        self.plot_example = identify(QPushButton("Plot counts per shot"), "first_plot_example")
+        for button in (self.open_data, self.try_example, self.load_example, self.plot_example):
+            button.hide()
+            self._layout.addWidget(button, alignment=Qt.AlignmentFlag.AlignHCenter)
         self.tip = identify(ClickableLabel(), "central_tip", description="Show another tip")
         self.tip.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.tip.setWordWrap(True)
@@ -79,6 +87,13 @@ class CentralHint(QWidget):
         self._hint = text
         self.hint.setText(breakable(text))
         self.hint.setToolTip(tooltip)
+
+    def show_example_actions(self, *, start: bool = False, load: bool = False, plot: bool = False) -> None:
+        """Offer the next step only while an example is selected and the workspace is empty."""
+        self.open_data.setVisible(start)
+        self.try_example.setVisible(start)
+        self.load_example.setVisible(load)
+        self.plot_example.setVisible(plot)
 
     def next_tip(self) -> None:
         """The next usage tip, in a shuffled order. The timer moves on only while the hint is

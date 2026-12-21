@@ -83,6 +83,8 @@ a = Analysis(
            (str(ROOT / 'helab/resources/tabler/outline/*.svg'), 'helab/resources/tabler/outline'),
            (str(ROOT / 'helab/resources/tabler/filled/*.svg'), 'helab/resources/tabler/filled'),
            (str(ROOT / 'helab/resources/tabler/LICENSE'), 'helab/resources/tabler'),
+           (str(ROOT / 'helab/resources/examples/Synthetic shots/d_txy_forc*.txt'),
+            'helab/resources/examples/Synthetic shots'),
            # The built-in detector profiles as JSON (A10.3; read by ``profile.builtin_files``).
            (str(ROOT / 'helab/convert/builtin_profiles/*.json'), 'helab/convert/builtin_profiles'),
            (str(metadata_path), 'helab')],

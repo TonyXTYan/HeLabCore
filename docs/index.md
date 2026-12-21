@@ -10,6 +10,7 @@ It runs on macOS, Windows and Linux.
 ## Where to start
 
 - **New to HeLab?** [Install it and open your first folder](getting-started/install.md).
+- **No data yet?** [Try three synthetic shots](getting-started/example.md) and check two plots.
 - **Doing something specific?** The how-to guides cover
   [marking a data root](how-to/data-root.md) so HeLab can cache a folder on disk,
   [following a folder live](how-to/live.md),

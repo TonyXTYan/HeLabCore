@@ -19,8 +19,9 @@ How to use it:
 ## Ideas under discussion
 
 - 2026-12-20 · [Standalone use and optional lab, project and paper packs](lab-packs/README.md)
-  — drafts 2–7.
-  Scope and sequence are open. No implementation or release is scheduled.
+  — 2, 4 and 6 in progress. Draft 3 uses one optional project per tab. 5 and 7 remain drafts.
+- 2026-12-20 · [Other analysis languages](analysis-job-runner.md#candidate-language-adapters)
+  — explore MATLAB, Wolfram Language and Julia through the shared runner. No runtime chosen yet.
 
 ## Historical planning for v0.0.9
 
@@ -158,6 +159,8 @@ Bugs, gaps and flaky tests, open and recently fixed: [known issues](known-issues
   interrupted and malformed writes ([notes](../.ai/sessions/2026-10-08-codex-roadmap-review/notes.md#sample-data)) (2026-10-08).
 - [ ] Empty folders in lighter grey; hidden folders that contain data in black
   (from the old README list).
+- [ ] [Quick Scripts](quick-scripts.md) (2026-12-20) — load and edit individual Python files
+  with templates (A) and a lightweight function interface (B). An interactive workspace (C) stays a draft.
 - [ ] Shared analysis job runner for GUI/agents: language adapters, ownership,
   results, validated reuse and optional versioned script bundles; plain files
   remain usable. Local runner first, open to remote later

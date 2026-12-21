@@ -85,7 +85,7 @@ name_fixed_mount(tempfile.gettempdir())
 # Tests never touch real data (a mounted share, a developer's data folder): helpers, and
 # helab.io_ops' functions called here, refuse such source paths before touching them and note
 # them in this folder, which fails the test (``no_real_data``). New tabs start in an empty folder
-# of their own, never the first of constants.DEV_POTENTIAL_DATA_PATHS that exists.
+# of their own, never a lab data folder (constants.DEV_POTENTIAL_DATA_PATHS) or the bundled examples.
 os.environ["HELAB_TEST_SOURCE_GUARD"] = tempfile.mkdtemp(prefix=f"helab_test_refused_{_worker_id}_")
 START_FOLDER = tempfile.mkdtemp(prefix=f"helab_test_start_{_worker_id}_")
 # The real os.listdir, kept for no_real_data's teardown: it runs before the test's monkeypatch is undone, so a
@@ -429,7 +429,7 @@ def no_real_data(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     that could be real data (``io_ops.infra._guard``) fails, naming it. A refusal noted after its
     test ended (a helper still running) fails the next test of this worker."""
     monkeypatch.setattr("helab.views.FolderTabWidget.DEFAULT_DATA_PATH", START_FOLDER)
-    monkeypatch.setattr("helab.views.FolderTabWidget.DEV_POTENTIAL_DATA_PATHS", [START_FOLDER])
+    monkeypatch.setattr("helab.views.FolderTabWidget.DEV_POTENTIAL_DATA_PATHS", [])
     yield
     notes = Path(os.environ["HELAB_TEST_SOURCE_GUARD"])
     refused: list[str] = []

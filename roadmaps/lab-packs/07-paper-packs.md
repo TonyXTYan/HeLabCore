@@ -19,7 +19,11 @@ For each figure panel or table, a possible record could include
   the numerical tolerance for comparing a rerun with the original.
 
 Explore reusing [analysis sequences and result records](../reproducible-workflows.md#analysis-sequences-and-result-records).
-A project revision alone may omit local edits, imported profiles or plot overrides.
+For a figure spanning several tabs, capture each panel’s own project (if any) and
+the code actually used. A [Quick Script](../quick-scripts.md) may live outside
+version control or have changed since the last successful run. If its original
+source is unavailable, flag the gap before export. For an external analysis,
+record the wrapper, runtime, dependencies and access requirements too.
 
 ## A small experiment
 

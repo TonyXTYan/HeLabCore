@@ -1,7 +1,29 @@
-# Draft 6 · How we might evaluate the ideas
+# 6 · Validate the standalone example
 
-**Proposed checks, no results or release commitments.** Use this matrix to design
-small experiments as the other drafts change. Record each combination separately.
+## Repeatable checks
+
+- Run `pytest tests/test_first_plot.py tests/test_spec_datas.py` with the
+  development environment active. The tests cover startup, file selection,
+  auto-load off, cache-only mode, the regular plot runner, the ZIP, profile
+  import and script failure and recovery. Repeat with `HELAB_SHOW_GUI=1` to
+  exercise the native Qt platform.
+- Build the manual with and without `HELAB_DOCS_OFFLINE=true`. Compare each
+  `getting-started/HeLab-example.zip` with the archive built by
+  [the standalone command](04-public-example.md).
+- For a local build with the offline manual, run
+  `python native/check_example.py PATH_TO_EXECUTABLE` from the active build
+  environment. This checks the packaged data, numerical values and script
+  import twice. The regular Qt tests exercise the Plot action and inspect
+  its results. The frozen probe alone does not show that a window rendered.
+
+Expect counts **12, 24, 18** and mean times **100, 120, 110 ms** to within
+0.001 ms. With the shot range 2–3 only the last two times remain. With all
+shots and a minimum of 20 events, only shot 2 remains.
+
+## Additional trials
+
+Record each installation and platform separately. These are proposed checks,
+with no release commitment.
 
 | Installation | Standalone trial | Optional group trial |
 | --- | --- | --- |
@@ -27,11 +49,15 @@ a separate upgrade trial with representative existing preferences.
 - Follow the README on a fresh machine. Verify the versioned help site, version menu
   and offline fallback against the installed release.
 
-## Project and paper trials
+## Possible future trials for drafts 3, 5 and 7
 
-- Open a standalone project without a lab folder. Switch between two projects
-  that use different revisions of one profile. Check for settings or scripts
-  left over from the previous project and compare both results after a restart.
+- Open the same synthetic shots in two tabs with one project each. Run the same
+  [Quick Script](../quick-scripts.md) with shots 2–3 in one and shot 2 in the other.
+  Expect 120 and 110 ms in the first plot and only 120 ms in the second. Save an
+  edit while the other tab has focus. Check both selections survive reload.
+- Clear the first tab’s project and try standalone analysis. Check that the second
+  tab is unchanged. Repeat with different profile revisions on suitable raw inputs
+  and compare both results after a restart.
 - Update the lab profile, then remove the revision a project requested. Check
   whether a user can distinguish a missing dependency from a deliberate change.
 - Give a second researcher only the [paper example](07-paper-packs.md) and its

@@ -32,8 +32,11 @@ from helab.views.PresetsInspector import set_script_finder
 from helab.views.plots.script_tree import TreePanelWidget
 from helab.views.plots.workspace import PlotWorkspace
 from helab.resources.icons import ToolIcons
+from helab.analysis.presets import ScriptRef
+from helab.scripts.standard_v2.counts_per_shot import CountsPerShot
 from helab.utils.constants import (
     APP_BUILD_INFO, APP_COMMIT_HASH, APP_VERSION, DEFAULT_LOAD_MODE, DIR_TEMPS, LOAD_MODE_LABELS,
+    SYNTHETIC_SHOTS,
     QSPLITTER_STYLESHEET, TOOLBAR_STYLESHEET_LR, cache_dir_refused, read_check_level,
     read_disk_budget, read_io_concurrency, read_live_autosave, read_live_interval, read_load_mode,
     app_folder, read_convert_profile, read_plot_auto_reload, read_ram_budget, read_txy_source,
@@ -93,6 +96,11 @@ ACTIVITY_HINT = "Click for Activity"
 # Started by the updater: how long to look for its run's outcome (it records it right after seeing the started mark).
 UPDATE_OUTCOME_WAIT_S = 20.0
 
+
+
+def _same_path(path: str | None, other: str) -> bool:
+    """Whether two paths name the same folder, as ``bundled_example_folder`` compares (no I/O)."""
+    return path is not None and os.path.normcase(os.path.normpath(path)) == os.path.normcase(os.path.normpath(other))
 
 class HelabMainWindow(QMainWindow):
     DEFAULT_WIDTH = 1600
@@ -515,6 +523,17 @@ class HelabMainWindow(QMainWindow):
             open_action = QAction(' Open', self)
             open_action.triggered.connect(self.open_folder_path_dialog)
             menu_file.addAction(open_action)
+
+            self.action_example = QAction(" Try example data", self)
+            self.action_example.setToolTip("Open three synthetic TXY shots in a new tab")
+            self.action_example.triggered.connect(
+                lambda: self.add_new_folder_explorer_tab(target_path=SYNTHETIC_SHOTS))
+            menu_file.addAction(self.action_example)
+            hint = self.plots.central_placeholder
+            hint.open_data.clicked.connect(open_action.trigger)
+            hint.try_example.clicked.connect(self.action_example.trigger)
+            hint.load_example.clicked.connect(self._load_example)
+            hint.plot_example.clicked.connect(self._plot_example)
 
             if platform.system() == "Windows":
                 self._drive_menu = QMenu("Open Drives", self)
@@ -1435,6 +1454,30 @@ class HelabMainWindow(QMainWindow):
         self.debug_icons_window = DebugIconsWindow()
         self.debug_icons_window.show()
 
+    def _load_example(self) -> None:
+        """Allow an explicit load without changing the user's Auto Load preference."""
+        explorer = self.current_explorer()
+        if (explorer is not None and self.action_example.isEnabled()
+                and _same_path(explorer.selected_path_globally, SYNTHETIC_SHOTS) and not explorer.loading):
+            explorer.load_to_ram_cache(SYNTHETIC_SHOTS, dwell=False, explicit=True)
+
+    def _plot_example(self) -> None:
+        """Use the normal plot runner. Recheck the selection in case it changed since the last hint."""
+        explorer = self.current_explorer()
+        if (explorer is None or not self.action_example.isEnabled()
+                or not _same_path(explorer.selected_path_globally, SYNTHETIC_SHOTS)
+                or not _same_path(explorer.folder_opened_path, SYNTHETIC_SHOTS)):
+            return
+        # The registered entry (its script id), so the plot counts on Basic Plots' row like any other.
+        panel = self.panel_right_bottom_script_selector
+        found = panel.find_script(ScriptRef(CountsPerShot().get_metadata().identity().analysis_id, "Plot"))
+        if isinstance(found, str):
+            logging.warning("Counts per shot isn't registered (%s): plotting the example without it", found)
+            script = CountsPerShot()
+            found = script.get_metadata(), script
+        metadata, analysis = found
+        panel.run_analysis(metadata, analysis, "Plot")
+
     def open_folder_path_dialog(self) -> None:
         # Native file dialogs can themselves block on remote mount metadata.
         # Direct path entry and the asynchronous tree perform no GUI filesystem I/O.
@@ -2091,6 +2134,7 @@ class HelabMainWindow(QMainWindow):
         self.offline_button.setVisible(offline)
         self._update_live_action()
         self._update_folder_status_action()
+        self._update_folder_details()  # (The example's hint buttons show only while online.)
 
     def _update_roots_button(self) -> None:
         count = len(get_folder_cache(get_io_service()).root_duplicates)
@@ -2180,12 +2224,21 @@ class HelabMainWindow(QMainWindow):
         if not self.folder_details.isHidden():
             self.folder_details.show_explorer(explorer, explorer.model.service if explorer else None)
         if explorer is None:
+            self.plots.central_placeholder.show_example_actions()
             self.plots.central_placeholder.set_hint("Select a data folder to begin")
             return
         for dock in self.plots.dock_widgets:
             PlotWorkspace._update_plot_source_label(dock, explorer)
         self.current_tracking_folder_path_is_loading = explorer.loading
         self.plots.central_placeholder.set_hint(*HelabMainWindow.central_hint(explorer))
+        path = explorer.selected_path_globally
+        available = explorer.live is None and not explorer.model.cache.offline
+        example = available and _same_path(path, SYNTHETIC_SHOTS)
+        loaded = explorer.folder_opened_path == path
+        self.plots.central_placeholder.show_example_actions(
+            start=available and _same_path(path, os.path.dirname(SYNTHETIC_SHOTS)),
+            load=example and not loaded and not explorer.auto_load_ram and not explorer.loading,
+            plot=example and loaded and not explorer.load_error)
 
     @staticmethod
     def central_hint(explorer: FolderExplorer) -> tuple[str, str]:
@@ -2219,9 +2272,13 @@ class HelabMainWindow(QMainWindow):
             return (f"{name}: {text[0].lower()}{text[1:]}" + ("" if large[1] else " — Load anyway… asks first"),
                     REFUSED_TOOLTIP if large[1] else LARGE_TOOLTIP)
         if explorer.folder_opened_path == path:
+            if _same_path(path, SYNTHETIC_SHOTS):
+                return "Synthetic shots loaded. Counts per shot should show 12, 24 and 18 events.", ""
             return f"Loaded {name} — run a script to plot it", ""
         if shown:
             return f"Showing previous data for {name} — see Folder details", ""
+        if _same_path(path, os.path.dirname(SYNTHETIC_SHOTS)) and not explorer.model.cache.offline:
+            return "Open your data or try Synthetic shots, a three-shot example.", ""
         node = explorer.model.nodes.get(path)
         if node is not None and node.report is not None and not node.error and not explorer.scan_message:
             if node.txy_count or node.report.d_txy_shots or explorer.on_read_count(path, node.report):
@@ -2415,6 +2472,8 @@ class HelabMainWindow(QMainWindow):
         explorer = current if isinstance(current, FolderExplorer) and not current.closed else None
         enabled, tooltip = explorer.live_state() if explorer is not None else (False, "Live\nOpen a folder tab first.")
         live = explorer is not None and explorer.live is not None
+        # Changing tabs stops Live. Never interrupt an experiment for the tutorial.
+        self.action_example.setEnabled(not live and not self.action_work_offline.isChecked())
         self.action_tab_live.setEnabled(enabled)
         self.action_tab_live.setChecked(live)
         if self.action_tab_live.toolTip() != tooltip:

@@ -43,7 +43,9 @@ the script's methods.
 
 ## A complete example
 
-This script plots the mean arrival time (T) of each shot's events against shot number:
+Try this script with the [three synthetic shots](../getting-started/example.md).
+It plots mean arrival time against shot number with PyQtGraph, the same
+drawing library used by the default counts plot.
 
 ```python
 """Mean arrival time per shot: an example HeLab analysis script."""
@@ -52,10 +54,11 @@ from typing import Any, List, Optional
 
 import numpy as np
 import numpy.typing as npt
-from matplotlib.figure import Figure
+import pyqtgraph as pg
 from PyQt6.QtWidgets import QWidget
 
-from helab.analysis.backends import MatplotlibPane, matplotlib_pane
+from helab.analysis.backends import set_title
+from helab.analysis.empty import empty_pane
 from helab.analysis.follow import LivePolicy
 from helab.analysis.parameters import ParameterSpec
 from helab.analysis.results import AnalysisContext, AnalysisResult
@@ -82,7 +85,7 @@ class MeanArrivalTime(DatasetAnalysis):
             group="My scripts",
             file_path=__file__,
             analysis_id="mylab.mean_arrival_time",
-            version="1",
+            version="2",
         )
 
     def get_actions(self) -> List[str]:
@@ -111,28 +114,33 @@ class MeanArrivalTime(DatasetAnalysis):
         return MeanT(np.array(shots, dtype=np.int64), np.array(means, dtype=np.float64), skipped)
 
     def render(self, result: AnalysisResult, parent: Optional[QWidget] = None) -> QWidget:
-        # GUI thread: build the plot from what compute returned.
-        figure = Figure(layout="constrained")
-        draw(figure, result)
-        return MatplotlibPane(figure, parent)
+        data: MeanT = result.data
+        if not len(data.shots):
+            return empty_pane("No selected shot meets the minimum event count", parent)
+        plot = pg.PlotWidget(parent)
+        plot.setBackground("w")
+        plot.setLabel("bottom", "Shot number")
+        plot.setLabel("left", "Mean T (ms)")
+        plot.showGrid(x=True, y=True, alpha=0.3)
+        plot.plot(pen=pg.mkPen("#285aaa", width=1), symbol="o", symbolSize=6,
+                  symbolBrush="#285aaa", symbolPen=None)
+        draw(plot, result)
+        return plot
 
     def update(self, widget: QWidget, result: AnalysisResult) -> bool:
-        # A rerun (e.g. Live's next shots) redraws in place, keeping the user's zoom.
-        pane = matplotlib_pane(widget)
-        if pane is None:
+        # Keep the user's zoom on a rerun. Redraw from scratch for an empty result.
+        if not isinstance(widget, pg.PlotWidget) or not len(result.data.shots):
             return False
-        pane.redraw(lambda figure: draw(figure, result))
+        draw(widget, result)
         return True
 
 
-def draw(figure: Any, result: AnalysisResult) -> None:
+def draw(plot: Any, result: AnalysisResult) -> None:
     data: MeanT = result.data
-    axes = figure.add_subplot()
-    axes.plot(data.shots, data.mean_t * 1e3, "o-", markersize=3)
-    axes.set_xlabel("Shot number")
-    axes.set_ylabel("Mean T (ms)")
-    note = f" · {data.skipped} shots below the minimum" if data.skipped else ""
-    figure.suptitle(f"{result.input.short()} · {len(data.shots)} shots{note}", fontsize=9)
+    curve, = plot.listDataItems()
+    curve.setData(data.shots, data.mean_t * 1e3)
+    note = f" · {data.skipped} below minimum" if data.skipped else ""
+    set_title(plot, f"{result.input.short()} · {len(data.shots)} shots{note}")
 ```
 
 What each part does:
@@ -153,7 +161,7 @@ What each part does:
   shot number to its events, an (n, 3) array of T (s after the trigger), X and Y (m), in
   ascending shot order. `view.events(shots)` joins chosen shots into one array.
 - **`render`** builds the plot's widget from the result; `result.data` is what `compute`
-  returned. `MatplotlibPane` shows a Matplotlib figure with its toolbar.
+  returned. The vertical axis shows milliseconds, so `draw` multiplies seconds by 1,000.
 - **`update`** (optional) shows a newer result in the plot already drawn. Return `False` to have
   `render` draw it anew instead.
 
@@ -172,7 +180,7 @@ What each part does:
   NumPy refuses to write to them. Call `.copy()` on an array before changing it.
 - **Let a long run stop.** Call `context.check()` between steps or in long loops: it ends the run
   when the user cancels it. Or test `context.cancelled()` and return early.
-- **Use Matplotlib's `matplotlib.figure.Figure`, never `pyplot`.**
+- If you choose Matplotlib, use `matplotlib.figure.Figure` and avoid `pyplot`.
 - **Errors don't stop HeLab.** If `compute` or `render` raises, the plot says it failed and why
   (a plot already showing a result keeps it, with the error above it); if another method raises,
   HeLab logs it and goes on.
