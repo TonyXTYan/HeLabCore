@@ -73,6 +73,16 @@ RAM budget or 10 % of RAM, a folder isn't loaded automatically: the line says
 "Large folder · ~X in RAM" with **Load anyway…** and **No auto-load**. Loading it anyway asks
 you to tick "I understand this may slow down or stop HeLab". Above 30 % of RAM it doesn't load.
 
+**Plots too large to run.** A plot that can estimate its memory from its settings (the XY, XT,
+YT histograms and Plane projections) warns on its settings page from 50 % of the RAM budget, and
+still runs. Over 75 % of the computer's RAM it doesn't run: its settings page says so, with
+**Undo**, and Rerun is off until the settings bring it under.
+
+**RAM limits.** Every percentage above is a setting, under **Settings › Cache › RAM limits**:
+the four shares of the RAM budget in one column, the three shares of the computer's RAM in the
+other. None of the second kind can be set above 90 % of RAM, and the load question is never
+above the refusal. The numbers above are the defaults.
+
 ## Your choices per folder
 
 Right-click a folder for:

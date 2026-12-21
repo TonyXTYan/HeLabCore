@@ -39,7 +39,7 @@ from helab.utils.constants import (
     SYNTHETIC_SHOTS,
     QSPLITTER_STYLESHEET, TOOLBAR_STYLESHEET_LR, cache_dir_refused, read_check_level,
     read_disk_budget, read_io_concurrency, read_live_autosave, read_live_interval, read_load_mode,
-    app_folder, read_convert_profile, read_plot_auto_reload, read_ram_budget, read_txy_source,
+    app_folder, read_convert_profile, read_plot_auto_reload, read_ram_budget, read_ram_limits, read_txy_source,
 )
 from helab.utils.number_format import byte_size, byte_unit
 from helab.utils.settings_defaults import (
@@ -56,11 +56,10 @@ from helab.views.FolderDetailsPanel import FolderDetailsPanel
 from helab.views.FolderInfoWindow import FolderInfoSources, FolderInfoWindow
 from helab.views.HoverMenuToolButton import HoverMenuToolButton
 from helab.views.FolderExplorer import (
-    AUTO_LOAD_OFF_TOOLTIP, AUTO_LOAD_PAUSED, AUTO_LOAD_PAUSED_TOOLTIP, FOLDER_INFO_SHORTCUT, LARGE_TOOLTIP,
-    REFUSED_TOOLTIP, IO_SPINNER, FolderExplorer, paint_spinner,
+    AUTO_LOAD_OFF_TOOLTIP, AUTO_LOAD_PAUSED, AUTO_LOAD_PAUSED_TOOLTIP, FOLDER_INFO_SHORTCUT,
+    IO_SPINNER, FolderExplorer, paint_spinner,
 )
 from helab.views.explorer_live import ARM_AUTO_CONVERT
-from helab.views.explorer_text import large_text
 from helab.views.FolderTabWidget import FolderTabWidget
 from helab.views import live_launch, state_dump
 from helab.views.ActivityWindow import ActivityActions, ActivitySources, ActivityWindow, ClickOpens
@@ -628,6 +627,7 @@ class HelabMainWindow(QMainWindow):
             get_io_service().configure_concurrency(
                 read_io_concurrency(settings))
             set_disk_budget(read_disk_budget(settings))
+            get_folder_cache(get_io_service()).set_ram_limits(read_ram_limits(settings))
             get_folder_cache(get_io_service()).set_ram_budget(read_ram_budget(settings))
             get_folder_cache(get_io_service()).check_level = read_check_level(settings)
             self._apply_live_settings(settings)
@@ -1334,6 +1334,7 @@ class HelabMainWindow(QMainWindow):
             # Saves waiting for an answer get room plans for the new budget.
             cache.cache_admin("inventory")
         cache.update_auto_load_pause()
+        cache.set_ram_limits(read_ram_limits(settings))
         dropped = cache.set_ram_budget(read_ram_budget(settings))
         if dropped:
             size = sum(int(dataset.metadata.get("bytes", 0)) for dataset in dropped)
@@ -1341,7 +1342,9 @@ class HelabMainWindow(QMainWindow):
                                     f"folder{'' if len(dropped) == 1 else 's'} ({byte_size(size, 'ram')}) not shown in tabs")
         if (budget := self.plots.ram_budget) is not None:
             budget.auto_reload = read_plot_auto_reload(settings)
-            budget.check()  # The plots' share of a new budget.
+            # The plots' share of a new budget, against the new limits (a change of either tells the plots,
+            # ``RamBudget.changed``: their memory warning and stop follow).
+            budget.check()
         self.apply_auto_scan_visible(read_setting(settings, AUTO_SCAN_VISIBLE_SETTING, typed=True))
         if (check := getattr(self, "update_check", None)) is not None:  # (A test's window may have none.)
             check.settings_changed()
@@ -2268,9 +2271,9 @@ class HelabMainWindow(QMainWindow):
         if explorer.auto_load_off(path) and not shown:
             return f"{name}: auto-load off for this folder — right-click it › Load data", AUTO_LOAD_OFF_TOOLTIP
         if (large := explorer.large_state(path)) is not None and not shown:
-            text = large_text(*large)
+            text = explorer.large_label(large)
             return (f"{name}: {text[0].lower()}{text[1:]}" + ("" if large[1] else " — Load anyway… asks first"),
-                    REFUSED_TOOLTIP if large[1] else LARGE_TOOLTIP)
+                    explorer.large_tip(large))
         if explorer.folder_opened_path == path:
             if _same_path(path, SYNTHETIC_SHOTS):
                 return "Synthetic shots loaded. Counts per shot should show 12, 24 and 18 events.", ""

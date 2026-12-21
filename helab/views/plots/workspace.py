@@ -17,7 +17,6 @@ from PyQt6.QtCore import Qt, QSettings, QTimer
 from PyQt6.QtWidgets import QDockWidget, QLabel, QMainWindow, QMessageBox, QSizePolicy, QToolButton, QVBoxLayout, QWidget
 
 from helab.analysis.budget import RamBudget
-from helab.analysis.budget_core import DIALOG_SHARE, RELEASE_SHARE, WARN_SHARE
 from helab.analysis.dataset_view import DatasetView, Held, held_of, view_of
 from helab.analysis.live_feed import LiveFeed
 from helab.analysis.results import DISK_CACHED, FROM_DISK, AnalysisResult
@@ -59,8 +58,8 @@ class PlotWorkspace:
         self.live_feed = LiveFeed(host)
         # The active plot's settings (the window places it, top right).
         self.panel_right_top_plot_settings = PlotSettingsPanel(parent=host)
-        # Shown from 50 % of the RAM budget (loaded folders and plots); opens their sizes. The
-        # window places it in its status bar.
+        # Shown from the status share of the RAM budget (50 %, Settings → Cache › RAM limits: loaded folders and
+        # plots); opens their sizes. The window places it in its status bar.
         self.ram_button = identify(QToolButton(), "ram_budget", "RAM budget",
                                    "Show the sizes of the loaded folders and plots")
         self.ram_button.setAutoRaise(True)
@@ -88,8 +87,9 @@ class PlotWorkspace:
         self.panel_right_top_plot_settings.detach()
 
     def setup_ram_budget(self, cache: FolderCache, settings: QSettings) -> None:
-        """Plots count toward the RAM budget: from 50 % the status bar's button (``ram_button``),
-        the 75 % window once per crossing, and plots released above 80 % (``RamBudget``)."""
+        """Plots count toward the RAM budget: from its status share (50 %) the status bar's button
+        (``ram_button``), the window share's (75 %) window once per crossing, and plots released above the
+        release share (80 %; ``RamBudget``, shares from Settings → Cache › RAM limits)."""
         self.ram_budget = RamBudget(cache, self.panel_right_top_plot_settings, self.host)
         self.ram_budget.auto_reload = read_plot_auto_reload(settings)
         self.ram_budget.changed.connect(self._update_ram_button)
@@ -99,35 +99,37 @@ class PlotWorkspace:
         self._ram_report = None
 
     def _update_ram_button(self) -> None:
-        """From 50 % of the RAM budget the status bar says how much is in use (amber from 75 %)."""
+        """From the status share of the RAM budget (50 %) the status bar says how much is in use (amber from
+        the window's share, 75 %)."""
         budget = self.ram_budget
         assert budget is not None  # Connected by setup_ram_budget.
-        usage = budget.usage
-        self.ram_button.setVisible(usage.share >= WARN_SHARE)
-        if usage.share < WARN_SHARE:
+        usage, shares = budget.usage, budget.cache.ram_limits
+        self.ram_button.setVisible(usage.share >= shares.share("status"))
+        if usage.share < shares.share("status"):
             return
         released = budget.released_count()
         self.ram_button.setText(f"RAM {usage.share:.0%} of budget")
-        self.ram_button.setStyleSheet(f"color: {AMBER};" if usage.share >= DIALOG_SHARE else "")
+        self.ram_button.setStyleSheet(f"color: {AMBER};" if usage.share >= shares.share("window") else "")
         self.ram_button.setToolTip(
             f"Loaded folders and plots use {byte_size(usage.total, 'ram')} of the {byte_size(usage.budget, 'ram')} RAM budget "
             f"(Settings → Cache): folders {byte_size(usage.datasets, 'ram')}, plots {byte_size(usage.plots, 'ram')} more.\n"
-            f"Above {RELEASE_SHARE:.0%}, plots not viewed lately are released (each keeps a picture and reloads "
+            f"Above {shares.release}%, plots not viewed lately are released (each keeps a picture and reloads "
             "when shown)." + (f"\n{released} plot{'' if released == 1 else 's'} released now." if released else "")
             + "\nClick for the biggest plots and folders.")
 
     def _plots_released(self, count: int) -> None:
+        release = self.folder_cache().ram_limits.release
         self._notice(f"Released {count} plot{'' if count == 1 else 's'} to keep RAM under "
-                                f"{RELEASE_SHARE:.0%} of its budget: shown again, each reloads")
+                     f"{release}% of its budget: shown again, each reloads")
 
     def ram_report_text(self) -> tuple[str, str]:
-        """The 75 % window's text: how RAM stands, and the biggest plots and folders."""
+        """The biggest-plots window's text: how RAM stands, and the biggest plots and folders."""
         budget = self.ram_budget
         assert budget is not None  # Shown only once setup_ram_budget ran.
-        usage = budget.usage
+        usage, release = budget.usage, budget.cache.ram_limits.release
         plots, folders = budget.biggest()
         text = (f"Loaded folders and plots use {byte_size(usage.total, 'ram')}, {usage.share:.0%} of the RAM budget "
-                f"({byte_size(usage.budget, 'ram')}, Settings → Cache). Above {RELEASE_SHARE:.0%}, HeLab first drops "
+                f"({byte_size(usage.budget, 'ram')}, Settings → Cache). Above {release}%, HeLab first drops "
                 "loaded folders no tab shows, then releases plots not viewed lately: each keeps a picture and "
                 "reloads from RAM or the disk cache when shown again. Closing plots or tabs frees RAM too.")
         lines = ["Biggest plots:", *(f"  {label} — {byte_size(size, 'ram')}" for label, size in plots)] if plots else []

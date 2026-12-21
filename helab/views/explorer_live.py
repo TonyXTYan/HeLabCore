@@ -714,7 +714,8 @@ class LiveController:
                            else f"{plural(count, 'shot')} changed in the folder" if reason == "changed"
                            else f"{plural(count, 'shot')} missing from the folder")
             elif kind == "too_large":
-                message = large_text(int(event.get("estimate", 0)), bool(event.get("refused")))
+                message = large_text(int(event.get("estimate", 0)), bool(event.get("refused")),
+                                     self.explorer.model.cache.ram_limits.load_refuse)
             else:
                 message = str(event.get("message") or "Cancelled — Retry").removesuffix(" — Retry")
             if what == "save":

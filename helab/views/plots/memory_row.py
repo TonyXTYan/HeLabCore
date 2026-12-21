@@ -1,8 +1,10 @@
 """A plot's memory warning on its settings page: one line, shown while the memory its settings would take
-(``DatasetAnalysis.estimated_bytes``) reaches ``budget_core.ESTIMATE_WARN_SHARE`` of HeLab's RAM budget, with
-**Undo** (the settings as they were while under it) and **Cancel** (the run in flight). Hidden otherwise, with the
-budget unknown, and for a script that gives no estimate. The plot runs either way; the logic is the plot's
-(``AnalysisInstance._memory_check``)."""
+(``DatasetAnalysis.estimated_bytes``) reaches the warning share of HeLab's RAM budget (``RamLimits.estimate_warn``,
+50 % by default, Settings → Cache › RAM limits), with **Undo** (the settings as they were while under it) and
+**Cancel** (the run in flight). Hidden otherwise, with the budget unknown, and for a script that gives no estimate.
+The plot still runs, unless the estimate is over the stop share of the computer's RAM (``RamLimits.analysis_stop``,
+75 % by default): then the line says it doesn't run (``show_refusal``) and the plot submits nothing until its
+settings bring it under. The logic is the plot's (``AnalysisInstance._memory_check``, ``_submit``)."""
 from __future__ import annotations
 
 from typing import Optional
@@ -40,6 +42,15 @@ class MemoryRow(QWidget):
         """Shown with ``text``; ``undo``: what Undo puts back, for its tooltip ("" disables it)."""
         self.label.setText(f"⚠ {text}")
         self.label.setToolTip(f"⚠ {text}. The plot still runs: Undo puts the settings back, Cancel stops the run.")
+        self.undo.setEnabled(bool(undo))
+        self.undo.setToolTip(f"Put back: {undo}" if undo else "No settings under the warning to go back to")
+        self.show()
+
+    def show_refusal(self, text: str, undo: str) -> None:
+        """Shown with ``text``: the plot doesn't run with these settings; ``undo`` as in ``show_warning``."""
+        self.label.setText(f"⚠ {text}")
+        self.label.setToolTip(f"⚠ {text}. HeLab doesn't run a plot that could take more RAM than this computer can "
+                              "spare (Settings → Cache › RAM limits): Undo puts the settings back.")
         self.undo.setEnabled(bool(undo))
         self.undo.setToolTip(f"Put back: {undo}" if undo else "No settings under the warning to go back to")
         self.show()

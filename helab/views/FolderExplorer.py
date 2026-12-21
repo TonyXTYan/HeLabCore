@@ -40,7 +40,7 @@ from helab.views.ElidedLabel import ElidedLabel
 from helab.views.explorer_convert import ExplorerConverter
 from helab.views.explorer_live import ARM_AUTO_CONVERT, LiveController, LiveSession, live_brief
 from helab.views import tooltips
-from helab.views.explorer_text import large_text, middle, plural
+from helab.views.explorer_text import large_text, large_tooltip, middle, plural, refused_tooltip
 
 # Where a load's data came from, as the cache summary and Folder details name it.
 LOAD_ORIGINS = {"disk": "disk cache", "files": "TXY files", "memory": "memory"}
@@ -60,10 +60,8 @@ def load_origin(source: str, counts: Mapping[str, int]) -> str:
 AUTO_LOAD_PAUSED = "Auto-load paused — disk cache 80% full"
 AUTO_LOAD_PAUSED_TOOLTIP = ("Load this folder now. Automatic loading of folders without cached data is paused "
                             "while the disk cache is 80% full; free space in Settings → Cache.")
-# A folder whose data would take too much RAM (roadmap S8): automatic loads never start it.
-LARGE_TOOLTIP = ("Automatic loads skip folders larger than the RAM budget or 10% of RAM (their TXY files' size). "
-                 "Load anyway… asks first.")
-REFUSED_TOOLTIP = "Folders larger than 30% of RAM are never loaded."
+# A folder whose data would take too much RAM (roadmap S8): automatic loads never start it. Its texts name the
+# shares of RAM set in Settings → Cache › RAM limits (``explorer_text.large_tooltip``, ``refused_tooltip``).
 # The user's choice for a folder (S10): selecting it loads nothing.
 AUTO_LOAD_OFF = "Auto-load off for this folder"
 # File › Folder info…'s shortcut (Q64.2: ⌘I on macOS, Ctrl+I elsewhere; Finder's Get Info).
@@ -1060,11 +1058,20 @@ class FolderExplorer(QWidget):
             dates.append(cache.cache_status(path).info.get("saved_at"))
         return any(isinstance(date, (int, float)) and date > since for date in dates)
 
+    def large_label(self, large: tuple[int, bool]) -> str:
+        """``explorer_text.large_text`` for ``large_state``'s (estimate, refused), with the refusal's share."""
+        return large_text(*large, refuse_percent=self.model.cache.ram_limits.load_refuse)
+
+    def large_tip(self, large: tuple[int, bool]) -> str:
+        """The tooltip for ``large_state``'s (estimate, refused): why it doesn't load, with the shares set."""
+        limits = self.model.cache.ram_limits
+        return refused_tooltip(limits.load_refuse) if large[1] else large_tooltip(limits.load_ask)
+
     def _large_blocked(self, path: str, explicit: bool) -> bool:
         """Whether a load of ``path`` mustn't start for being large (S8), from what memory knows.
 
         Automatic loads above the warning threshold don't start and show "Load anyway…";
-        deliberate ones ask first. Above 30% of RAM nothing loads. For data already in RAM only
+        deliberate ones ask first. Above the refusal's share of RAM (30% by default) nothing loads. For data already in RAM only
         a helper's stop counts (what a load would add to it).
         """
         cache = self.model.cache
@@ -1761,7 +1768,7 @@ class FolderExplorer(QWidget):
             return f"{count} background load{'' if count == 1 else 's'}"
         large = self.large_state(self.selected_path_globally)
         if large is not None and not self.loading:
-            return large_text(*large)
+            return self.large_label(large)
         warning = self.model.cache.mount_warning(self.selected_path_globally)
         if warning is not None:
             return warning[0]
@@ -1896,7 +1903,7 @@ class FolderExplorer(QWidget):
         self.retry_button.setToolTip(LIVE_RETRY_TOOLTIP if live_error else
                                      MISMATCH_RETRY_TOOLTIP if mismatched and self.load_error else
                                      "Load this folder again" if self.load_error else
-                                     LARGE_TOOLTIP if offer_large else
+                                     large_tooltip(self.model.cache.ram_limits.load_ask) if offer_large else
                                      AUTO_LOAD_PAUSED_TOOLTIP if paused else
                                      AUTO_LOAD_OFF_TOOLTIP if off else
                                      "Wait for this folder's refresh to finish" if not self.retry_button.isEnabled() else
@@ -1931,7 +1938,7 @@ class FolderExplorer(QWidget):
                 text += f" · {self.load_error}"
             elif large is not None and not (self.loading and self._load_path == path):
                 # Why the update didn't load: the shown data stays.
-                text += f" · {large_text(*large)}"
+                text += f" · {self.large_label(large)}"
         elif report is None:
             text = (self.retry_message(retrying) if retrying else
                     f"Loading · {self.loading_message}" if self.loading and self._load_path == path else
@@ -1967,7 +1974,7 @@ class FolderExplorer(QWidget):
             elif off and not (self.loading and self._load_path == path):
                 text += f" · {AUTO_LOAD_OFF}"
             elif large is not None and not (self.loading and self._load_path == path):
-                text += f" · {large_text(*large)}"
+                text += f" · {self.large_label(large)}"
         elif report.d_dld_shots or node and node.raw_count:
             raw = node.raw_count if node else len(report.d_dld_shots or [])
             text = f"{raw:,} raw shot{'s' if raw != 1 else ''} found · No converted TXY files"
@@ -1986,7 +1993,7 @@ class FolderExplorer(QWidget):
                 text += f" · {scan_message}"
         self.folder_summary_label.setText(text)
         # Amber while the selected folder is too large to load automatically, like freshness warnings.
-        self.folder_summary_label.setStyleSheet(f"color: {AMBER};" if large is not None and large_text(*large) in text
+        self.folder_summary_label.setStyleSheet(f"color: {AMBER};" if large is not None and self.large_label(large) in text
                                                 else "")
         self._fit_selected_label()
         load_details = ""
@@ -2004,7 +2011,7 @@ class FolderExplorer(QWidget):
         self.folder_summary_label.setToolTip("\n".join(filter(None, (
             path, load_details, scan_error, self.load_error, self.loading_tooltip,
             (mount_notice[1] if (mount_notice := self.model.cache.mount_warning(path)) else ""),
-            (REFUSED_TOOLTIP if large[1] else LARGE_TOOLTIP) if large else ""))))
+            self.large_tip(large) if large else ""))))
         self._update_cache_summary(path, report)
         checked_at = node.checked_at if node else 0
         if checked_at and node and node.scanned_at is not None:

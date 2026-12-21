@@ -76,7 +76,8 @@ the events flattened onto it. Every axis is a velocity at the same scale, so a p
   that gives every histogram the same span; **Bins per axis**; the colour scale (sqrt, log, power γ). A
   histogram of more than 1,000 bins a side is drawn from the mean of blocks of bins, at most 1,000 a side (its
   title says so); the counts keep every bin. Many bins on several planes take a lot of memory: the settings
-  page warns when the plot would take half of HeLab's RAM budget, as it does for the XY, XT, YT histograms.
+  page warns when the plot would take half of HeLab's RAM budget, as it does for the XY, XT, YT histograms,
+  and the plot doesn't run over 75 % of the computer's RAM (both are Settings › Cache › RAM limits).
 - **3D view**: point size, opacity, the display cap and how solid the planes are drawn.
 
 It is drawn with Plotly (turn the 3D view with the mouse; it keeps its camera as Live adds shots) or Matplotlib.
@@ -114,7 +115,8 @@ colour have none.) The settings:
   plane). When the memory the settings would take reaches half of HeLab's RAM budget (Settings › Cache), a
   line above **Rerun with these settings** says so as you change them, with **Undo** (puts back the
   settings as they were before it) and **Cancel** (stops the run in flight). If you press neither, the plot
-  still runs, and its title says so too.
+  still runs, and its title says so too. Over 75 % of the computer's RAM it doesn't run: the line says so,
+  **Rerun** is off, and **Undo** puts the settings back. Both shares are in Settings › Cache › RAM limits.
 - **Blur**: six filters, each in its own section with an **On** switch; its settings show once it's on. They
   run one after another, in increasing **Order** (filters with the same number run in the order listed), and
   each plane's title lists the ones that ran:

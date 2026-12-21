@@ -1,6 +1,6 @@
 """Plots count toward the RAM budget (helab/analysis/budget.py): the counter (datasets held plus
 what plots hold beyond them, shared arrays once), the thresholds (50 % status bar, 75 % window
-once per crossing, release above 80 %), the release order and exemptions, the released plot's
+once per crossing, release above 80 %; settings: Settings → Cache › RAM limits), the release order and exemptions, the released plot's
 picture, and reloading it from RAM or the disk cache only, by its shots' fingerprints."""
 from __future__ import annotations
 
@@ -39,6 +39,7 @@ from helab.utils.dash_server import dash_server
 from helab.utils.folder_cache import Dataset, FolderCache, get_folder_cache
 from helab.utils.io_service import IOService
 from helab.utils.ram_buffers import buffer_of, buffers
+from helab.utils.ram_limits import RamLimits
 from helab.views.CacheTab import CacheTab
 
 ROWS = 1000  # events per shot: 24 kB a shot
@@ -294,6 +295,57 @@ def test_thresholds_status_bar_window_once_per_crossing_with_hysteresis(window: 
     cache.max_data_bytes = 40 * SHOT_BYTES
     budget.check()
     assert budget.usage.share == pytest.approx(1.0) and cache.holds(shown) and not window.notices
+
+
+def test_the_thresholds_are_settings(window: Window, cache: FolderCache, qtbot: QtBot) -> None:
+    """Settings → Cache › RAM limits: the status bar, the window (re-armed 5 points below it) and the release
+    share follow ``FolderCache.ram_limits``; a change of limits alone tells the plots (``changed``)."""
+    budget = window.budget
+    warnings: list[None] = []
+    changes: list[None] = []
+    budget.warning.connect(lambda: warnings.append(None))
+    budget.changed.connect(lambda: changes.append(None))
+    shown = hold(cache, dataset("shown", range(1, 41)))
+    cache.retain("tab", shown)
+    cache.max_data_bytes = int(40 * SHOT_BYTES / 0.40)
+    budget.check()
+    assert window.plots.ram_button.isHidden()
+    before = len(changes)
+    cache.set_ram_limits(RamLimits.checked({"status": 30, "window": 35, "release": 90}))
+    budget.check()  # The same usage, new limits: shown, amber, and the window once.
+    assert len(changes) == before + 1 and not window.plots.ram_button.isHidden() and len(warnings) == 1
+    assert "Above 90%" in window.plots.ram_button.toolTip()
+    box = window.plots._ram_report
+    assert isinstance(box, QMessageBox)
+    box.hide()
+    cache.max_data_bytes = int(40 * SHOT_BYTES / 0.32)
+    budget.check()
+    cache.max_data_bytes = int(40 * SHOT_BYTES / 0.36)
+    budget.check()
+    assert len(warnings) == 1  # 32 %: not below 30 % (35 less 5).
+    cache.max_data_bytes = int(40 * SHOT_BYTES / 0.29)
+    budget.check()
+    cache.max_data_bytes = int(40 * SHOT_BYTES / 0.36)
+    budget.check()
+    assert len(warnings) == 2
+
+
+def test_a_lower_release_share_releases_sooner(window: Window, cache: FolderCache, qtbot: QtBot) -> None:
+    budget = window.budget
+    plots = {name: open_plot(window, qtbot, dataset(name, range(1, 3))) for name in ("old", "new")}
+    panel = window.plots.panel_right_top_plot_settings
+    for name in ("old", "new"):
+        panel.show_plot(dock_of(plots[name]))
+    budget.check()
+    total = budget.usage.total
+    cache.max_data_bytes = int(total / 0.70)  # 70 %: under the default 80 %.
+    budget.check()
+    assert plots["old"].released is None
+    cache.set_ram_limits(RamLimits.checked({"release": 60}))
+    budget.check()
+    assert plots["old"].released is not None and plots["new"].released is None
+    assert budget.usage.total <= 0.60 * cache.max_data_bytes
+    assert window.notices[-1].endswith("under 60% of its budget: shown again, each reloads")
 
 
 # Release order and exemptions

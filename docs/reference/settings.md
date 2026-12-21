@@ -120,7 +120,14 @@ forgets folders whose scan failed. These choices aren't saved.
 
 | Setting | What it does | Default | Range |
 |---|---|---|---|
-| RAM budget | Loaded folders not shown in a tab are dropped from RAM, least recently used first, until the rest fit. Plots count too: from 50% the status bar says so, at 75% a window lists the biggest plots and folders, and above 80% plots not viewed lately are released (each keeps a picture). Folders shown in tabs and shown, running or Live plots are never dropped, so HeLab can use more than this. Shown as a size and a share of the computer's RAM, for example `16.0 GiB (1/8 of 128 GiB)`. | 1/8 of the computer's RAM | In steps of 1/128 of RAM, from 1 GiB (or one step, if larger) up to half of RAM |
+| RAM budget | Loaded folders not shown in a tab are dropped from RAM, least recently used first, until the rest fit. Plots count too: the RAM limits below say when the status bar says so, when a window lists the biggest plots and folders, and above which plots not viewed lately are released (each keeps a picture). Folders shown in tabs and shown, running or Live plots are never dropped, so HeLab can use more than this. Shown as a size and a share of the computer's RAM, for example `16.0 GiB (1/8 of 128 GiB)`. | 1/8 of the computer's RAM | In steps of 1/128 of RAM, from 1 GiB (or one step, if larger) up to half of RAM |
+| RAM limits › Status bar shows RAM from | From this share of the RAM budget the status bar shows how much RAM loaded folders and plots use. | 50 % | 10 to 100 % of the RAM budget |
+| RAM limits › Biggest plots window at | At this share of the RAM budget a window lists the biggest plots and folders, once per crossing; it opens again only after use drops 5 points below it. | 75 % | 10 to 100 % of the RAM budget |
+| RAM limits › Release plots above | Above this share of the RAM budget, loaded folders no tab shows are dropped, then plots not viewed lately are released (each keeps a picture), until under it. | 80 % | 10 to 100 % of the RAM budget |
+| RAM limits › Plot memory warning from | A plot whose estimated memory reaches this share of the RAM budget says so on its settings page, with Undo and Cancel. It still runs. | 50 % | 10 to 100 % of the RAM budget |
+| RAM limits › Folder load asks above | A folder larger than this share of the computer's RAM (or than the RAM budget) isn't loaded automatically: Load anyway… asks first. | 10 % | 1 to 90 % of RAM, at most the refusal |
+| RAM limits › Folder never loads above | A folder larger than this share of the computer's RAM is never loaded, with no override. | 30 % | 1 to 90 % of RAM |
+| RAM limits › Plot doesn't run above | A plot whose estimated memory is over this share of the computer's RAM doesn't run: its settings page says so, with Undo, and Rerun is off until the settings bring it under. | 75 % | 10 to 90 % of RAM |
 | Reload a released plot when it is shown again | Showing a released plot again (its tab, its window or its settings) draws it again from RAM or the disk cache, never from its folder. Off: only its Reload button does. | On | |
 
 ## Data roots
