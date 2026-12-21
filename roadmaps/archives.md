@@ -361,7 +361,9 @@ progress: cancel it first"). The message on refusal says which check failed and 
 - **Nothing is ever deleted without the user's explicit confirmation**, and never by a pack,
   copy or verify. Removing originals is a separate action, **Remove originals…**, offered
   only when:
-  - the run has at least one verified copy (Proposed: two, on different drives; **Open**);
+  - the run has **two verified copies**, normally one on each of the lab's two archive drives
+    (Tony, 2026-12-21; question 3). With fewer, the action is refused and says how many
+    verified copies exist and where;
   - the source still matches the manifest file by file (re-listed and re-stat'ed at that
     moment; any difference refuses);
   - the Live block passes.
@@ -428,7 +430,8 @@ progress: cancel it first"). The message on refusal says which check failed and 
    **Answered (Tony, 2026-12-21):** yes. A zip is treated like a folder: HeLab spot-checks a
    sample of shots against the manifest and the cache, then uses the cache, with no prompt.
 3. Removing originals on a share (no Trash): rename now and delete later, or delete after the
-   typed confirmation? And one verified copy or two before removal is offered?
+   typed confirmation? (**Answered in part**, Tony, 2026-12-21: removal needs two verified
+   copies first.)
 4. The quiet time before packing a folder from the acquisition PC: is 10 minutes since the
    last file change right?
 5. Optional dependencies: bundle `py7zr` and `pycdlib` (LGPL-2.1) in the frozen app, and
