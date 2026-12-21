@@ -32,6 +32,7 @@ from helab.utils.constants import (
 from helab.utils import file_manager, folder_cache, gui_delivery
 from helab.utils.folder_cache import FolderCache
 from helab.utils.number_format import byte_size, byte_unit
+from helab.utils.order_clock import wall_stamp
 from helab.utils.settings_defaults import CACHE_POLICY_SETTING, RESULT_REUSE_SETTING, read_setting
 from helab.utils.time_format import relative_age
 from helab.views.ElidedLabel import ElidedLabel
@@ -1166,7 +1167,7 @@ class CacheTab(QWidget):
                      plan: list[str] | None = None) -> None:
         assert self.cache is not None
         self._applying_budget = budget
-        params: dict[str, Any] = {"budget": budget, "budget_set_at": time.time()}
+        params: dict[str, Any] = {"budget": budget, "budget_set_at": wall_stamp()}
         if fit:
             params["fit"] = True
         if plan_only:

@@ -28,7 +28,7 @@ from helab.utils.constants import (
 )
 from helab.utils.io_service import IORequest, IOService
 from helab.utils.load_clock import LoadClock
-from helab.utils.order_clock import stamp
+from helab.utils.order_clock import stamp, wall_stamp
 from helab.utils.time_format import clock as clock_text
 from helab.utils.scan_history import ScanHistory, empty_history, parse_history, apply_outcome
 
@@ -157,7 +157,8 @@ _disk_budget_set_at = 0.0
 
 def set_disk_budget(budget: int) -> None:
     global _disk_budget, _disk_budget_set_at
-    _disk_budget, _disk_budget_set_at = int(budget), time.time()
+    # (Later than any budget the app sent before, a change that failed too: ``restore_budget``.)
+    _disk_budget, _disk_budget_set_at = int(budget), wall_stamp()
 
 
 # Caching v2's global cache policy (store-v4, Q45.1): read from its setting on first use, set by Settings ›

@@ -10,6 +10,11 @@ only). Python 3.13 reads ``QueryPerformanceCounter`` instead; Linux and macOS we
 ``stamp()`` is ``time.monotonic()`` unless that would not move forward, when it is the next float
 after the last stamp: still that clock to well under a microsecond, so durations measured against
 ``time.monotonic()`` are unchanged, and two stamps taken one after the other are never equal.
+
+``wall_stamp()`` is the same for ``time.time()``, which moved in the same 15.6 ms steps on Windows before
+Python 3.13 (``GetSystemTimeAsFileTime``; 3.13 reads ``GetSystemTimePreciseAsFileTime``). It dates what
+the disk cache store compares across processes and sessions, such as when the app set the disk budget:
+a budget set again to replace one is then always the later (``FolderCache.restore_budget``).
 """
 from __future__ import annotations
 
@@ -19,6 +24,7 @@ import time
 
 _lock = threading.Lock()
 _last = -math.inf
+_last_wall = -math.inf
 
 
 def stamp() -> float:
@@ -29,4 +35,15 @@ def stamp() -> float:
         if now <= _last:
             now = math.nextafter(_last, math.inf)
         _last = now
+        return now
+
+
+def wall_stamp() -> float:
+    """``time.time()``, but later than every earlier wall stamp of this process."""
+    global _last_wall
+    with _lock:
+        now = time.time()
+        if now <= _last_wall:
+            now = math.nextafter(_last_wall, math.inf)
+        _last_wall = now
         return now
