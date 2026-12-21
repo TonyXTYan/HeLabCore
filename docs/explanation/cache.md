@@ -79,8 +79,7 @@ still runs. Over 75 % of the computer's RAM it doesn't run: its settings page sa
 **Undo**, and Rerun is off until the settings bring it under.
 
 **RAM limits.** Every percentage above is a setting, under **Settings › Cache › RAM limits**:
-the four shares of the RAM budget in one column, the three shares of the computer's RAM in the
-other. None of the second kind can be set above 90 % of RAM, and the load question is never
+the four shares of the RAM budget first, then the three shares of the computer's RAM. None of the second kind can be set above 90 % of RAM, and the load question is never
 above the refusal. The numbers above are the defaults.
 
 ## Your choices per folder

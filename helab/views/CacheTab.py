@@ -187,7 +187,7 @@ def plural(count: int, noun: str) -> str:
 
 
 # Settings → Cache › RAM limits (``helab.utils.ram_limits``): each limit's label and tooltip, shares of the RAM
-# budget in the first column, shares of the computer's RAM in the second.
+# budget first, then shares of the computer's RAM.
 RAM_LIMIT_ROWS: dict[str, tuple[str, str]] = {
     "status": ("Status bar shows RAM from",
                "From this share of the RAM budget, the status bar shows how much RAM loaded folders and plots use."),
@@ -563,33 +563,38 @@ class CacheTab(QWidget):
         self.refresh()
 
     def _ram_limits(self, limits: RamLimits) -> QWidget:
-        """RAM limits: a box per limit (``ram_limit_boxes``), shares of the RAM budget on the left and of the
-        computer's RAM on the right, none of these above ``CEILING_PERCENT``."""
+        """RAM limits: a box per limit (``ram_limit_boxes``), the shares of the RAM budget first, then those of the
+        computer's RAM, none of these above ``CEILING_PERCENT``. One column of rows: two side by side made the tab
+        950 px wide with Windows' fonts, past Settings' 800 px."""
         box = QWidget()
         grid = QGridLayout(box)
         grid.setContentsMargins(0, 0, 0, 0)
         grid.setHorizontalSpacing(COLUMN_GAP)
-        grid.addWidget(self._heading("RAM limits"), 0, 0, 1, 4)
-        grid.addWidget(QLabel("Share of the RAM budget"), 1, 0, 1, 2)
-        grid.addWidget(QLabel(f"Share of this computer's RAM (at most {CEILING_PERCENT} %)"), 1, 2, 1, 2)
+        grid.addWidget(self._heading("RAM limits"), 0, 0, 1, 2)
         self.ram_limit_boxes: dict[str, QSpinBox] = {}
-        rows = {"budget": 2, "ram": 2}
-        for name, (title, tip) in RAM_LIMIT_ROWS.items():
-            bound = BOUND[name]
-            spin = QSpinBox()
-            spin.setRange(bound.low, bound.high)
-            spin.setSuffix(" %")
-            spin.setToolTip(f"{tip} {bound.low} to {bound.high} %, default {bound.default} %.")
-            label = QLabel(title)
-            label.setBuddy(spin)
-            label.setToolTip(spin.toolTip())
-            column = 0 if bound.of == "budget" else 2
-            grid.addWidget(label, rows[bound.of], column)
-            grid.addWidget(spin, rows[bound.of], column + 1)
-            rows[bound.of] += 1
-            identify(spin, f"ram_limit_{name}", title)
-            self.ram_limit_boxes[name] = spin
-        grid.setColumnStretch(4, 1)
+        row = 1
+        captions = {"budget": "Shares of the RAM budget",
+                    "ram": f"Shares of this computer's RAM (at most {CEILING_PERCENT} %)"}
+        for of, caption in captions.items():
+            grid.addWidget(QLabel(caption), row, 0, 1, 2)
+            row += 1
+            for name, (title, tip) in RAM_LIMIT_ROWS.items():
+                bound = BOUND[name]
+                if bound.of != of:
+                    continue
+                spin = QSpinBox()
+                spin.setRange(bound.low, bound.high)
+                spin.setSuffix(" %")
+                spin.setToolTip(f"{tip} {bound.low} to {bound.high} %, default {bound.default} %.")
+                label = QLabel(title)
+                label.setBuddy(spin)
+                label.setToolTip(spin.toolTip())
+                grid.addWidget(label, row, 0)
+                grid.addWidget(spin, row, 1)
+                row += 1
+                identify(spin, f"ram_limit_{name}", title)
+                self.ram_limit_boxes[name] = spin
+        grid.setColumnStretch(2, 1)
         # The question never above the refusal (``RamLimits.checked`` lowers a saved one too).
         self.ram_limit_boxes["load_refuse"].valueChanged.connect(self.ram_limit_boxes["load_ask"].setMaximum)
         self.show_ram_limits(limits)
