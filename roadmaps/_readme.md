@@ -23,6 +23,9 @@ How to use it:
   Design only, for Tony's review.
 - 2026-12-21 · [Large runs](large-runs.md): runs bigger than RAM, a lazy shot store and analyses that
   declare per-shot, chunked or in-memory. Design only, for Tony's review.
+- 2026-12-21 · [Versioning and the first lab release](v1.0.0/README.md)
+  — draft X.Y.Z convention, `0.1.0` as the first stable release (Tony, 2026-12-22), a possible path to
+  1.0.0 and [packaged update trials](v1.0.0/lab-trials.md).
 - 2026-12-20 · [Standalone use and optional lab, project and paper packs](lab-packs/README.md)
   — 2, 4 and 6 in progress. Draft 3 uses one optional project per tab. 5 and 7 remain drafts.
 - 2026-12-20 · [Other analysis languages](analysis-job-runner.md#candidate-language-adapters)
