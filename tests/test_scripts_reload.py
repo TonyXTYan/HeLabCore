@@ -11,16 +11,16 @@ import hashlib
 import sys
 import sysconfig
 from pathlib import Path
+from types import ModuleType
 from typing import Iterator
 
 import pytest
 
-from helab.scripts import scripts_manager
+from helab.scripts import folders, scripts_manager
 from helab.scripts.scripts_manager import ScriptsManager
 from test_scripts_folder import analysis, write
 
-# A script whose compute returns its helper's VALUE (the helper's name is given, unique per test:
-# Python's module names are one namespace).
+# A script whose compute returns its helper's VALUE (the helper's name is given).
 USES_HELPER = '''
 import {helper}
 
@@ -42,12 +42,15 @@ class Uses({base}):
 @contextlib.contextmanager
 def imports_restored() -> Iterator[None]:
     """The import system as it was: ``sys.path``, ``sys.modules``, ``sys.path_hooks``, the finders cached
-    and the folders imported from source (``scripts_manager._SOURCE_ONLY``)."""
+    and the script folders (``scripts_manager._SOURCE_ONLY``, ``helab.scripts.folders``)."""
     path, modules, hooks = list(sys.path), set(sys.modules), list(sys.path_hooks)
     finders, source_only = dict(sys.path_importer_cache), set(scripts_manager._SOURCE_ONLY)
+    known = set(folders._FOLDERS)
     try:
         yield
     finally:
+        for key in set(folders._FOLDERS) - known:
+            folders.forget(folders._FOLDERS[key].directory)
         sys.path[:] = path
         for name in set(sys.modules) - modules:
             del sys.modules[name]
@@ -69,6 +72,11 @@ def uses(folder: Path, helper: str, base: str = "DatasetAnalysis") -> Path:
     return write(folder, "uses.py", USES_HELPER.format(helper=helper, base=base))
 
 
+def helper_of(folder: Path, name: str) -> ModuleType:
+    """The folder's helper module ``name``, as its scripts import it."""
+    return folders.folder(str(folder)).import_module(name)
+
+
 def value_of(manager: ScriptsManager, folder: Path) -> object:
     script_class = manager.get_script(f"{folder / 'uses.py'}::Uses")
     assert script_class is not None
@@ -86,7 +94,7 @@ def test_a_helper_beside_a_script_is_imported_and_reloaded(tmp_path: Path) -> No
     assert [Path(error.path).name for error in manager.errors()] == ["stray.py"]
     assert value_of(manager, tmp_path) == 1
     assert manager.helper_modules(str(tmp_path)) == {"lab_helper_a": str(tmp_path / "lab_helper_a.py")}
-    assert str(tmp_path) in sys.path
+    assert str(tmp_path) not in sys.path and "lab_helper_a" not in sys.modules  # Other folders don't see it.
     # Same size, most likely within the same second: Python's .pyc check would keep the old code.
     (tmp_path / "lab_helper_a.py").write_text("VALUE = 2\n")
     assert manager.reload() == [str(tmp_path)]
@@ -119,11 +127,11 @@ def test_a_helper_imported_later_in_compute_is_found_and_reloaded(tmp_path: Path
     manager = ScriptsManager()
     manager.load_directory(str(tmp_path))
     assert manager.helper_modules(str(tmp_path)) == {}
-    assert value_of(manager, tmp_path) == 3  # Imported now, from the folder on sys.path.
+    assert value_of(manager, tmp_path) == 3  # Imported now, from its folder.
     assert "lab_helper_c" in manager.helper_modules(str(tmp_path))
     (tmp_path / "lab_helper_c.py").write_text("VALUE = 4\n")
     manager.reload()
-    assert "lab_helper_c" not in sys.modules
+    assert manager.helper_modules(str(tmp_path)) == {}
     assert value_of(manager, tmp_path) == 4
 
 
@@ -210,7 +218,7 @@ def test_removing_a_folder_forgets_its_scripts_helpers_and_path(tmp_path: Path) 
     assert manager.folder_of(f"{tmp_path / 'uses.py'}::Uses") == str(tmp_path)
     manager.remove_folder(str(tmp_path))
     assert manager.folders() == [] and manager.get_groups() == [] and manager.errors() == []
-    assert "lab_helper_e" not in sys.modules and str(tmp_path) not in sys.path
+    assert manager.helper_modules(str(tmp_path)) == {} and str(tmp_path) not in sys.path
     assert manager.folder_of(f"{tmp_path / 'uses.py'}::Uses") == ""
 
 
@@ -226,10 +234,10 @@ def test_reloading_one_folder_leaves_the_others(tmp_path: Path) -> None:
     manager.load_directory(str(first))
     manager.load_directory(str(second))
     second_class = manager.get_script(f"{second / 'uses.py'}::Uses")
-    second_helper = sys.modules["lab_helper_g"]
+    second_helper = helper_of(second, "lab_helper_g")
     manager.reload([str(first)])
     assert manager.get_script(f"{second / 'uses.py'}::Uses") is second_class
-    assert sys.modules["lab_helper_g"] is second_helper
+    assert helper_of(second, "lab_helper_g") is second_helper
     assert manager.folders() == [str(first), str(second)]
 
 

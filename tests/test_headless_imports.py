@@ -24,6 +24,7 @@ PURE = (
     "helab.scripts.base",
     "helab.scripts.quick",
     "helab.scripts.external",
+    "helab.scripts.folders",
     "helab.scripts.probe",  # (Qt only inside its main: Q49.3 (b).)
     *(f"helab.convert.{name}" for name in (
         "backends.cython", "backends.mlx_gpu", "backends.numba_backend", "backends.numpy_backend", "backends.reference",
