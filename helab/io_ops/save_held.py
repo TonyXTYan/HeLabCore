@@ -207,7 +207,10 @@ def save_held(path: str, send: Emit, cache_options: dict[str, Any] | None, held:
                 known_time: RawMtimeField = {"raw_mtime": times[shot]} if shot in times else {}
                 send({"kind": "shot", "shot": shot, "artifact": artifact, "fingerprint": list(item),
                       "problematic": invalid, **known_time})
-            except (OSError, ValueError, pd.errors.ParserError):
+            except OSError:
+                unsettled += 1  # Couldn't be opened: saved as held, so the next load reads it.
+                continue
+            except (ValueError, pd.errors.ParserError):
                 data.pop(shot, None)  # Unreadable now: known by its new fingerprint, as a load keeps it.
                 problematic = sorted(set(problematic) | {shot})
                 times.pop(shot, None)  # (The held time was the old file's.)
@@ -256,6 +259,7 @@ def save_held(path: str, send: Emit, cache_options: dict[str, Any] | None, held:
               "bytes": sum(data[entry["shot"]].nbytes for entry in again), "files": len(data),
               "loaded_at": time.time(),
               "total_files": len(listed), "failed_files": len(known) - len(data), "unsettled_files": unsettled,
+              "unread_files": 0, "unread_reason": "",
               "problematic": problematic, "source": "updated", "cached": False, **_data_root(store, path),
               "disk_cache_pending": saving, "cache_info": {}, "load_counts": counts,
               "cache_reason": f"Saved {len(kept)} shots from memory; " + (

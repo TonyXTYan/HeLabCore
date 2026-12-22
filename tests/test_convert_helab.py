@@ -10,6 +10,7 @@ import errno
 import io
 import json
 import os
+import re
 from pathlib import Path
 import signal
 import sqlite3
@@ -1312,6 +1313,26 @@ def test_convert_once_from_the_command_line(source: Path, tmp_path: Path) -> Non
     assert "d2.txt can't be converted" in done.stderr
     assert cli("--watch", str(tmp_path / "missing"), "--once").returncode == 2
     assert cli("--watch", str(source), "--once", "--profile", "no-such-profile").returncode == 2
+
+
+def test_the_installed_command_converts_with_several_workers(source: Path, tmp_path: Path) -> None:
+    """``helab convert`` as pip installs it: a script importing setup.py's entry point, which each worker the
+    converter spawns imports again (``python -m helab``'s don't, so the other tests here never showed it)."""
+    entry = re.search(r'"helab=([\w.]+):(\w+)"', (ROOT / "setup.py").read_text(encoding="utf-8"))
+    assert entry is not None
+    script = tmp_path / "bin" / "helab_command.py"  # (Not helab.py: it would be the package.)
+    script.parent.mkdir()
+    script.write_text(f"import sys\nfrom {entry[1]} import {entry[2]}\n"
+                      f"if __name__ == '__main__':\n    sys.exit({entry[2]}())\n")
+    shots = {shot: raw_bytes(*(10_000 * (hit + 1) for hit in range(shot))) for shot in range(1, 5)}
+    for shot, data in shots.items():
+        write_raw(source, shot, data)
+    done = subprocess.run([sys.executable, str(script), "convert", "--watch", str(source), "--once", "--output",
+                           "beside", "--workers", "2"], capture_output=True, text=True, timeout=120, cwd=tmp_path,
+                          env={**os.environ, "PYTHONPATH": str(ROOT)})
+    assert done.returncode == 0, done.stderr[-2000:]
+    for shot, data in shots.items():
+        assert (source / f"d_txy_helab_m19v1_{shot}.txt").read_bytes() == convert_raw(data, MATLAB_2019, "reference")
 
 
 @pytest.fixture

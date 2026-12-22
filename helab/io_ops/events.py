@@ -80,6 +80,9 @@ class LiveState(TypedDict):
     live_identity_root: str | None
     # Held HeLab shots whose new TXY couldn't be read, as stat'ed (A40.2): sent back with ``known``.
     live_failed: NotRequired[list[list[int]]]
+    # Files that couldn't be opened or read, as stat'ed: sent back as ``unread`` and tried again.
+    live_unread: list[list[int]]
+    live_unread_reason: str  # (This check's first such error, for the log.)
 
 
 class MoveCheckFields(TypedDict):
@@ -425,6 +428,10 @@ class _LoadedBase(TypedDict):
     total_files: int
     failed_files: int
     unsettled_files: int
+    # Of ``failed_files``, those that couldn't be opened or read (not in ``fingerprint``: read again next time),
+    # and the first one's error.
+    unread_files: int
+    unread_reason: str
     problematic: list[int]
     source: str
     cached: bool

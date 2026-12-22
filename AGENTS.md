@@ -257,7 +257,7 @@ that needs Python uses `weakref.finalize` (`tests/test_destroyed_connections.py`
 
 | Package / module | What | Detail |
 |---|---|---|
-| `helab/main.py`, `helab/__main__.py` | entry; frozen helper dispatch first | [release-and-ci](.ai/architecture/release-and-ci.md) |
+| `helab/main.py`, `helab/__main__.py`, `helab/entry.py` | entry; frozen helper dispatch first; `entry.main` is what the installed `helab` runs | [release-and-ci](.ai/architecture/release-and-ci.md) |
 | `helab/io_helper.py`, `helab/io_ops/` | helper process: browse, scanning, loading, save_held, live, convert (`helab_txy`: HeLab's TXY in loads; `txy_cache`: a load's disk cache, store-v3's dataset or store-v4's views and TXY layers, and store-v4's convert on read), raw_fill (caching v2), icons, markers, admin, results, listings, trace_check; `infra`, `stores`, `fingerprints`, `metadata`, `summary`, `identity`, `events` | [io-and-browsing](.ai/architecture/io-and-browsing.md) |
 | `helab/updates/` | update check, the updater (`updater.py`, standard library only), checkout and pip installs (`install.py`), `github.py`'s `REPOSITORIES` | [release-and-ci](.ai/architecture/release-and-ci.md) |
 | `helab/convert_cli.py`, `helab/cache_cli.py` | `helab convert --watch` (headless converter); `helab cache dump\|export` (caching v2's `.hlb` files and TXY layers, read only; [format](docs/hlb-format.md)) | [converter](.ai/architecture/converter.md), [cache-store](.ai/architecture/cache-store.md) |

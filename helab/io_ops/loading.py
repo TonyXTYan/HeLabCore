@@ -76,9 +76,11 @@ def read_cached(path: str, output: str, send: Emit = emit,
     rows = size = 0
     last_progress = 0.0
     shots = sorted(shot for shot in data if shot in by_shot)
-    failed = len(fingerprint) - len(shots)
+    # (``unread``: files the load that saved it couldn't open, left out of the fingerprint for the next one.)
+    unread = int(info.get("unread", 0) or 0)
+    failed = len(fingerprint) - len(shots) + unread
     unsettled = int(info.get("unsettled", 0) or 0)
-    total = len(fingerprint) + unsettled
+    total = len(fingerprint) + unread + unsettled
     for i, shot in enumerate(shots):
         array = data[shot]
         artifact = os.path.join(output, f"{shot}.npy")
@@ -98,8 +100,8 @@ def read_cached(path: str, output: str, send: Emit = emit,
         raise ValueError("No cached data for this folder")
     event: CachedLoadedEvent = {
         "kind": "loaded", "rows": rows, "bytes": size, "files": len(shots), "loaded_at": time.time(),
-        "total_files": len(fingerprint) + unsettled, "failed_files": len(fingerprint) - len(shots),
-        "unsettled_files": unsettled,
+        "total_files": total, "failed_files": failed, "unsettled_files": unsettled, "unread_files": unread,
+        "unread_reason": "",
         "problematic": sorted(problematic & set(shots)), "source": "disk", "cached": True,
         "disk_cached": True, "disk_cache_pending": False, "cache_info": info,
         "load_counts": {"reused_memory": 0, "reused_disk": len(shots), "new": 0, "modified": 0,
@@ -171,7 +173,8 @@ def _unchanged_since_cache(path: str, send: Emit, store: CacheStore,
     the folder's MATLAB TXY only, so the cached dataset is the one held only while every shot both have
     has the same (size, mtime) and kind in each (``held_origins``: the held shots' HeLab origins): another
     HeLab on this computer may have saved the folder with a shot from another TXY (Codex on PR #10). Nor
-    does it apply to a dataset another TXY reader saved (``_by_this_reader``): the load reads it again.
+    does it apply while a cached shot has data neither with the caller nor in the cache, unless its file was
+    unreadable (``Access.data_shots``), or a file couldn't be opened then (``unread``): the load reads those. Nor to a dataset another TXY reader saved (``_by_this_reader``): the load reads it again.
     """
     access = access or txy_cache.Access(store, txy_sources.requested_source((txy or {}).get("source")), txy or {})
     found = access.row(path)
@@ -180,8 +183,11 @@ def _unchanged_since_cache(path: str, send: Emit, store: CacheStore,
     row = found.value
     info = _with_sizes(_cache_info(row["info"]), row)
     as_of = _as_of(info)
-    if (info.get("signature") != base_signature or info.get("unsettled") or as_of is None
+    if (info.get("signature") != base_signature or info.get("unsettled") or info.get("unread") or as_of is None
             or not _by_this_reader(info)):
+        return None
+    with_data, without = access.data_shots(row)
+    if {int(entry[0]) for entry in row["fingerprint"]} - with_data - without - {int(entry[0]) for entry in memory}:
         return None
     fingerprint = [list(entry) for entry in _saved_fingerprint(row)]
     record = _txy_record(info)
@@ -203,6 +209,7 @@ def _unchanged_since_cache(path: str, send: Emit, store: CacheStore,
     send({"kind": "load_source", "source": "memory", "cache_reason": ""})
     send({"kind": "loaded", "rows": 0, "bytes": 0, "files": len(held), "loaded_at": time.time(),
           "total_files": len(fingerprint), "failed_files": len(fingerprint) - len(held), "unsettled_files": 0,
+          "unread_files": 0, "unread_reason": "",
           "problematic": problematic, "source": "memory", "cached": True, "disk_cached": True,
           **_data_root(store, path),
           "disk_cache_pending": False, "cache_info": info, "unchanged": True, "modified": modified,
@@ -251,6 +258,7 @@ def _unchanged_since_memory(path: str, send: Emit, store: CacheStore | None, bas
     send({"kind": "load_source", "source": "memory", "cache_reason": ""})
     send({"kind": "loaded", "rows": 0, "bytes": 0, "files": len(held), "loaded_at": time.time(),
           "total_files": len(fingerprint), "failed_files": len(fingerprint) - len(held), "unsettled_files": 0,
+          "unread_files": 0, "unread_reason": "",
           "problematic": problematic, "source": "memory", "cached": True, **_data_root(store, path),
           "disk_cache_pending": False, "cache_info": {}, "unchanged": True, "modified": modified,
           "modified_observed_at": time.time(),
@@ -375,7 +383,9 @@ def _load(path: str, output: str, send: Emit, store: CacheStore | None, guard: S
         # The caller reads the cached dataset itself, beside this check: count its shots as held.
         cached_row = access.row(path).value
         if cached_row is not None:
-            memory = [list(entry) for entry in _saved_fingerprint(cached_row)]
+            # (Those with data: the caller's read has none for a shot whose file was unreadable, or whose layer went.)
+            with_data = access.data_shots(cached_row)[0]
+            memory = [list(entry) for entry in _saved_fingerprint(cached_row) if int(entry[0]) in with_data]
             base_signature = _cached_signature(cached_row)
             held_origins = helab_txy.origins_from(_txy_record(_cache_info(cached_row["info"])).get("origins"))
             held_from = "the disk cache"
@@ -627,6 +637,7 @@ def _load(path: str, output: str, send: Emit, store: CacheStore | None, guard: S
             # no TXY read (area review io-5, 2026-10-31); in store-v4 only the view's info is (A40.3).
             whole = (saved_fingerprint == fingerprint and saved_origins == origins
                      and (not access.signature_matters or cache_info.get("signature") == summary["signature"]))
+            retry_unread = False
             if other_reader:
                 # (Its shots are read again, and saved: the layers' too, ``replace``.)
                 cache_reason = "Cached by an older TXY reader"
@@ -641,6 +652,9 @@ def _load(path: str, output: str, send: Emit, store: CacheStore | None, guard: S
                 if unpacked is not None and complete:
                     data, cached, problematic = unpacked, True, previous
                     reused = set(data)
+                    # Refresh and Retry (``full_check``) try the unreadable files again: an earlier HeLab kept a
+                    # file it couldn't open for a moment as unreadable for good.
+                    retry_unread = full_check and not set(current) <= reused | in_memory
                 elif unpacked:
                     # (store-v4: a layer lacks some of the view's shots, a policy or Make room since: read them.)
                     cache_reason = "Some cached shots are gone"
@@ -654,6 +668,9 @@ def _load(path: str, output: str, send: Emit, store: CacheStore | None, guard: S
                 data = {shot: array for shot, array in (unpack() or {}).items()
                         if shot in current and baseline.get(shot) == current[shot] and shot in same_kind}
                 reused = set(data)
+                problematic = [shot for shot in previous if shot in reused]
+            if retry_unread:
+                cached, cache_reason = False, "Unreadable files tried again"
                 problematic = [shot for shot in previous if shot in reused]
             if too_big:
                 cache_reason = "Cached dataset too large to reuse"
@@ -714,6 +731,11 @@ def _load(path: str, output: str, send: Emit, store: CacheStore | None, guard: S
     # earlier fingerprint, which differs from the finished file, so the next
     # load reads them again; their data is not kept.
     late: set[int] = set()
+    # Files that couldn't be opened or read (a writer's or an antivirus's lock, a share's error): unreadable in
+    # this load, but left out of its fingerprint, so the next one reads them again. ``problematic`` is for files
+    # whose content is bad, which reading again doesn't change.
+    unread: set[int] = set()
+    unread_reason = ""  # (The first one's, for the log.)
 
     def unchanged(index: int, filename: str, reason: str) -> bool:
         info = _stat(filename, reason)
@@ -771,6 +793,13 @@ def _load(path: str, output: str, send: Emit, store: CacheStore | None, guard: S
         data[shot] = array
         return array
 
+    def not_read(shot: int, filename: str, exc: OSError) -> None:
+        nonlocal unread_reason
+        unread_reason = unread_reason or f"{os.path.basename(filename)}: {type(exc).__name__}: {exc}"
+        unread.add(shot)
+        data.pop(shot, None)
+        problematic[:] = [value for value in problematic if value != shot]
+
     for i, (shot, filename) in enumerate(files):
         Pause.checkpoint(send)
         # Only a file read is announced (the file being read, its per-file timeouts); a reused
@@ -779,7 +808,10 @@ def _load(path: str, output: str, send: Emit, store: CacheStore | None, guard: S
         converted = from_raw(shot) if reading else None
         on_read_failed = False
         if reading and converted is None and shot in on_read:
-            converted = convert_on_read(shot, i, filename)
+            try:
+                converted = convert_on_read(shot, i, filename)
+            except OSError as exc:
+                not_read(shot, filename, exc)
             on_read_failed = converted is None
         # (Converted from the raw layer or the raw file: no TXY file read.)
         reading = reading and converted is None and not on_read_failed
@@ -825,7 +857,9 @@ def _load(path: str, output: str, send: Emit, store: CacheStore | None, guard: S
                 load_counts["new_loaded"] += int(shot in new_shots)
                 load_counts["modified_loaded"] += int(shot in modified_shots)
                 load_counts["reused_disk"] += int(shot in from_disk)
-        except (OSError, ValueError, pd.errors.ParserError):
+        except OSError as exc:
+            not_read(shot, filename, exc)
+        except (ValueError, pd.errors.ParserError):
             problematic.append(shot)
         if reading:
             send({"kind": "file_finished", "filename": filename})
@@ -840,8 +874,16 @@ def _load(path: str, output: str, send: Emit, store: CacheStore | None, guard: S
             last_progress = now
     if not loaded:
         raise ValueError("TXY files are still being written — Retry" if late
+                         else "TXY files couldn't be opened — Retry" if unread
                          else "No readable TXY files in this folder")
     unsettled = len(young) + len(late)
+    total_files = len(files) + len(young)
+    if unread:
+        files = [item for item in files if item[0] not in unread]
+        fingerprint = [item for item in fingerprint if item[0] not in unread]
+        for shot in unread:
+            for by_shot in (current, origins, on_read, raw_times):
+                by_shot.pop(shot, None)
 
     def changed() -> bool:
         # Only the loaded files must be unchanged. Shots added during a live run
@@ -867,8 +909,8 @@ def _load(path: str, output: str, send: Emit, store: CacheStore | None, guard: S
         "disk_cached": cached or bool(had_dataset) or other_view}
     send({"kind": "loaded", "rows": rows, "bytes": size, "files": loaded,
           "loaded_at": time.time(),
-          "total_files": len(files) + len(young), "failed_files": len(files) - loaded - len(late),
-          "unsettled_files": unsettled,
+          "total_files": total_files, "failed_files": total_files - loaded - unsettled,
+          "unsettled_files": unsettled, "unread_files": len(unread), "unread_reason": unread_reason,
           "problematic": sorted(set(problematic)),
           "source": source, "cached": cached, **_data_root(store, path), **known_cached,
           "disk_cache_pending": guard is not None and not cached and not no_cache and not quiet,
@@ -928,14 +970,14 @@ def _load(path: str, output: str, send: Emit, store: CacheStore | None, guard: S
                 return
             access.write(path, txy_guard, data, fingerprint, problematic,
                          _dataset_info(data, fingerprint, names, listed_at, load_counts, unsettled, bool(had_dataset),
-                                       folder_mtime_ns, txy_record, str(summary["signature"])),
+                                       folder_mtime_ns, txy_record, str(summary["signature"]), len(unread)),
                          keys, origins, _raw_list(raw_times, (entry[0] for entry in fingerprint)), txy_record,
                          cache_options or {}, _quietly(send) if quiet else send, hold=not quiet, seen_at=listed_at,
                          replace=set(data) if other_reader else ())
             return
         _write_dataset(store, path, guard, data, fingerprint, problematic, names, listed_at, load_counts,
                        unsettled, bool(had_dataset), budget, budget_set_at, send, raw_times, folder_mtime_ns,
-                       txy_record, str(summary["signature"]))
+                       txy_record, str(summary["signature"]), len(unread))
     except Exception as exc:
         _save_failed(store, exc, send)
 
@@ -945,7 +987,7 @@ def _write_dataset(store: CacheStore, path: str, guard: SaveGuard, data: dict[in
                    listed_at: float, counts: dict[str, int], unsettled: int, had_dataset: bool,
                    budget: int | None, budget_set_at: float | None, send: Emit,
                    raw_times: dict[int, int] | None = None, folder_mtime_ns: int | None = None,
-                   txy_record: dict[str, Any] | None = None, signature: str = "") -> None:
+                   txy_record: dict[str, Any] | None = None, signature: str = "", unread: int = 0) -> None:
     """Save a folder's dataset to the disk cache within the budget (a pending save that doesn't fit),
     under the guard its job took when it started; ``cache_saved`` and ``disk_cached``, or the pending
     event. ``raw_times``: its shots' times, where known. ``folder_mtime_ns``: the folder's mtime before
@@ -956,7 +998,7 @@ def _write_dataset(store: CacheStore, path: str, guard: SaveGuard, data: dict[in
     from helab.utils.cache_store import DATASET_FORMAT, pack_dataset
     file = store.write_dataset_file(pack_dataset(data))
     info = {**_dataset_info(data, fingerprint, names, listed_at, counts, unsettled, had_dataset, folder_mtime_ns,
-                            txy_record, signature),
+                            txy_record, signature, unread),
             "format": DATASET_FORMAT, "disk_bytes": os.path.getsize(os.path.join(store.datasets_dir, file))}
     result = store.save_dataset(path, file, {
         "ram_bytes": sum(int(array.nbytes) for array in data.values()),
@@ -977,8 +1019,9 @@ def _write_dataset(store: CacheStore, path: str, guard: SaveGuard, data: dict[in
 
 def _dataset_info(data: dict[int, Any], fingerprint: list[tuple[int, int, int]], names: list[str], listed_at: float,
                   counts: dict[str, int], unsettled: int, had_dataset: bool, folder_mtime_ns: int | None,
-                  txy_record: dict[str, Any] | None, signature: str) -> dict[str, Any]:
-    """A saved load's ``info``: what its quick check and its listing need (a dataset's, or a store-v4 view's)."""
+                  txy_record: dict[str, Any] | None, signature: str, unread: int = 0) -> dict[str, Any]:
+    """A saved load's ``info``: what its quick check and its listing need (a dataset's, or a store-v4 view's).
+    ``unread``: the folder's files it couldn't open, not in ``fingerprint``; the next load reads them."""
     record = txy_record or helab_txy.default_record()
     return {"saved_at": time.time(), "snapshot_at": listed_at,
             "signature": signature or helab_txy.matlab_signature(fingerprint,
@@ -986,7 +1029,7 @@ def _dataset_info(data: dict[int, Any], fingerprint: list[tuple[int, int, int]],
             "action": "updated" if had_dataset else "created", txy_sources.TXY_FIELD: record,
             # The reader its data was made by (``_by_this_reader``).
             "txy_reader": infra.TXY_READER,
-            "counts": counts, "unsettled": unsettled, "kind": file_kinds.TXY.name,
+            "counts": counts, "unsettled": unsettled, "unread": unread, "kind": file_kinds.TXY.name,
             # Its TXY files' names, in fingerprint order, for the quick check's samples.
             "names": names, "folder_mtime_ns": folder_mtime_ns,
             # For the large-folder check before a later cached read.

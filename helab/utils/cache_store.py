@@ -2447,7 +2447,8 @@ class CacheStore:
                 if isinstance(previous, (int, float)) and math.isfinite(previous) and previous > snapshot_at:
                     snapshot_at, mtime = float(previous), {}  # (Its mtime goes with its own listing.)
                 self._conn.execute("UPDATE datasets SET info = ? WHERE path = ?", (_dumps(
-                    {**info, "names": list(names), "snapshot_at": snapshot_at, "unsettled": 0, **mtime}), path))
+                    {**info, "names": list(names), "snapshot_at": snapshot_at, "unsettled": 0,
+                             "unread": 0, **mtime}), path))
                 if raw_times is not None:
                     self._conn.execute("UPDATE datasets SET raw_times = ? WHERE path = ?",
                                        (_dumps([list(entry) for entry in raw_times]), path))

@@ -31,7 +31,8 @@ def live_check(path: str, output: str, send: Emit = emit, memory: list[list[int]
                check_level: str = DEFAULT_CHECK_LEVEL, listed_mtime: int | None = None,
                seen_names: list[str] | None = None, identity_root: str | None = None,
                recent: list[int] | None = None, txy: dict[str, Any] | None = None,
-               memory_origins: dict[str, str] | None = None, helab_since: dict[str, Any] | None = None) -> None:
+               memory_origins: dict[str, str] | None = None, helab_since: dict[str, Any] | None = None,
+               unread: list[list[int]] | None = None) -> None:
     """One check of a folder watched live: new settled TXY files are read and sent like a load's.
 
     ``memory`` lists ``[shot, size, mtime_ns]`` for the shots the caller holds; TXY files are
@@ -69,6 +70,12 @@ def live_check(path: str, output: str, send: Emit = emit, memory: list[list[int]
     sample leaves out is still found; until it is read it is waiting (``live_seen``).
     Other held shots that changed still stop it (a change long after reading suggests a remount or a
     copy).
+
+    A file that can't be opened or read (a writer's or an antivirus's lock, a share's error) isn't unreadable as
+    a damaged one is: it is tried again at the next check, then each time the folder is listed (at least once a
+    minute), so a file locked for good doesn't have the folder listed at every check. Such files are sent back
+    (``live_unread``; the caller's ``unread``), counted as failed, and are not in the data's fingerprint, so a
+    save never keeps them as unreadable.
 
     HeLab's TXY (Q6.6) are read as the load's ``txy`` asks (``helab_txy``): found in HeLab's folders
     or beside, current only, under the same settle rules; a held shot keeps the kind of TXY it was read
@@ -116,11 +123,15 @@ def live_check(path: str, output: str, send: Emit = emit, memory: list[list[int]
     # Held HeLab shots whose new TXY couldn't be read, as stat'ed (A40.2): their held data is kept and they are
     # sent back with ``known``, so the same file isn't read again; None until this check lists the folder.
     held_failed: list[list[int]] | None = None
+    # Files that couldn't be opened, as stat'ed then: until this check lists the folder, those the last one had.
+    still_unread: list[list[int]] = [list(entry) for entry in unread or ()]
+    unread_reason = ""
 
     def state(listed: bool, unsettled: int, safe: bool) -> LiveState:
         # ``live_since``: what the next check may compare the folder's mtime with (None: list it).
         found: LiveState = {"live_since": folder.st_mtime_ns if safe and not racy and not unsettled else None,
-                "live_listed": listed, "live_seconds": time.monotonic() - started,
+                "live_listed": listed, "live_seconds": time.monotonic() - started, "live_unread": still_unread,
+                "live_unread_reason": unread_reason,
                 "unsettled_files": unsettled, "live_identity": current_identity, "live_seen": waiting,
                 "live_seen_names": [file_names[int(entry[0])] for entry in waiting],
                 # The folder's mtime as of this check's listing (or the last one's), unless racy.
@@ -139,6 +150,9 @@ def live_check(path: str, output: str, send: Emit = emit, memory: list[list[int]
         send({"kind": "live_unchanged", **state(False, 0, True), "total_files": len(held)})
         return
     previous = {int(shot): (int(size), int(modified)) for shot, size, modified in seen or ()}
+    unread_before = {int(shot): (int(size), int(modified)) for shot, size, modified in unread or ()}
+    # A held shot that changed but couldn't be opened stays held until it can be, however long that takes.
+    rereadable |= set(unread_before) & set(held)
     if (listed_mtime is not None and listed_mtime == folder.st_mtime_ns and not racy and seen and helab_same
             and seen_names is not None and len(seen_names) == len(seen)):
         # Nothing added or removed since the last listing: the files it saw being written are looked at.
@@ -162,6 +176,9 @@ def live_check(path: str, output: str, send: Emit = emit, memory: list[list[int]
                                          | {item[0] for item in pending})})
                 return
         file_names.clear()
+    # (Listed: those it finds unread are this check's. They were seen before, so they are read at once.)
+    still_unread = []
+    previous = {**unread_before, **previous}
     found: dict[str, set[int]] = {}
     names: dict[int, str] = {}
     raw_entries: dict[int, os.DirEntry[str]] = {}  # For new shots' times (``_raw_mtime``).
@@ -429,7 +446,16 @@ def live_check(path: str, output: str, send: Emit = emit, memory: list[list[int]
                 known_time: RawMtimeField = {"raw_mtime": raw_times[shot]} if shot in raw_times else {}
                 send({"kind": "shot", "shot": shot, "artifact": artifact, "fingerprint": list(item),
                       "problematic": shot in problematic, **known_time})
-        except (OSError, ValueError, pd.errors.ParserError):
+        except OSError as exc:
+            # Not opened: a held shot keeps its data, a new one waits.
+            unread_reason = unread_reason or f"{os.path.basename(filename)}: {type(exc).__name__}: {exc}"
+            problematic[:] = [value for value in problematic if value != shot]
+            if again:
+                fingerprint.append((shot, *held[shot]))
+            still_unread.append(list(item))
+            if unread_before.get(shot) != item[1:]:
+                waiting.append(list(item))  # (The first time: the next check tries again.)
+        except (ValueError, pd.errors.ParserError):
             if again and shot in helab_again:
                 # A40.2: a held shot whose new HeLab TXY is unreadable keeps its held data until a readable one
                 # is read; the file goes back with ``known`` (``live_failed``), so it isn't read again unchanged.
@@ -452,9 +478,11 @@ def live_check(path: str, output: str, send: Emit = emit, memory: list[list[int]
             send(progress(i + 1))
             last_progress = now
     unsettled = young + len(late)
+    unsettled += sum(entry in waiting for entry in still_unread)
+    not_opened = sum(entry not in waiting and int(entry[0]) not in held for entry in still_unread)
     if not loaded and not replaced and not gone and unreadable == {shot for shot, _, _ in still_failed}:
-        # Everything new was still being written.
-        send({"kind": "live_unchanged", **state(True, unsettled, False), "total_files": len(names)})
+        # Everything new was still being written, or couldn't be opened.
+        send({"kind": "live_unchanged", **state(True, unsettled, True), "total_files": len(names)})
         return
     fingerprint.sort()
     # The dataset's origins: held shots kept as they were, read ones as chosen now.
@@ -480,7 +508,8 @@ def live_check(path: str, output: str, send: Emit = emit, memory: list[list[int]
                   "again)" if replaced else "")
     send({"kind": "loaded", "rows": rows, "bytes": size,
           "files": len(kept) + loaded + len(replaced - unreadable), "loaded_at": time.time(),
-          "total_files": len(names), "failed_files": len(unreadable), "unsettled_files": unsettled,
+          "total_files": len(names), "failed_files": len(unreadable) + not_opened, "unsettled_files": unsettled,
+          "unread_files": not_opened, "unread_reason": "",
           "problematic": sorted(set(problematic)), "source": "updated", "cached": False,
           "disk_cache_pending": False, "load_counts": {
               "reused_memory": len(kept), "reused_disk": 0, "new": len(to_read) - len(replacing),
