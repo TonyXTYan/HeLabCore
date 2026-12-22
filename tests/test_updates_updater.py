@@ -57,8 +57,10 @@ site = next(root.rglob("site-packages"))
 (root / "marker.txt").write_text(Path(checkout, "requirements.lock").read_text())
 '''
 
+CACHE_LOCKS = Path(__file__).resolve().parent.parent / "helab" / "utils" / "cache_locks.py"
+
 FAKE_HELAB = r'''
-import json, os, sys, time
+import importlib.util, json, os, sys, time
 from pathlib import Path
 base = Path(sys.argv[1])
 token = os.environ.get("HELAB_UPDATE_TOKEN", "")
@@ -66,22 +68,10 @@ checkout = Path.cwd()
 version = (checkout / "helab" / "_version.py").read_text().split('"')[1]
 # What a real HeLab finds at its start: the updater's lock, and whose token is in it.
 lock = Path(os.environ["FAKE_APP_DIR"]) / "update.lock"
-held, fd = False, os.open(lock, os.O_RDWR) if lock.exists() else -1
-if fd >= 0:
-    try:
-        if sys.platform == "win32":
-            import msvcrt
-            os.lseek(fd, 1 << 30, os.SEEK_SET)
-            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
-            os.lseek(fd, 1 << 30, os.SEEK_SET)
-            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
-        else:
-            import fcntl
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            fcntl.flock(fd, fcntl.LOCK_UN)
-    except OSError:
-        held = True
-    os.close(fd)
+spec = importlib.util.spec_from_file_location("cache_locks", os.environ["FAKE_CACHE_LOCKS"])  # HeLab's own look.
+cache_locks = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(cache_locks)
+held = cache_locks.locked_elsewhere(str(lock))
 with (base / "launches.jsonl").open("a") as f:
     f.write(json.dumps({"token": token, "version": version, "python": sys.executable, "update_lock": held,
                         "lock_token": lock.read_text() if held else ""}) + "\n")
@@ -130,7 +120,7 @@ class Lab:
                         HELAB_UPDATER_TEST_ROOT=str(base), HELAB_UPDATER_TEST_ELEVATED="0",
                         FAKE_UV_LOG=str(base / "uv.log"), FAKE_UV_FAIL=str(base / "uv-fail"),
                         FAKE_UV_PAUSE=str(base / "uv-pause"), FAKE_UV_STUBS=str(self.stubs),
-                        FAKE_APP_DIR=str(self.app_dir))
+                        FAKE_APP_DIR=str(self.app_dir), FAKE_CACHE_LOCKS=str(CACHE_LOCKS))
         self.env.pop("PYTHONPATH", None)
         assert os.environ.get("HELAB_TEST_SOURCE_GUARD")  # (conftest: the updater's own guard is on.)
         for script, text in (("fake_uv.py", FAKE_UV), ("fake_helab.py", FAKE_HELAB)):

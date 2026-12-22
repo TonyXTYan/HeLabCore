@@ -16,7 +16,8 @@ All live in the per-user app folder, outside every cache folder:
 
 They are OS file locks (``flock``; ``msvcrt.locking`` on Windows): exclusive, and released by
 the OS when their process ends, so a crashed HeLab never leaves one stuck and no takeover is
-needed. The files themselves stay. Nothing here starts Qt.
+needed. Looking whether one is held (:func:`locked_elsewhere`) shares it for an instant. The
+files themselves stay. Nothing here starts Qt.
 """
 from __future__ import annotations
 
@@ -25,6 +26,8 @@ import sys
 from typing import Callable
 
 if sys.platform == "win32":
+    import ctypes
+    from ctypes import wintypes
     import msvcrt
 else:
     import fcntl
@@ -32,6 +35,40 @@ else:
 
 # Windows locks a byte range, which others then can't read: lock one far past the token.
 _LOCK_OFFSET = 1 << 30
+
+
+if sys.platform == "win32":
+    class _Overlapped(ctypes.Structure):
+        """Win32's ``OVERLAPPED``: where in the file ``LockFileEx`` locks."""
+        _fields_ = [("Internal", ctypes.c_size_t), ("InternalHigh", ctypes.c_size_t), ("Offset", wintypes.DWORD),
+                    ("OffsetHigh", wintypes.DWORD), ("hEvent", wintypes.HANDLE)]
+
+
+def _share(fd: int) -> bool:
+    """Take the lock of the file ``fd`` shared, unless someone holds it: false then. Looks share it, so two at once
+    don't take each other for a holder; a holder's own lock is exclusive and waits for them (an instant)."""
+    if sys.platform == "win32":
+        # (``msvcrt.locking`` has no shared lock. The same byte as it locks; fail at once: flag 1.)
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.LockFileEx.argtypes = [wintypes.HANDLE, *[wintypes.DWORD] * 4, ctypes.c_void_p]
+        where = _Overlapped(Offset=_LOCK_OFFSET)
+        return bool(kernel.LockFileEx(msvcrt.get_osfhandle(fd), 1, 0, 1, 0, ctypes.byref(where)))
+    else:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except OSError:
+            return False
+        return True
+
+
+def _unshare(fd: int) -> None:
+    if sys.platform == "win32":
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.UnlockFileEx.argtypes = [wintypes.HANDLE, *[wintypes.DWORD] * 3, ctypes.c_void_p]
+        where = _Overlapped(Offset=_LOCK_OFFSET)
+        kernel.UnlockFileEx(msvcrt.get_osfhandle(fd), 0, 1, 0, ctypes.byref(where))
+    else:
+        fcntl.flock(fd, fcntl.LOCK_UN)
 
 
 class FileLock:
@@ -85,14 +122,19 @@ class FileLock:
 
 
 def locked_elsewhere(path: str) -> bool:
-    """Whether another process (or another lock in this one) holds the lock at ``path``."""
-    if not os.path.exists(path):
+    """Whether another process (or another lock in this one) holds the lock at ``path``. Another look at the same
+    instant doesn't count, and the file is neither made nor changed (its token stays)."""
+    try:
+        fd = os.open(path, os.O_RDWR)
+    except FileNotFoundError:
         return False
-    probe = FileLock(path)
-    if probe.try_lock():
-        probe.unlock()
+    try:
+        if not _share(fd):
+            return True
+        _unshare(fd)
         return False
-    return True
+    finally:
+        os.close(fd)
 
 
 def read_token(path: str) -> str:
@@ -122,8 +164,8 @@ def update_in_progress(app_dir: str) -> bool:
     The order makes it certain: a starting HeLab takes its own lock first (``running.lock``; a
     ``helab convert`` its ``instances/<pid>.lock``) and looks here second, while the updater takes
     ``update.lock`` first and waits for those locks to be free second. Whichever comes later sees
-    the other, so no HeLab starts inside an update. Looking at a free lock takes it for an instant
-    (the updater tries for a few seconds)."""
+    the other, so no HeLab starts inside an update. Looking at a free lock shares it for an instant
+    (the updater tries for a few seconds; other looks aren't stopped)."""
     path = os.path.join(app_dir, UPDATE_LOCK)
     if not locked_elsewhere(path):
         return False

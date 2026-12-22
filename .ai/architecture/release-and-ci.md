@@ -199,7 +199,9 @@ Landed `ba22460` (the App Updates floor; Q65.1 (b), Q65.3, Q68.1–Q68.12; [plan
   as they will stay; the app (after `running.lock`), `helab convert` (after its instance lock) and the top of
   `helab.main` (before Qt, read only; `app_folder`/`default_app_dir` live in the standard-library
   `helab/utils/app_dirs.py` for it) stop while another process holds it, unless `HELAB_UPDATE_TOKEN` is the token in
-  it. Whichever takes its own lock later sees the other. `check_quiet` runs before the code moves and before the
+  it. Whichever takes its own lock later sees the other. A look at a lock (`cache_locks.locked_elsewhere`, the
+  updater's `lock_held`) shares it (`_share`: `LOCK_SH`; `LockFileEx` on Windows), so looks at the same instant don't
+  take each other for a holder. `check_quiet` runs before the code moves and before the
   swap; a HeLab still holding `running.lock` when the venv is ready means nothing is swapped and the code is put
   back. The lock is released before a failed update starts the previous version, and before the older venv is
   deleted. The venv's renames are all or nothing (`_renames`, used by `swap_in`, `swap_back`, `swap_previous`);
