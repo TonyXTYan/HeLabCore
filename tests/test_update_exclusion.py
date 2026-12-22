@@ -18,6 +18,7 @@ from PyQt6 import QtWebEngineWidgets  # noqa: F401  (before any QApplication: he
 from PyQt6.QtWidgets import QMessageBox
 from pytestqt.qtbot import QtBot
 
+from helab.updates import updater
 from helab.utils import cache_locks
 from helab.utils.cache_locks import FileLock, take_running, update_in_progress
 
@@ -180,3 +181,31 @@ def test_the_converter_unregisters_and_stops_when_an_update_holds_its_lock(
     assert "HeLab is being updated" in caplog.text and not registered[1].held
     monkeypatch.setenv(cache_locks.UPDATE_TOKEN_ENV, TOKEN)
     assert not update_in_progress(str(updating))
+
+
+@pytest.mark.parametrize("looking", [cache_locks, updater], ids=["HeLab", "the updater"])
+def test_a_look_at_a_free_lock_never_reads_as_a_holder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                      looking: ModuleType) -> None:
+    """Two starts (or a start and the updater) looking at the same instant: neither takes the other's look for an
+    update. A look still sees a holder, keeps one from taking the lock only while it lasts, and leaves the file as
+    it is (both once took the lock itself: main's CI 50960478910, a restored HeLab found "an update")."""
+    monkeypatch.delenv(cache_locks.UPDATE_TOKEN_ENV, raising=False)
+    path = tmp_path / cache_locks.UPDATE_LOCK
+    path.write_text(TOKEN)  # (Left by an update that ended.)
+    fd = os.open(path, os.O_RDWR)
+    try:
+        assert looking._share(fd)  # A look, stopped halfway.
+        assert not update_in_progress(str(tmp_path)) and not updater.lock_held(path)
+        holder = FileLock(str(path))
+        assert not holder.try_lock()
+        looking._unshare(fd)
+        assert path.read_text() == TOKEN
+        assert holder.try_lock(TOKEN)
+        try:
+            assert not looking._share(fd)
+            assert update_in_progress(str(tmp_path)) and updater.lock_held(path)
+        finally:
+            holder.unlock()
+        assert not update_in_progress(str(tmp_path)) and not updater.lock_held(path)
+    finally:
+        os.close(fd)

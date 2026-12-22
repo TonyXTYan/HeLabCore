@@ -237,8 +237,43 @@ def elevated() -> bool:
 
 # -- Locks and processes -------------------------------------------------------------------------------
 
+if sys.platform == "win32":
+    class _Overlapped(ctypes.Structure):
+        """Win32's ``OVERLAPPED``: where in the file ``LockFileEx`` locks."""
+        _fields_ = [("Internal", ctypes.c_size_t), ("InternalHigh", ctypes.c_size_t), ("Offset", wintypes.DWORD),
+                    ("OffsetHigh", wintypes.DWORD), ("hEvent", wintypes.HANDLE)]
+
+
+def _share(fd: int) -> bool:
+    """Take the lock of the file ``fd`` shared, unless someone holds it: false then. Looks share it, so two at once
+    don't take each other for a holder; a holder's own lock is exclusive and waits for them (an instant)."""
+    if sys.platform == "win32":
+        # (``msvcrt.locking`` has no shared lock. The same byte as it locks; fail at once: flag 1.)
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.LockFileEx.argtypes = [wintypes.HANDLE, *[wintypes.DWORD] * 4, ctypes.c_void_p]
+        where = _Overlapped(Offset=_LOCK_OFFSET)
+        return bool(kernel.LockFileEx(msvcrt.get_osfhandle(fd), 1, 0, 1, 0, ctypes.byref(where)))
+    else:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except OSError:
+            return False
+        return True
+
+
+def _unshare(fd: int) -> None:
+    if sys.platform == "win32":
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.UnlockFileEx.argtypes = [wintypes.HANDLE, *[wintypes.DWORD] * 3, ctypes.c_void_p]
+        where = _Overlapped(Offset=_LOCK_OFFSET)
+        kernel.UnlockFileEx(msvcrt.get_osfhandle(fd), 0, 1, 0, ctypes.byref(where))
+    else:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+
+
 def lock_held(path: Path) -> bool:
-    """Whether a process holds HeLab's OS lock at ``path`` (``cache_locks.locked_elsewhere``)."""
+    """Whether a process holds HeLab's OS lock at ``path`` (``cache_locks.locked_elsewhere``, whose code this
+    copies, ``_share`` and ``_unshare`` too)."""
     if not path.exists():
         return False
     try:
@@ -246,20 +281,9 @@ def lock_held(path: Path) -> bool:
     except OSError:
         return True
     try:
-        if sys.platform == "win32":
-            os.lseek(fd, _LOCK_OFFSET, os.SEEK_SET)
-            try:
-                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
-            except OSError:
-                return True
-            os.lseek(fd, _LOCK_OFFSET, os.SEEK_SET)
-            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
-        else:
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except OSError:
-                return True
-            fcntl.flock(fd, fcntl.LOCK_UN)
+        if not _share(fd):
+            return True
+        _unshare(fd)
         return False
     finally:
         os.close(fd)

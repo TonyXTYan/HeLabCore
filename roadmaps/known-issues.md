@@ -306,6 +306,7 @@ How to use it:
   A46.1 (`6fa8cd9`, `this_tests`) would stop; all three sightings above ran without A46.1, so keep it open
   until CI runs with it say. None in Quick Fixes 9's Ground runs since A46.1 (CI 41455114540 to 41493818761, all
   job logs read).
+  Again in a local full run on macOS (2026-12-22, `[2]`).
 - [ ] `test_plot_backends.py::test_2d_plots_draw_with_every_library[values1-Matplotlib-CountsPerShot]`: worker
   gw1 crashed on `agent/txy-index` CI 40883472651 (job 123480992297); passed on retry. Split from the Plotly
   cases' entry (Fixed below): no web view here, so not their cause. Cause not found.
@@ -424,7 +425,8 @@ How to use it:
 - [ ] `test_dash_server.py::test_stop_frees_the_port`: `assert 56278 == 56276`, once in a local full run on the
   Live Scripts floor (2026-11-03, other floors' suites running on the same Mac); passed on rerun. `free_port()`
   picks a port and the server binds it later, so another process can take it in between and the server falls
-  back to the next free port (earlier sessions saw it too: 2026-10-20, -21, -22). Fix: bind and hand the open
+  back to the next free port (earlier sessions saw it too: 2026-10-20, -21, -22). Again in a local full run on macOS
+  (2026-12-22, `61212 == 61210`). Fix: bind and hand the open
   socket over, or retry with a new port when `start()` returns another (Live Scripts' A~6).
 - [ ] **Ubuntu CI 41468043383 attempt 1** (`agent/live-scripts` `74b79b3`, Tests 1/2, job 125354149828, cancelled at
   its 20-min limit, 2026-11-03): `test_cache_admin.py::test_failed_listing_history_write_keeps_the_listing_guard`
@@ -468,18 +470,26 @@ How to use it:
   verification" job and a "Disk cache convert_prefs" read were cancelled: check whether the conversion waits
   behind them while offline instead of being refused at once (Rivet's hypothesis, unconfirmed). Cause not yet
   found (Quick Fixes 10's handoff).
-- [ ] `test_live_convert.py::test_turning_auto_convert_off_stops_new_conversions`: one RERUN on Windows Python 3.12
-  (PR 20's CI 50800297837, Tests 1/3, `3daefef`, 2026-12-21), passed on rerun. The `waitUntil` (5 s) at line 281, for
-  the conversion that the Live tick after `cycle()` should queue, timed out. It looks like the coarse-clock case fixed in
-  `test_live_stall` (PR 20) and `test_a_converted_shot_asks_for_lives_next_check` (PR 16): a tick that reads the
-  conversion's interval as not over sends its check alone. Not confirmed: with `explorer_live`'s monotonic clock
-  quantised to 15.625 ms it passed 6 of 6 runs on Linux. Cause not looked into further.
   Again on `agent/activity-window` CI 41818074716 (`a2f040f`, macOS Tests 2/3, job 126533965855, `[a Live check comes due
   while offline]`), passed on rerun. The branch's AW-5 change (`384f93f`) to `_convert_event`'s offline branch sets
   `convert.error`, which line 626 waits for, before `_convert_stopped`, and the offline answer still comes from
   `FolderCache.submit`'s single-shot path; the Reviewer ran it 12 times under 16 CPU burners with `--reruns 0`,
   all passing.
   Again on macOS: Ground CI 42031225750 (Tests 1/3, job 127257995260, `90d8d9b`, the `[as it comes]` case).
+- [ ] `test_live_convert.py::test_turning_auto_convert_off_stops_new_conversions`: one RERUN on Windows Python 3.12
+  (PR 20's CI 50800297837, Tests 1/3, `3daefef`, 2026-12-21), passed on rerun. The `waitUntil` (5 s) at line 281, for
+  the conversion that the Live tick after `cycle()` should queue, timed out. It looks like the coarse-clock case fixed in
+  `test_live_stall` (PR 20) and `test_a_converted_shot_asks_for_lives_next_check` (PR 16): a tick that reads the
+  conversion's interval as not over sends its check alone. Not confirmed: with `explorer_live`'s monotonic clock
+  quantised to 15.625 ms it passed 6 of 6 runs on Linux. Cause not looked into further.
+- [ ] `test_live_stall.py::test_a_check_started_between_an_answer_and_its_done_is_its_own[during the check-coarse-clock]`:
+  one RERUN on Windows Python 3.11 (PR 22's CI 50955058050, Tests 2/3, `77e1656`, 2026-12-22), passed on rerun and 4 of 4
+  on macOS. The follow-up check listed no new TXY (`[] == ['d_txy_helab_m19v1_1.txt']`), so PR 20's fix to this test
+  isn't the whole story. It covers the lab's Live stall. Cause not looked into.
+- [ ] `test_external_scripts.py::test_stopping_a_runtime[cancel]`: one RERUN on Windows Python 3.13 (`main`'s CI
+  50960478910, Tests 3/3, `0093245`, 2026-12-22), passed on rerun. The run's temporary folder still existed once the run
+  had ended. `ExternalAnalysis.compute` ignores cleanup errors, so a file Windows still holds just after the program is
+  killed would leave the folder behind (inferred, not checked).
 - [ ] `test_load_queue.py::test_an_automatic_load_waits_for_the_selection_to_settle_only_while_loads_are_busy`:
   one RERUN on `agent/activity-window` CI 41794579242 (`a141e60`, Ubuntu Tests 1/3, job 126455595537):
   `assert explorer.settling` at line 674, right after a third folder is selected while the second's load is busy;
@@ -555,6 +565,11 @@ crashed" on CI with no traceback is usually CI's 120 s timeout, whose stacks
 Landed in `dev/v0.0.9` (`dev/v0.0.8`'s were dropped at the v0.0.8a1 tidy-up; their release-notes lines are in
 pre-HeLabCore PR #11):
 
+- [x] **Two HeLab processes looking at `update.lock` at the same instant took each other for an update** (2026-12-22): one
+  said "HeLab is being updated" and stopped with no update running. A look took the lock itself for an instant. Seen as
+  one RERUN of `test_updates_updater.py::test_a_failed_or_rolled_back_update_frees_the_lock_before_the_previous_version_starts`
+  (`crash-new`, `main`'s CI 50960478910, Ubuntu Tests 1/3) and reproduced with two processes looking in a loop (about
+  19 % wrong; none since). Fixed: a look shares the lock (`cache_locks._share`, and the updater's copy).
 - [x] `test_quit_confirms.py::test_a_teardown_stuck_where_the_watch_cant_run_is_ended_from_the_crash_files_timer`
   (`assert '__del__' in ''`, 2 reruns then failed in both of block 75's review runs, Python 3.13.5): Python 3.13.5
   closes the crash file's object in its last collection (3.13.14 doesn't, which is why CI passed). Fixed in
