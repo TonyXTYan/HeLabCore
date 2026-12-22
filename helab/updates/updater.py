@@ -3,6 +3,7 @@ only: it imports nothing from HeLab, because HeLab copies this one file out of t
 ``<app folder>/updates/updater-<token>.py``) and runs it with the base Python, outside the venv.
 
     python updater-<token>.py REQUEST.json [--check]
+    python updater-<token>.py progress-<token>.json --window | --follow
 
 The request (JSON, written by ``helab.updates.launch``) names everything: the checkout, its venv, HeLab's app
 folder and process, the mode (``branch``: fast-forward only to the commit the check found green, one of the
@@ -41,6 +42,12 @@ checks the new venv holds that very commit and imports HeLab from itself, and sw
 Restore. Nothing outside the venv changes: the lab pack's ``requirements.txt`` pin stays as it is (what a new PC
 installs); this PC's venv records what it runs (``direct_url.json``).
 
+**Progress:** the run writes each step it reaches to ``progress-<token>.json`` (``Progress``) for two readers, each
+a process of its own that only reads: ``--window``, a small Tk window the updater opens (none where Python has no Tk or
+there is no display: the update goes on without), and ``--follow``, which a ``helab`` typed in a terminal during the
+update becomes (``helab.main``). Neither runs from the venv, so the update never waits for them, and nothing they do
+changes it.
+
 Any refusal or failure leaves the previous version in place and starts it again (unless the old HeLab never
 quit); ``last.json`` and the log say what happened, and the next HeLab shows it (the new one, on the start it
 concerns: it waits for this outcome after writing its mark). ``action: restore`` goes back to ``previous.json``'s commit and venv
@@ -50,6 +57,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+import io
 import json
 import os
 from pathlib import Path
@@ -177,6 +185,7 @@ def _run(command: list[str], *, timeout: float, cwd: Path | None = None,
 class Log:
     def __init__(self, path: Path) -> None:
         self.path = path
+        self.progress: Progress | None = None  # (A real run's, once it holds ``update.lock``.)
         path.parent.mkdir(parents=True, exist_ok=True)
 
     def __call__(self, text: str) -> None:
@@ -201,6 +210,234 @@ def read_json(path: Path) -> dict[str, Any]:
     except (OSError, ValueError):
         return {}
     return data if isinstance(data, dict) else {}
+
+
+# -- Progress ------------------------------------------------------------------------------------------
+
+CLOSING, GETTING, BUILDING = "closing", "getting", "building"
+SWITCHING, STARTING, UNDOING = "switching", "starting", "undoing"
+FINE = ("updated", "restored", "unconfirmed")  # (``last.json``'s outcomes that leave the new version running.)
+
+
+def progress_file(updates: Path, token: str) -> Path:
+    return updates / f"progress-{token}.json"
+
+
+class Progress:
+    """The run's steps, written to ``progress-<token>.json`` as each begins. Only for people to watch: a write that
+    keeps failing (a full disk) is dropped, and the update goes on."""
+
+    def __init__(self, job: Job) -> None:
+        self.path = progress_file(job.updates, job.token)
+        restore = job.action == RESTORE
+        name = "the previous version" if restore else (
+            job.tag.removeprefix("v") if job.mode == RELEASES and job.tag else job.target[:7])
+        steps = {CLOSING: "Waiting for HeLab to close", GETTING: "Checking the previous version" if restore
+                 else f"Getting {name}", BUILDING: "Building its Python environment",
+                 SWITCHING: f"Switching to {name}", STARTING: "Starting HeLab (the first start is slow)"}
+        order = [CLOSING, GETTING, BUILDING, SWITCHING, STARTING]
+        if restore:
+            order.remove(BUILDING)  # (Its environment was kept.)
+        elif job.install != PIP:
+            order = [CLOSING, GETTING, SWITCHING, BUILDING, STARTING]  # (A checkout's venv is built from its new code.)
+        self.data: dict[str, Any] = {
+            "format": 1, "title": f"Going back to {name}" if restore else f"Updating HeLab to {name}",
+            "began": time.time(), "ended": None, "outcome": "", "reason": "", "stays": False,
+            "steps": [{"id": key, "text": steps[key], "began": None, "ended": None, "failed": False}
+                      for key in order]}
+
+    def write(self) -> None:
+        for _ in range(10):  # (Windows: a file a reader has open can't be replaced, for that instant.)
+            try:
+                return write_json(self.path, self.data)
+            except OSError:
+                time.sleep(0.02)
+
+    def _end(self, now: float, failed: bool = False) -> None:
+        for step in self.data["steps"]:
+            if step["began"] is not None and step["ended"] is None:
+                step.update(ended=now, failed=failed)
+
+    def step(self, key: str) -> None:
+        """``key`` begins, and the one before it has ended; the steps passed over weren't needed, so they go."""
+        now = time.time()
+        steps = self.data["steps"]
+        at = next((index for index, step in enumerate(steps) if step["id"] == key), None)
+        if key != UNDOING and (at is None or steps[at]["began"] is not None):
+            return  # (Under way already: a Restore moves the code, then the venv.)
+        self._end(now, failed=key == UNDOING)
+        if key == UNDOING:  # (Instead of whatever was to come.)
+            steps[:] = [step for step in steps if step["began"] is not None]
+            steps.append({"id": UNDOING, "text": "Putting the previous version back", "began": now, "ended": None,
+                          "failed": False})
+        elif at is not None:
+            steps[at]["began"] = now
+            steps[:] = [step for step in steps[:at] if step["began"] is not None] + steps[at:]
+        self.write()
+
+    def finish(self, outcome: str, reason: str, stays: bool, undone: bool = True) -> None:
+        """The run's outcome, which the step under way shares: a failed one is marked so (putting the previous version
+        back: only when not ``undone``). ``stays``: no HeLab starts to say it, or perhaps none can (not ``undone``),
+        so the window does, until closed."""
+        now = time.time()
+        undoing = self.data["steps"][-1]["id"] == UNDOING
+        self._end(now, failed=not undone if undoing else outcome not in FINE)
+        self.data.update(ended=now, outcome=outcome, reason=reason, stays=stays)
+        self.write()
+
+
+def duration(seconds: float) -> str:
+    whole = max(0, int(seconds))
+    return f"{whole // 60} min {whole % 60} s" if whole >= 60 else f"{whole} s"
+
+
+def read_progress(path: Path) -> tuple[dict[str, Any], bool]:
+    """(progress, over): over once the run has an outcome, or has ended without one (killed: its lock is free). The
+    lock is only looked at before there is an outcome, never while HeLab starts again after one."""
+    data = read_json(path)
+    if data.get("outcome"):
+        return data, True
+    if lock_held(path.parent.parent / UPDATE_LOCK):
+        return data, False
+    return read_json(path), True  # (Read again: the outcome is written before the lock is released.)
+
+
+def ending(data: dict[str, Any]) -> str:
+    """How the run ended, for the window and the terminal."""
+    outcome, reason = str(data.get("outcome", "")), str(data.get("reason", ""))
+    if outcome == "unconfirmed":
+        return "HeLab was updated. It is still starting."
+    if outcome in FINE:
+        took = duration(float(data.get("ended") or 0) - float(data.get("began") or 0))
+        return f"HeLab was {outcome} in {took}, and has started."
+    if not outcome:
+        return "The update stopped before it finished. Start HeLab: if it doesn't start, look at the newest log in " \
+               "the updates folder of HeLab's app folder."
+    again = "" if data.get("stays") else " The previous version starts again."
+    return ("HeLab wasn't updated: " if outcome == "refused" else "The update didn't finish: ") + reason + again
+
+
+def open_window(job: Job, log: Log) -> None:
+    """The progress window, a process of its own (outside the venv, like this one). Never needed: a Python without
+    Tk, or no display, just has none."""
+    if os.environ.get("HELAB_TEST_SOURCE_GUARD") and os.environ.get("HELAB_UPDATER_TEST_WINDOW") != "1":
+        return  # (HeLab's tests open no windows on the machine they run on.)
+    try:
+        subprocess.Popen([sys.executable, "-I", os.path.abspath(__file__), str(progress_file(job.updates, job.token)),
+                          "--window"], cwd=job.updates, env=python_env(), stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True,
+                         start_new_session=sys.platform != "win32", creationflags=NO_WINDOW)
+    except OSError as exc:
+        log(f"No progress window: {exc}")
+
+
+def show_window(path: Path) -> int:
+    """``--window``: the steps, each with its time, until the run is over. Closing it changes nothing."""
+    try:
+        import tkinter as tk
+        from tkinter import font as tkfont, ttk
+        root = tk.Tk(className="HeLab")
+    except Exception:  # (No Tk in this Python, or no display: tkinter.TclError.)
+        return 1
+    root.title("HeLab update")
+    root.resizable(False, False)
+    frame = ttk.Frame(root, padding=16)
+    frame.grid()
+    title = tkfont.nametofont("TkDefaultFont").copy()
+    title.configure(weight="bold")
+    heading = ttk.Label(frame, font=title)
+    heading.grid(row=0, column=0, sticky="w")
+    listed = ttk.Frame(frame)
+    listed.grid(row=1, column=0, sticky="ew", pady=(10, 10))
+    listed.columnconfigure(1, weight=1, minsize=340)
+    bar = ttk.Progressbar(frame, mode="indeterminate", length=420)
+    bar.grid(row=2, column=0, sticky="ew")
+    bar.start(15)
+    foot = ttk.Label(frame, text="Closing this window doesn't stop the update.", wraplength=420)
+    foot.grid(row=3, column=0, sticky="w", pady=(10, 0))
+    rows: list[tuple[ttk.Label, ttk.Label, ttk.Label]] = []
+
+    def show(data: dict[str, Any]) -> None:
+        heading.configure(text=str(data.get("title", "Updating HeLab")))
+        steps = data.get("steps") or []
+        while len(rows) < len(steps):
+            row = (ttk.Label(listed, width=2), ttk.Label(listed), ttk.Label(listed))
+            for column, label in enumerate(row):
+                label.grid(row=len(rows), column=column, sticky="w" if column < 2 else "e", pady=1)
+            rows.append(row)
+        for index, (mark, text, spent) in enumerate(rows):
+            step = steps[index] if index < len(steps) else {}
+            began, ended = step.get("began"), step.get("ended")
+            done = "✗" if step.get("failed") else "✓"
+            mark.configure(text="" if began is None else "▸" if ended is None else done)
+            text.configure(text=step.get("text", ""))
+            spent.configure(text="" if began is None else duration((ended or time.time()) - began))
+
+    def poll() -> None:
+        data, over = read_progress(path)
+        if data:
+            show(data)
+        if not over:
+            root.after(250, poll)
+        elif data.get("stays") or not data.get("outcome"):
+            bar.stop()
+            bar.grid_remove()
+            foot.configure(text=ending(data))
+            ttk.Button(frame, text="Close", command=root.destroy).grid(row=4, column=0, sticky="e", pady=(10, 0))
+        else:
+            root.destroy()  # (The HeLab that has started says the rest.)
+
+    poll()
+    try:
+        root.eval("tk::PlaceWindow . center")  # (Clear of the Dock and the taskbar, with room to grow by a reason.)
+        root.lift()  # (In front once, as HeLab's windows go; not kept there.)
+        root.attributes("-topmost", True)
+        root.after(500, lambda: root.attributes("-topmost", False))
+    except tk.TclError:  # (Over already: closed by the first look.)
+        return 0
+    root.mainloop()
+    return 0
+
+
+def follow(path: Path) -> int:
+    """``--follow``: the steps in a terminal, the current one's line counting its seconds; 0 when the update went
+    well. Ctrl-C stops only this."""
+    live = sys.stdout.isatty()
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(errors="replace")  # (A terminal that isn't UTF-8.)
+    said: dict[str, str] = {}
+
+    def say(data: dict[str, Any], over: bool) -> None:
+        steps = data.get("steps") or []
+        for index, step in enumerate(steps):
+            began, ended, key = step.get("began"), step.get("ended"), str(step.get("id"))
+            if began is None or said.get(key) == "ended":
+                continue
+            line = f"[{index + 1}/{len(steps)}] {step.get('text', '')}"
+            if ended is not None:
+                print(("\r\x1b[K" if live else "") + f"{line}: {'failed after ' if step.get('failed') else ''}"
+                      f"{duration(ended - began)}", flush=True)
+                said[key] = "ended"
+            elif live:
+                print(f"\r\x1b[K{line}… {duration(time.time() - began)}", end="", flush=True)
+        if live and over and any(step.get("began") is not None and step.get("ended") is None for step in steps):
+            print(flush=True)  # (Killed in the middle of a step: its line is still open.)
+
+    try:
+        data, over = read_progress(path)
+        print(f"{data.get('title', 'Updating HeLab')}. HeLab starts again by itself. Ctrl-C stops watching, not the "
+              "update.", flush=True)
+        while True:
+            say(data, over)
+            if over:
+                break
+            time.sleep(POLL)
+            data, over = read_progress(path)
+    except KeyboardInterrupt:
+        print("\nThe update goes on.", flush=True)
+        return 130
+    print(ending(data), flush=True)
+    return 0 if data.get("outcome") in FINE else 1
 
 
 # -- Where it may run ----------------------------------------------------------------------------------
@@ -273,11 +510,11 @@ def _unshare(fd: int) -> None:
 
 def lock_held(path: Path) -> bool:
     """Whether a process holds HeLab's OS lock at ``path`` (``cache_locks.locked_elsewhere``, whose code this
-    copies, ``_share`` and ``_unshare`` too)."""
+    copies, ``_share`` and ``_unshare`` too). One that can't even be read counts as held."""
     if not path.exists():
         return False
     try:
-        fd = os.open(path, os.O_RDWR)
+        fd = os.open(path, os.O_RDONLY)  # (Read only: one left by a HeLab run as root can't be written.)
     except OSError:
         return True
     try:
@@ -364,7 +601,9 @@ def helab_locks(app_dir: Path, own_pid: int | None) -> list[str]:
         if own_pid is not None and path.name == f"{own_pid}.lock":
             continue
         if lock_held(path):
-            held.append(f"another HeLab (a helab convert, process {path.stem}) is running")
+            held.append(f"another HeLab (a helab convert, process {path.stem}) is running" if os.access(path, os.R_OK)
+                        else f"a lock file of another account's HeLab can't be read ({path}): if no HeLab runs, "
+                        "delete it")
     return held
 
 
@@ -1275,11 +1514,15 @@ def wait_quiet(job: Job) -> list[str]:
 
 
 def record(job: Job, outcome: str, reason: str, previous: str, target: str, log: Log, **extra: Any) -> None:
+    """``last.json``, the log and the progress, over (``stays`` and ``undone`` are ``Progress.finish``'s)."""
+    stays, undone = bool(extra.pop("stays", False)), bool(extra.pop("undone", True))
     write_json(job.updates / "last.json", {
         "token": job.token, "action": job.action, "outcome": outcome, "reason": reason, "from": previous,
         "to": target, "checkout": str(job.checkout), "install": job.install, "log": str(log.path),
         "time": datetime.now(timezone.utc).isoformat(timespec="seconds"), **extra})
     log(f"Outcome: {outcome}" + (f" ({reason})" if reason else ""))
+    if log.progress is not None:
+        log.progress.finish(outcome, reason, stays, undone)
 
 
 def move_code(job: Job, found: Plan, log: Log) -> None:
@@ -1356,17 +1599,23 @@ def _update(job: Job, log: Log, lock: UpdateLock) -> tuple[int, bool]:
     """``update``, holding ``lock``: the exit code, and whether to start the version that stayed (the previous
     one) once the lock is released."""
     handle = ProcessHandle(job.pid)
+    log.progress = progress = Progress(job)
+    progress.step(CLOSING)
     write_json(job.updates / f"ready-{job.token}", {"pid": os.getpid()})
+    open_window(job, log)
     found = Plan()
     try:
         try:
             wait_for_helab(job, handle, log)
+            progress.step(GETTING)
             found = plan(job, log, running=False)
             if found.refusals:
                 raise Refused(" ".join(found.refusals))
         except Refused as refused:
-            record(job, "refused", str(refused), found.previous, found.target, log, **versions(job, found))
-            if handle.wait(0):
+            gone = handle.wait(0)  # (Once: what is said and what is started must agree.)
+            record(job, "refused", str(refused), found.previous, found.target, log, stays=not gone,
+                   **versions(job, found))
+            if gone:
                 return 2, True
             # (It never quit: a second one would only find it running.)
             log("HeLab is still running: not started again")
@@ -1386,14 +1635,19 @@ def _update(job: Job, log: Log, lock: UpdateLock) -> tuple[int, bool]:
             git(job, "stash", "push", "-m", stash_message)
             log(f"Stashed this checkout's changes as \"{stash_message}\" (git stash list; git stash apply to get them back)")
         if job.install != PIP:  # (A pip install's code is its venv: nothing else moves.)
+            progress.step(SWITCHING)
             moved = True
             move_code(job, found, log)
         if job.action == RESTORE and found.rebuild:
+            progress.step(SWITCHING)
             swap_previous(job, log)
             swapped = True
         elif found.rebuild:
+            progress.step(BUILDING)
             new = build_pip_venv(job, found, log) if job.install == PIP else build_venv(job, found.target, log)
             check_quiet(job, "the update was undone.")
+            if job.install == PIP:
+                progress.step(SWITCHING)
             older = swap_in(job, new, log)
             swapped = True
         write_json(job.updates / "previous.json", {
@@ -1403,10 +1657,13 @@ def _update(job: Job, log: Log, lock: UpdateLock) -> tuple[int, bool]:
             **versions(job, found), "time": datetime.now(timezone.utc).isoformat(timespec="seconds")})
     except Exception as failed:  # (Anything once a file may have changed: put it all back.)
         log(f"Failed: {failed!r}")
+        progress.step(UNDOING)
         undone = rollback(job, found, moved, swapped, older, previous_record, log)
         record(job, "failed", str(failed) + ("" if undone else not_undone(job)),
-               found.previous, found.target, log, stash=stash_message, **versions(job, found))
+               found.previous, found.target, log, stays=not undone, undone=undone, stash=stash_message,
+               **versions(job, found))
         return 1, True
+    progress.step(STARTING)
     process = relaunch(job, job.token, log)  # (Under the lock: its token lets it, and only it, start.)
     state = wait_started(job, process, job.token)
     if state == "exited":
@@ -1418,14 +1675,16 @@ def _update(job: Job, log: Log, lock: UpdateLock) -> tuple[int, bool]:
                    + "; ".join(busy[:3]) + "), so it was left in place. Once they have gone, use Help › Restore "
                    "previous version" + (f", or by hand: git -C \"{job.checkout}\" checkout {found.previous[:12]}"
                                          if job.install != PIP else ""),
-                   found.previous, found.target, log, stash=stash_message, **versions(job, found))
+                   found.previous, found.target, log, stays=True, stash=stash_message, **versions(job, found))
             return 1, False
+        progress.step(UNDOING)
         if rollback(job, found, moved, swapped, older, previous_record, log):
             record(job, "rolled back", "The new version didn't start, so the previous one was put back.",
                    found.previous, found.target, log, stash=stash_message, **versions(job, found))
         else:
             record(job, "failed", "The new version didn't start" + not_undone(job),
-                   found.previous, found.target, log, stash=stash_message, **versions(job, found))
+                   found.previous, found.target, log, stays=True, undone=False, stash=stash_message,
+                   **versions(job, found))
         return 1, True
     if state == "started":
         # (A restore says what it left, so the startup reminder skips it: design §7.)
@@ -1508,8 +1767,13 @@ def check(job: Job, log: Log) -> dict[str, Any]:
 
 def main(argv: list[str]) -> int:
     if not argv:
-        print("usage: updater.py REQUEST.json [--check]", file=sys.stderr)
+        print("usage: updater.py REQUEST.json [--check], or updater.py PROGRESS.json --window|--follow",
+              file=sys.stderr)
         return 64
+    if "--window" in argv[1:]:
+        return show_window(Path(argv[0]))
+    if "--follow" in argv[1:]:
+        return follow(Path(argv[0]))
     # A safeguard: Python 3.13 already drops this variable at start, but if a Python ever leaves it set, nothing
     # this updater starts (ps, git, the relaunch) inherits it and passes for a process of HeLab's venv.
     os.environ.pop(LAUNCHER_ENV, None)

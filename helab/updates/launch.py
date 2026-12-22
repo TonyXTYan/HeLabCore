@@ -323,7 +323,7 @@ def tidy(app_dir: str, now: float | None = None) -> list[str]:
         return []
     now = time.time() if now is None else now
     removed = []
-    for pattern in ("updater-*.py", "request-*.json", "ready-*", "started-*", "requirements-*.txt",
+    for pattern in ("updater-*.py", "request-*.json", "progress-*.json", "ready-*", "started-*", "requirements-*.txt",
                     "constraints-*.txt"):
         for path in folder.glob(pattern):
             try:

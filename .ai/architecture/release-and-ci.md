@@ -207,6 +207,18 @@ Landed `ba22460` (the App Updates floor; Q65.1 (b), Q65.3, Q68.1–Q68.12; [plan
   deleted. The venv's renames are all or nothing (`_renames`, used by `swap_in`, `swap_back`, `swap_previous`);
   `rollback` returns whether it put everything back; a failed update puts the earlier `previous.json` back. Not
   durable across a kill between two renames (Q75.6); the update's log has a line for each rename.
+- **Progress** (Tony 2026-12-22 "Yes, build it"): `updater.Progress` writes each step to `updates/progress-<token>.json`
+  (steps an update skips go; a failed one is marked; `stays` when no HeLab starts to say the outcome); a write that
+  fails is dropped. Two readers, each its own process that only looks: the updater opens `--window` (Tk of the base
+  Python, imported there only; none without Tk or a display, nor under tests unless `HELAB_UPDATER_TEST_WINDOW=1`), and
+  `helab` typed in a terminal `exec`s the updater's copy with `--follow` (`main._follow_update`). It must leave the venv:
+  a process that stayed would be one `running_from` waits for. Windows has no `exec`, so it only says so and stops. Over
+  = an outcome, or `update.lock` free without one (killed); the lock isn't looked at after an outcome. The old version's
+  updater runs an update, so a change here shows one update later.
+- **Lock files of a HeLab run as root** (`sudo helab`): looks open them read-only (`locked_elsewhere`, `lock_held`), so a
+  dead one is free; `other_instances` removes it; one that can't be read is named in the refusal. `main._stop_as_root`
+  asks in the terminal before HeLab goes on as root in another account's folder, before the imports that make the app
+  folder, so a no leaves nothing of root's (no terminal: it stops; POSIX only: an elevated Windows session isn't asked).
 - **Pip installs** (`install: pip`; Tony 2026-12-18 "Add pip mode"; [plan](../../roadmaps/app-updates.md), "Pip
   installs"): `helab/updates/install.py` tells one by the package's `direct_url.json` (PEP 610: a git URL of a
   `REPOSITORIES` repo, not editable, this very package, `sys.prefix != sys.base_prefix`, not frozen);

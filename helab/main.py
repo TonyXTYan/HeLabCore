@@ -44,8 +44,34 @@ def _stop_during_update(command: bool) -> None:
         if sys.stderr is not None:
             print(UPDATING_COMMAND, file=sys.stderr)
     else:
+        _follow_update(_app_folder())
         _say_updating()
     raise SystemExit(1)
+
+
+def _follow_update(app_dir: str) -> None:
+    """``helab`` typed in a terminal during an update becomes the updater's ``--follow``: its steps, to the end.
+    Not in this process, which runs from the venv the updater waits to be quiet and would hold the update up: it is
+    replaced (``exec``) by the Python outside the venv running the updater's own copy. Returns when that can't be:
+    no terminal, Windows (no ``exec``: this process would stay), or an updater from before it had ``--follow``."""
+    if sys.platform == "win32" or getattr(sys, "frozen", False) or sys.stdout is None or not sys.stdout.isatty():
+        return
+    import os
+    from helab.utils.cache_locks import UPDATE_LOCK, read_token
+    token = read_token(os.path.join(app_dir, UPDATE_LOCK))
+    base = getattr(sys, "_base_executable", "")
+    script = os.path.join(app_dir, "updates", f"updater-{token}.py")
+    progress = os.path.join(app_dir, "updates", f"progress-{token}.json")
+    if not (base and token.isalnum() and os.path.isfile(script) and os.path.isfile(progress)):
+        return
+    # (Without the venv's variables: on macOS the updater knows a process of the venv by __PYVENV_LAUNCHER__.)
+    env = {key: value for key, value in os.environ.items()
+           if key not in ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV", "__PYVENV_LAUNCHER__")}
+    sys.stdout.flush()
+    try:
+        os.execve(base, [base, "-I", script, progress, "--follow"], env)
+    except OSError:
+        pass
 
 
 def _say_updating() -> None:
@@ -106,8 +132,45 @@ if "--version" in sys.argv:
         print(get_build_info().description())
     raise SystemExit(0)
 
-# The app itself: not while it is being updated (before Qt and the rest of HeLab are imported).
+def _root_in_anothers_folder() -> bool:
+    """Whether this HeLab runs as root (``sudo helab``) with its app folder in another account's folder: what it writes
+    there (locks, logs, caches) can't be opened by that account's HeLab later. Root in a folder of its own is fine (a
+    container). By the folder the app folder is in: the app folder itself may be root's, from an earlier such start."""
+    import os
+    if sys.platform == "win32" or os.geteuid() != 0:
+        return False
+    from helab.utils.app_dirs import app_folder as _app_folder
+    folder = os.path.dirname(os.path.abspath(_app_folder()))
+    while not os.path.exists(folder):
+        folder = os.path.dirname(folder)
+    return os.stat(folder).st_uid != 0
+
+
+def _stop_as_root() -> bool:
+    """Asks in the terminal (where ``sudo helab`` is typed) before HeLab goes on as root in another account's folder;
+    anything but yes ends it, and so does having no terminal to ask in. Whether it goes on so. Here, not in a window
+    from ``main``: importing the rest of HeLab makes folders already, and a "no" must leave nothing of root's."""
+    if not _root_in_anothers_folder():
+        return False
+    if sys.stderr is not None:
+        print("HeLab was started as root (with sudo). The files it makes now can't be opened by your own account "
+              "later, and HeLab can't update itself as root. Start it without sudo.", file=sys.stderr)
+    if sys.stdin is None or sys.stderr is None or not (sys.stdin.isatty() and sys.stderr.isatty()):
+        raise SystemExit(1)
+    print("Start as root anyway? [y/N] ", end="", file=sys.stderr, flush=True)
+    try:
+        answer = sys.stdin.readline().strip().lower()
+    except KeyboardInterrupt:
+        answer = ""
+    if answer not in ("y", "yes"):
+        raise SystemExit(1)
+    return True
+
+
+# The app itself: not while it is being updated, nor as root in another account's folder unasked (before Qt and the
+# rest of HeLab are imported).
 _stop_during_update(command=False)
+_AS_ROOT = _stop_as_root()
 
 # This Python file uses the following encoding: utf-8
 import atexit
@@ -312,6 +375,8 @@ def main() -> None:
 
     logging.info(f"Starting HeLab v{APP_VERSION} ({APP_COMMIT_HASH})")
     logging.info(APP_BUILD_INFO.description())
+    if _AS_ROOT:
+        logging.warning("HeLab runs as root in another account's folder: that account's HeLab can't open what it makes")
 
     # font_db = QFontDatabase()
 
