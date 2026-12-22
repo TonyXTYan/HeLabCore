@@ -602,7 +602,7 @@ DIALOGS: dict[str, tuple[Callable[[FolderCache, Path], QWidget], tuple[str, ...]
     "activity": (activity_window, ("ActivityWindow",)),
     "folder info": (folder_info_window, ("FolderInfoWindow",)),
     "presets inspector": (presets_inspector, ("PresetsInspector",)),
-    "folder constants": (folder_constants, ("FolderConstantsDialog",)),
+    "folder constants": (folder_constants, ("FolderConstantsDialog", "PresetCombo")),
     "missing shots": (missing_shots, ("MissingShotsWindow",)),
     "root duplicates": (root_duplicates, ("RootDuplicatesWindow",)),
     "copy root": (copy_root, ("CopyRootDialog",)),

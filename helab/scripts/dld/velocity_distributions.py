@@ -120,8 +120,8 @@ SEARCH_MAX = ParameterSpec("search_max", "Search T to (0 = last)", "float", 0.0,
 # The constants a plot may set for itself, and all it uses (ħ, the mass and k_B for the recoil
 # unit and temperatures), so a lab or folder change of any of them marks the plot.
 OWN_KEYS = ("fall_distance", "fall_time", "g", "release_time", "arrival_time", "trap_x", "trap_y",
-            "recoil_wavelength")
-CONSTANT_KEYS = (*OWN_KEYS, "mass", "k_B", "hbar")
+            "recoil_wavelength", "mass")
+CONSTANT_KEYS = (*OWN_KEYS, "k_B", "hbar")
 CONSTANTS = tuple(constants_specs(OWN_KEYS, page=CONSTANTS_PAGE))
 PARAMETERS = (*SHOT_SPECS, *RANGE, *MASK_SPECS, UNIT, KEEP, BINS, FIT, HIGHLIGHT, NEWEST_COLOUR, DENSITY, DENSITY_BINS, *COLOUR_SPECS, SEARCH_MIN,
               SEARCH_MAX, *CONSTANTS)

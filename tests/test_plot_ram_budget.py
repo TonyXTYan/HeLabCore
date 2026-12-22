@@ -487,10 +487,10 @@ def test_no_needless_release_on_a_shared_buffer(window: Window, cache: FolderCac
     assert window.budget.usage.total <= 0.8 * cache.max_data_bytes
 
 
-def test_older_results_count_and_go_with_a_release_or_close(
+def test_older_results_go_when_replaced_released_or_closed(
         window: Window, cache: FolderCache, runner: AnalysisRunner, qtbot: QtBot) -> None:
-    """RamResults keeps a plot's older (unpinned) results: they count as the plot's RAM, and
-    releasing or closing the plot drops them."""
+    """A plot keeps only the result it shows: the one before goes once another takes its place, and
+    releasing or closing the plot drops the last."""
     entry = hold(cache, dataset("results", range(1, 3)))  # The view's shots are the folder's.
     plots = [open_plot(window, qtbot, entry) for _ in range(2)]
     jobs: list[list[str]] = []
@@ -500,15 +500,28 @@ def test_older_results_count_and_go_with_a_release_or_close(
         qtbot.waitUntil(lambda: not instance.job_id, timeout=10_000)
         second = cast(AnalysisResult, instance.shown).job_id
         jobs.append([first, second])
-        older = runner.results.peek(first)
-        assert older is not None and older.data is not None  # Unpinned, still kept.
-        assert sum(instance.ram_buffers().values()) == 3 * 2 * SHOT_BYTES  # Its view and both copies.
+        newest = runner.results.peek(second)
+        assert runner.results.peek(first) is None and newest is not None and newest.data is not None
+        assert sum(instance.ram_buffers().values()) == 2 * 2 * SHOT_BYTES  # Its view and the copy shown.
     open_plot(window, qtbot, dataset("other", range(1, 2)))
-    assert cache.plot_bytes() >= 2 * 2 * 2 * SHOT_BYTES
+    assert cache.plot_bytes() >= 2 * 2 * SHOT_BYTES
     assert plots[0].release()
     assert all(runner.results.peek(job) is None for job in jobs[0])
     plots[1].close()
     assert all(runner.results.peek(job) is None for job in jobs[1])
+
+
+def test_runs_another_replaces_leave_no_result(
+        window: Window, cache: FolderCache, runner: AnalysisRunner, qtbot: QtBot) -> None:
+    """A script that never looks whether its run was cancelled still completes it: its result isn't kept."""
+    instance = open_plot(window, qtbot, hold(cache, dataset("replaced", range(1, 3))))
+    view = instance.follow.latest
+    assert view is not None
+    for _ in range(3):
+        instance._submit(view, one_off=False)
+    qtbot.waitUntil(lambda: not instance.job_id and runner.running() == 0, timeout=10_000)
+    assert len(runner.results) == 1 and instance.shown is not None
+    assert runner.results.peek(instance.shown.job_id) is not None
 
 
 def test_a_release_must_free_more_than_its_picture_costs(window: Window, cache: FolderCache, qtbot: QtBot) -> None:

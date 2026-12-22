@@ -684,8 +684,8 @@ class AnalysisInstance(LinkedAnalysisInstance):
         except Exception:
             logging.exception("Could not draw %s's saved result", self.name)
             return
-        if self.shown is not None:
-            self.runner.results.unpin(self.shown.job_id)
+        if self.shown is not None and self.shown.job_id != result.job_id:
+            self._forget_run(self.shown.job_id)
         self.shown = result
         if self.released is not None:
             self.reloaded_at = time.monotonic()
@@ -758,6 +758,8 @@ class AnalysisInstance(LinkedAnalysisInstance):
     def _finished(self, result: AnalysisResult) -> None:
         # A slot (no PyQt proxy object): closing disconnects it at once, not at a later deletion.
         if self.is_closed or result.job_id != self.job_id:
+            if result.job_id in self._runs and (self.shown is None or self.shown.job_id != result.job_id):
+                self._forget_run(result.job_id)  # A run another has replaced, that ended all the same.
             return
         # Its render and update don't open a modal box (``gui_delivery.outside``, GT-1).
         with gui_delivery.delivering("analysis"):
@@ -784,6 +786,7 @@ class AnalysisInstance(LinkedAnalysisInstance):
             # A Live rerun that started before Follow Live went off: the plot stays pinned.
             self.status_label.setText(f"Pinned at rev {self.follow.ran.revision}: "
                                       f"the run on rev {view.revision} isn't shown")
+            self._forget_run(result.job_id)
             self._still_released()
             self._show_follow()
             return
@@ -808,6 +811,8 @@ class AnalysisInstance(LinkedAnalysisInstance):
             if self.shown is not None:
                 # The last plot stays; the error shows above it until a run succeeds.
                 self.error = f"rev {result.input.revision} failed: {error} · showing rev {self.shown.input.revision}"
+                if self.shown.job_id != result.job_id:
+                    self._forget_run(result.job_id)
                 self._still_released()
                 self._show_follow()
                 self._follow_next()
@@ -820,7 +825,9 @@ class AnalysisInstance(LinkedAnalysisInstance):
         assert content is not None
         self.error = ""
         if self.shown is not None:
-            self.runner.results.unpin(self.shown.job_id)
+            # (An outdated saved result shown while its run went on has the run's own id.)
+            if self.shown.job_id != result.job_id:
+                self._forget_run(self.shown.job_id)
             self.shown = None
         if result.state == "completed" and not error:
             self._cache_note = ""  # An outdated saved result shown meanwhile is replaced.
@@ -1680,7 +1687,7 @@ class AnalysisInstance(LinkedAnalysisInstance):
 
     def ram_buffers(self) -> Buffers:
         """The memory this plot's data uses: the views it shows, runs on or holds waiting, and
-        its results' arrays, older ones RamResults keeps included; once released, its picture
+        its result's arrays (and any older one RamResults still has); once released, its picture
         (its view keeps no events)."""
         merged: Buffers = dict(self.released.ram_buffers()) if self.released is not None else {}
         for view in (self.follow.ran, self.follow.pending, self._shown_view, self._job_view):
@@ -1697,6 +1704,12 @@ class AnalysisInstance(LinkedAnalysisInstance):
         except Exception:  # A script's hook never stops the budget's count.
             logging.exception("%s: plot_buffers failed", self.name)
         return merged
+
+    def _forget_run(self, job_id: str) -> None:
+        """A result this plot shows no more, or never did, goes from RamResults: nothing reads it again, and a
+        Live plot makes one per shot (16 MB each for a 1,000 × 1,000 image)."""
+        self.runner.results.discard(job_id)
+        self._runs = [job for job in self._runs if job != job_id]
 
     def _forget_runs(self) -> None:
         """Its older results go from RamResults (released or closed: nothing reads them again)."""

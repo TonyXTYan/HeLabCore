@@ -109,7 +109,7 @@ NOTIFY = ParameterSpec("notify_low", "Notify during Live", "bool", False, group=
                            "for shots already shown, nor outside Live.")
 # The constants only the temperatures use: shown while Temperatures is on.
 CONSTANTS = [replace(spec, when=(TEMPERATURES.name, "True")) if spec.when is None else spec
-             for spec in constants_specs(("fall_distance", "fall_time"))]
+             for spec in constants_specs(("fall_distance", "fall_time", "mass"))]
 CONSTANT_KEYS = ("fall_distance", "fall_time", "g", "mass", "k_B")
 
 COLOUR = (40, 90, 170)

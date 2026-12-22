@@ -197,8 +197,8 @@ SEARCH_MAX = ParameterSpec("release_search_max", "Release search T to (0 = last)
 # The constants the plot may set for itself, and all it uses (ħ and the mass for the recoil unit), so a
 # lab or folder change of any of them marks the plot (as the Velocity distributions plot).
 VELOCITY_KEYS = ("fall_distance", "fall_time", "g", "release_time", "arrival_time", "trap_x", "trap_y")
-OWN_KEYS = (*VELOCITY_KEYS, "recoil_wavelength")
-CONSTANT_KEYS = (*OWN_KEYS, "mass", "hbar")
+OWN_KEYS = (*VELOCITY_KEYS, "recoil_wavelength", "mass")
+CONSTANT_KEYS = (*OWN_KEYS, "hbar")
 CONSTANTS = tuple(constants_specs(OWN_KEYS, page=VELOCITY_PAGE))
 PARAMETERS = (*SHOT_SPECS, *RANGE, *MASK_SPECS, TYPE, MODE, AXIS, REACH, BINS, WINDOW, BB_REACH, BB_BINS, BB_WINDOW,
               SHELLS, SOURCE, *SOURCE_V,

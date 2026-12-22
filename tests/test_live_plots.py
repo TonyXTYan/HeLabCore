@@ -1174,6 +1174,27 @@ def test_follow_live_off_pins_the_plot_and_on_again_catches_up(
     assert script.started == [1, 1, 3]
 
 
+def test_a_following_plot_keeps_only_the_result_it_shows(
+        window: Window, runner: AnalysisRunner, qtbot: QtBot) -> None:
+    """Each new shot's run replaced the picture but left the result before it in RAM, up to 64 of them (about
+    1 GB for one 1,000 × 1,000 image overnight)."""
+    ended = results_of(runner)
+    window.view = window.plots.live_feed.publish(spread([1]))
+    script = density_images.DensityImages()
+    instance = plot(window, qtbot, script)
+    qtbot.waitUntil(lambda: shown_revision(instance) == 1, timeout=10_000)
+    set_live(instance, DELAY, 0.0)
+    before = len(runner.results)
+    for n in range(2, 8):
+        window.plots.live_feed.publish(spread(list(range(1, n + 1))))
+        qtbot.waitUntil(lambda: shown_revision(instance) == n and not instance.job_id, timeout=10_000)
+    kept = len(runner.results)
+    assert before == kept == 1 and len(ended) == 7
+    assert instance.shown is not None and runner.results.peek(instance.shown.job_id) is instance.shown
+    instance.close()
+    assert len(runner.results) == 0
+
+
 def test_pinning_during_a_live_rerun_keeps_the_pinned_revision(
         window: Window, runner: AnalysisRunner, qtbot: QtBot) -> None:
     """Follow Live off while a rerun on newer data runs: that run ends, but its result isn't the
@@ -1193,6 +1214,7 @@ def test_pinning_during_a_live_rerun_keeps_the_pinned_revision(
     plotted = dock.findChild(QLabel, "gated_plot")
     assert plotted is not None and plotted.text() == "rev 1 · 1 shots" and shown_revision(instance) == 1
     assert instance.status_label.text() == "Pinned at rev 1: the run on rev 2 isn't shown"
+    assert len(runner.results) == 1  # Rev 2's result, never shown, isn't kept.
     assert source(instance).text().startswith(
         "Showing previously loaded data: run_L · rev 1 · pinned (Follow Live off) · 1 newer shot")
     assert instance.input_label.text() == "Input: run_L · rev 1 (stays with this plot)"

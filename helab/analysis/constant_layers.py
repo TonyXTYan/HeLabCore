@@ -4,7 +4,8 @@
   HeLab's store, inherited by subfolders that don't set their own) are plain ``{key: float}``
   mappings, cleaned with ``clean_layer`` wherever they are read.
 - **Plot overrides** are parameters of the plot: ``constants_specs(keys)`` gives a "Constants"
-  group with, for each key, a choice (use the lab/folder value, or set it for this plot) and the
+  group with, for each key, a choice (use the lab/folder value, a named one such as He-3 for the
+  mass (``Constant.presets``), or set it for this plot) and the
   plot's own value, shown only when set here. ``plot_overrides(values)`` reads them back.
 - ``resolve_for_run`` merges the three when a run is submitted, on the GUI thread, from what is
   in memory (compute does no I/O); the run records the result (``ResolvedConstants.as_record``).
@@ -104,7 +105,8 @@ def constants_specs(keys: Sequence[str], *, group: str = GROUP, page: str = "") 
                                        if constant.unconfirmed else "")
         if constant.shown_only:
             tip += " Shown only: never used in a physics formula."
-        specs.append(ParameterSpec(source_name(key), constant.title, "choice", USE_LAYERS, choices=CHOICES,
+        specs.append(ParameterSpec(source_name(key), constant.title, "choice", USE_LAYERS,
+                                   choices=(USE_LAYERS, *constant.presets, SET_HERE),
                                    group=group, page=page,
                                    tip=f"Where the run takes {constant.title} from. {tip}"))
         if constant.choices:  # a coded row: its code, a whole number (its labels are in the tip)
@@ -169,10 +171,13 @@ def folder_layer(found: Mapping[str, tuple[float, str]]) -> dict[str, float]:
 
 
 def plot_overrides(values: Mapping[str, Any]) -> dict[str, float]:
-    """The values a plot sets for itself: each key whose choice is ``SET_HERE``."""
+    """The values a plot sets for itself: each key whose choice is ``SET_HERE`` or one of its named values
+    (``Constant.presets``)."""
     chosen = {name[len(PREFIX):-len(FROM_SUFFIX)]: value for name, value in values.items()
               if name.startswith(PREFIX) and name.endswith(FROM_SUFFIX)}
-    return clean_layer({key: values.get(value_name(key)) for key, choice in chosen.items() if choice == SET_HERE})
+    return clean_layer({key: values.get(value_name(key)) if choice == SET_HERE else TABLE[key].presets[choice]
+                        for key, choice in chosen.items()
+                        if key in TABLE and (choice == SET_HERE or choice in TABLE[key].presets)})
 
 
 def resolve_for_run(values: Mapping[str, Any], lab: Mapping[str, float] | None = None,
@@ -184,7 +189,7 @@ def resolve_for_run(values: Mapping[str, Any], lab: Mapping[str, float] | None =
 
 def value_text(key: str, value: float) -> str:
     """``value`` with its unit, short: 848 mm, 416.101 ms, 20,500 ms, 9.79602 m/s², 500 Hz,
-    6.64648e-27 kg: lengths in mm and times in ms (``FIXED_PREFIX``, as the plots and the settings
+    6.64648e-27 kg ("He-3, 5.00823e-27 kg" for a named value not the default): lengths in mm and times in ms (``FIXED_PREFIX``, as the plots and the settings
     show them), a wavelength in nm (``KEY_PREFIX``: 1,083.331 nm), Hz with an SI prefix, the
     others in scientific form; "from the data" for an optional row without a value (nan)."""
     unit = TABLE[key].unit
@@ -201,7 +206,10 @@ def value_text(key: str, value: float) -> str:
         return length_text(value)
     if unit in SI_UNITS:
         return si_text(value, unit, 6)
-    return f"{value:.6g} {unit}" if unit else f"{value:.6g}"
+    text = f"{value:.6g} {unit}" if unit else f"{value:.6g}"
+    if TABLE[key].presets and value != TABLE[key].value and (name := TABLE[key].preset(value)):
+        return f"{name}, {text}"
+    return text
 
 
 def origin_text(constants: ResolvedConstants, key: str) -> str:
