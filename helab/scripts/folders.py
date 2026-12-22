@@ -194,11 +194,13 @@ class ScriptFolder:
         top = name.partition(".")[0]
         if not top or error.name != top:
             return None
-        found = []
+        found: List[ScriptFolder] = []
+        plain_folders: List[ScriptFolder] = []
         for other in list(_FOLDERS.values()):
             spec = importlib.machinery.PathFinder.find_spec(f"{other.package}.{top}", [other.directory])
-            if other is not self and spec is not None and spec.loader is not None:
-                found.append(other)
+            if other is not self and spec is not None:
+                (plain_folders if spec.loader is None else found).append(other)
+        found = found or plain_folders  # (A subfolder without ``__init__.py`` comes last, as on ``sys.path``.)
         if len(found) > 1:
             raise ImportError(f"{top} isn't in this script's folder, and more than one other script folder has it: "
                               + ", ".join(sorted(other.directory for other in found)), name=top) from error

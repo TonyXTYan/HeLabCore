@@ -214,6 +214,31 @@ def test_a_helper_only_another_folder_has_is_used_and_one_several_have_is_an_err
                              f"{first}, {second}")
 
 
+@pytest.mark.parametrize("statement, value", [
+    ("import lab_plain_a.calibration", "lab_plain_a.calibration.VALUE"),
+    ("from lab_plain_a import calibration", "calibration.VALUE"),
+    ("from lab_plain_a.calibration import VALUE", "VALUE"),
+    ("import importlib\ncalibration = importlib.import_module('lab_plain_a.calibration')", "calibration.VALUE")])
+def test_a_subfolder_without_init_in_another_folder_is_used(tmp_path: Path, statement: str, value: str) -> None:
+    """A subfolder of helpers needs no ``__init__.py``, in another script folder too; a module of its name in a third
+    folder goes first, as on ``sys.path``."""
+    first, second, user = (tmp_path / name for name in ("first", "second", "user"))
+    for folder in (first / "lab_plain_a", second, user):
+        folder.mkdir(parents=True)
+    (first / "lab_plain_a" / "calibration.py").write_text("VALUE = 1\n")
+    write(second, "other.py", "VALUE = 0\n", header="")
+    uses(user, "calibration").write_text(
+        uses(user, "calibration").read_text().replace("import calibration", statement).replace("calibration.VALUE", value))
+    manager = loaded(first, second, user)
+    assert value_of(manager, user) == 1
+    (second / "lab_plain_a").mkdir()
+    (second / "lab_plain_a" / "__init__.py").touch()
+    (second / "lab_plain_a" / "calibration.py").write_text("VALUE = 2\n")
+    manager.reload()
+    assert failures(manager) == []
+    assert value_of(manager, user) == 2
+
+
 def test_a_script_folder_holding_helab_uses_the_running_helab() -> None:
     checkout = Path(folders.__file__).resolve().parents[2]
     imports = folders.folder(str(checkout))
