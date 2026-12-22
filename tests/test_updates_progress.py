@@ -11,7 +11,7 @@ import shutil
 import subprocess
 import sys
 import time
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
@@ -310,23 +310,54 @@ def test_a_lock_file_left_by_root_holds_nothing_up(tmp_path: Path) -> None:
 
 
 @posix
-def test_root_is_asked_about_only_in_another_accounts_folder(entry: ModuleType, tmp_path: Path, qtbot: QtBot,
-                                                            monkeypatch: pytest.MonkeyPatch) -> None:
+def test_root_counts_only_in_another_accounts_folder(entry: ModuleType, tmp_path: Path,
+                                                     monkeypatch: pytest.MonkeyPatch) -> None:
+    assert sys.platform != "win32"
     monkeypatch.setenv("HELAB_APP_DIR_OVERRIDE", str(tmp_path / "not" / "made" / "yet"))
     monkeypatch.setattr(os, "geteuid", lambda: 501)
-    assert not entry._root_in_anothers_folder() and not entry._quit_as_root()
+    assert not entry._root_in_anothers_folder()
     monkeypatch.setattr(os, "geteuid", lambda: 0)
-    owner = os.stat(tmp_path).st_uid
-    assert entry._root_in_anothers_folder() is (owner != 0)
-    monkeypatch.setattr(entry, "_root_in_anothers_folder", lambda: True)
+    real = os.stat
+    owners = {str(tmp_path): 501, str(tmp_path / "HeLab"): 0}
+
+    def owned(path: Any, *args: Any, **kwargs: Any) -> Any:
+        found = real(path, *args, **kwargs)
+        return SimpleNamespace(st_uid=owners[str(path)]) if str(path) in owners and not kwargs else found
+    monkeypatch.setattr(os, "stat", owned)
+    assert entry._root_in_anothers_folder()
+    # An app folder root made in an earlier start: still in another account's folder.
+    (tmp_path / "HeLab").mkdir()
+    monkeypatch.setenv("HELAB_APP_DIR_OVERRIDE", str(tmp_path / "HeLab"))
+    assert entry._root_in_anothers_folder()
+    owners[str(tmp_path)] = 0
+    assert not entry._root_in_anothers_folder()  # (Root's own folders: a container.)
+
+
+@posix
+def test_root_is_looked_at_before_importing_helab_makes_the_folder(tmp_path: Path) -> None:
+    """The imports of ``helab.main`` make the app folder; looked at only after them, it would be root's own."""
+    app = tmp_path / "caches" / "HeLab"
+    code = ("import os, sys; sys.path.insert(0, sys.argv[1]); app = sys.argv[2]; sys.argv = ['helab']; there = []"
+            "\nos.geteuid = lambda: there.append(os.path.exists(app)) or 0"
+            "\nimport helab.main; print(there[0], os.path.exists(app), helab.main._AS_ROOT)")
+    env = dict(os.environ, HELAB_APP_DIR_OVERRIDE=str(app), HELAB_DIR_CACHES_OVERRIDE=str(app / "caches"),
+               HELAB_DIR_TEMPS_OVERRIDE=str(app / "temps"), QT_QPA_PLATFORM="offscreen")
+    done = subprocess.run([sys.executable, "-c", code, str(ROOT), str(app)], cwd=tmp_path, env=env, capture_output=True,
+                          text=True, timeout=180)
+    assert done.stdout.split() == ["False", "True", str(os.stat(tmp_path).st_uid != 0)], done.stderr[-2000:]
+
+
+def test_the_root_question_quits_by_default(entry: ModuleType, qtbot: QtBot, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert not entry._quit_as_root()  # (Not root: nothing is asked.)
+    monkeypatch.setattr(entry, "_AS_ROOT", True)
     assert not entry._quit_as_root()  # (Offscreen: nobody to answer, so it is only logged.)
     monkeypatch.setattr(QApplication, "platformName", staticmethod(lambda: "cocoa"))
-    for button, leaves in (("Quit", True), ("Start anyway", False)):
-        def click(name: str = button) -> None:
+    for name, leaves in (("run_as_root_rejectrole", True), ("run_as_root_acceptrole", False)):
+        def click(name: str = name) -> None:
             box = QApplication.activeModalWidget()
             assert isinstance(box, QMessageBox)
             default = box.defaultButton()
             assert default is not None and default.text() == "Quit"
-            next(b for b in box.buttons() if b.text() == name).click()
+            next(b for b in box.buttons() if b.objectName() == name).click()
         QTimer.singleShot(0, click)
         assert entry._quit_as_root() is leaves

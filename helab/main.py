@@ -132,13 +132,28 @@ if "--version" in sys.argv:
         print(get_build_info().description())
     raise SystemExit(0)
 
+def _root_in_anothers_folder() -> bool:
+    """Whether this HeLab runs as root (``sudo helab``) with its app folder in another account's folder: what it writes
+    there (locks, logs, caches) can't be opened by that account's HeLab later. Root in a folder of its own is fine (a
+    container). By the folder the app folder is in: the app folder itself may be root's, from an earlier such start."""
+    import os
+    if sys.platform == "win32" or os.geteuid() != 0:
+        return False
+    from helab.utils.app_dirs import app_folder as _app_folder
+    folder = os.path.dirname(os.path.abspath(_app_folder()))
+    while not os.path.exists(folder):
+        folder = os.path.dirname(folder)
+    return os.stat(folder).st_uid != 0
+
+
 # The app itself: not while it is being updated (before Qt and the rest of HeLab are imported).
 _stop_during_update(command=False)
+# (Asked about in ``main``, but looked at here: importing the rest of HeLab makes the app folder.)
+_AS_ROOT = _root_in_anothers_folder()
 
 # This Python file uses the following encoding: utf-8
 import atexit
 import logging
-import os
 import tempfile
 
 import coloredlogs
@@ -318,21 +333,11 @@ def _another_running() -> bool:
     return True
 
 
-def _root_in_anothers_folder() -> bool:
-    """Whether this HeLab runs as root (``sudo helab``) on another account's app folder: what it writes there (locks,
-    logs, caches) can't be opened by that account's HeLab later. Root in a folder of its own is fine (a container)."""
-    if sys.platform == "win32" or os.geteuid() != 0:
-        return False
-    folder = os.path.abspath(app_folder())
-    while not os.path.exists(folder):
-        folder = os.path.dirname(folder)
-    return os.stat(folder).st_uid != 0
-
-
 def _quit_as_root() -> bool:
     """Asks before HeLab goes on as root in another account's folder (Quit is the default); True to quit."""
-    if not _root_in_anothers_folder():
+    if not _AS_ROOT:
         return False
+    from helab.utils.accessible import identify_buttons
     text = ("HeLab was started as root (with sudo). The files it makes now can't be opened by your own account "
             "later, and HeLab can't update itself as root.")
     logging.warning(text)
@@ -341,6 +346,7 @@ def _quit_as_root() -> bool:
     box = QMessageBox(QMessageBox.Icon.Warning, "HeLab runs as root", text + "\n\nQuit, and start HeLab without sudo.")
     leave = box.addButton("Quit", QMessageBox.ButtonRole.RejectRole)
     go_on = box.addButton("Start anyway", QMessageBox.ButtonRole.AcceptRole)
+    identify_buttons(box, "run_as_root")  # (run_as_root_rejectrole: Quit; run_as_root_acceptrole: Start anyway.)
     box.setDefaultButton(leave)
     box.setEscapeButton(leave)
     box.exec()
