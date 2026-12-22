@@ -132,6 +132,8 @@ def _start_cache() -> tuple[dict[str, Any], object]:
     if not cache_dir_enabled():
         LOG.warning("The disk cache is off: %s", cache_dir_refused() or "its folder can't be used")
         return {}, instance
+    if cache_dir_refused():
+        LOG.warning(cache_dir_refused())
     return {"directory": store_root(cache_dir())}, instance
 
 

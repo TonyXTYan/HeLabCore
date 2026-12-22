@@ -11,6 +11,9 @@
    folder in place (``set_cache_dir``) and resumes; a copy's old folder is deleted last, and
    the lock is held until then, so no other move can start meanwhile.
 
+A target that already holds a HeLab cache is not a move: HeLab offers to use it from the next start,
+and leaves both caches as they are (e.g. to go back to one on a drive that was away at a start).
+
 Failure or Cancel before the cutover keeps the source; after it, never roll back. Whatever a
 crash interrupts is recovered at the next start. One mover per app (:func:`cache_mover`): it
 outlives the Settings dialog that started it.
@@ -35,8 +38,9 @@ from helab.utils.accessible import identify, identify_buttons
 from helab.utils.cache_locks import FileLock, lock_for_move
 from helab.utils.cache_setting import write_cache_setting
 from helab.utils.cache_store import live_layout
-from helab.utils.constants import app_folder, cache_dir, record_cache_folder, set_cache_dir
-from helab.utils.settings_defaults import DIR_CACHES_SETTING
+from helab.utils.constants import (app_folder, cache_dir, cache_dir_enabled, cache_dir_refused, record_cache_folder,
+                                   same_path, set_cache_dir)
+from helab.utils.settings_defaults import DIR_CACHES_SETTING, read_setting
 from helab.utils.folder_cache import FolderCache
 from helab.utils.io_service import IORequest
 from helab.utils.number_format import byte_size
@@ -80,7 +84,7 @@ class CacheMover(QObject):
         self.running = False
         # Started moving (checked and confirmed), and switched to the new folder.
         self.moving = self.switched_folder = False
-        self._verified = self._cancelled = False
+        self._verified = self._cancelled = self._adopted = False
         self._abort_reason = ""
         # Replaceable in tests.
         self.confirm: Callable[[str], bool] = self._confirm
@@ -101,15 +105,49 @@ class CacheMover(QObject):
     # The flow
 
     def change(self, target: str, window: QWidget | None = None) -> bool:
-        """Start moving the cache to ``target``: check it first. False if a move is running."""
+        """Start moving the cache to ``target``: check it first. False if a move is running, or
+        ``target`` is the folder in use this session in place of the saved one (it is saved now)."""
         if self.running:
             return False
+        if cache_dir_refused() and cache_dir_enabled() and same_path(target, cache_dir()):
+            self.window = window
+            self._keep_current()
+            return False
         self.running, self.moving, self.switched_folder = True, False, False
-        self._verified = self._cancelled = False
+        self._verified = self._cancelled = self._adopted = False
         self.window = window
         self.move_id = uuid4().hex
         self.source, self.target = cache_dir(), os.path.abspath(target)
         return self._submit("check")
+
+    def _keep_current(self) -> None:
+        """The folder in use because the saved one couldn't be was chosen: it becomes the saved one."""
+        if self._unfinished():
+            return
+        if write_cache_setting(self.settings, cache_dir()):
+            set_cache_dir(cache_dir())
+            self.switched.emit()
+            self.report("Cache folder saved", f"HeLab keeps using {cache_dir()} from now on.", [])
+        else:
+            self.report(FAILED, "HeLab couldn't save the cache folder setting.", [])
+
+    def _adopt(self) -> None:
+        """The chosen folder already holds a HeLab cache: use it from the next start. Not now: what is in
+        memory (presets, folder constants) came from the cache in use, and would be saved into the other."""
+        if not self.confirm(f"{self.target} already holds a HeLab cache. Use it from the next start? Nothing is copied: "
+                            f"what the cache in {self.source} holds (presets, folder constants, saved results) stays "
+                            "there."):
+            self._finish(False, "", "", quiet=True)
+            return
+        saved = read_setting(self.settings, DIR_CACHES_SETTING, typed=True)
+        if write_cache_setting(self.settings, self.target):
+            self._adopted = True
+            self._finish(False, "Restart HeLab to use that cache",
+                         f"HeLab uses {self.target} when it next starts, and {self.source} until then.")
+        else:
+            # A failed write can leave the attempted value in memory, to be saved later: put it back.
+            self.settings.setValue(DIR_CACHES_SETTING, saved)
+            self._finish(False, FAILED, "HeLab couldn't save the cache folder setting.")
 
     def _submit(self, action: str, *, after_move: bool = False, **extra: Any) -> bool:
         """Each step is its own request (a new generation: the previous one may not have exited
@@ -222,14 +260,17 @@ class CacheMover(QObject):
             self._finish(False, "Can't move the disk cache here", event["problem"], [self.target])
             return
         self.method, self.bytes = str(event["method"]), int(event["bytes"])
+        if self.method == cache_move.ADOPT:
+            # (An unfinished move's record names folders the next start deletes or goes back to: the one
+            # chosen may be the old copy it still has to delete.)
+            if not self._unfinished():
+                self._adopt()
+            return
         if not self.confirm(f"HeLab pauses loading and folder checks while it moves the cache "
                             f"({byte_size(self.bytes, 'disk')}) to {self.target}."):
             self._finish(False, "", "", quiet=True)
             return
-        if cache_move.read_record(self.app_dir) is not None:
-            self._finish(False, "Can't move the disk cache now",
-                         "An earlier cache move hasn't finished (e.g. its old folder couldn't be deleted). "
-                         "Restart HeLab to finish it, then try again.")
+        if self._unfinished():
             return
         self.lock, reason = lock_for_move(self.app_dir, self.move_id)
         if self.lock is None:
@@ -241,6 +282,15 @@ class CacheMover(QObject):
         self._show_progress()
         self._wait.start()
         self._start_when_stopped()
+
+    def _unfinished(self) -> bool:
+        """An earlier move left its record: say so and end this one."""
+        if cache_move.read_record(self.app_dir) is None:
+            return False
+        self._finish(False, "Can't move the disk cache now",
+                     "An earlier cache move hasn't finished (e.g. its old folder couldn't be deleted). "
+                     "Restart HeLab to finish it, then try again.")
+        return True
 
     def _start_when_stopped(self) -> None:
         if self.service.cache_busy():
@@ -360,7 +410,7 @@ class CacheMover(QObject):
             self.lock = None
         was_running, self.running, self.moving = self.running, False, False
         if was_running:
-            outcome: activity.Outcome = "ok" if moved else "cancelled" if self._cancelled else "failed"
+            outcome: activity.Outcome = "ok" if moved or self._adopted else "cancelled" if self._cancelled else "failed"
             activity.record(activity.Finished(
                 f"move:{self.move_id}", "upkeep", "Move disk cache", self.source, time.time(), outcome,
                 self._abort_reason, route=activity.Route("move", self.owner),

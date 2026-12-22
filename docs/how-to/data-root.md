@@ -96,8 +96,9 @@ for drives that aren't mounted are marked **Not mounted**.
 For the selected row:
 
 - **Show in Finder** (File Explorer, File Manager) and **Copy path** (right-click the row).
-- **Clear cached data…**: removes what this computer cached below that root. The marker, folder
-  flags and cached analysis stay.
+- **Clear cached data…**: removes what this computer cached below that root: TXY data, HeLab's cached
+  raw pulses and saved folder status. The question says how much of it is the only copy, as far as
+  HeLab knows ([only copies](../explanation/cache.md)). The marker, folder flags and cached analysis stay.
 - **Clear cached analysis…**: removes only the saved analysis results below that root.
 - **Forget location…**: forgets this location. If its `.helab-root` is still there, the next
   listing finds it again.

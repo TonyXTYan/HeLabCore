@@ -170,9 +170,9 @@ class IOService(QObject):
                         "result_find", "result_save")
     # Operations that open the disk cache whatever their payload says.
     CACHE_OPERATIONS = ("cached", "saved_list", "invalidate", "subtree_save", "scan_history", "cache_admin", "roots_verify",
-                        "volumes_verify", "result_find", "result_save", "raw_fill")
+                        "volumes_verify", "result_find", "result_save", "raw_fill", "cache_purge")
     LOCAL_CAP = 2
-    PAUSABLE = ("load", "list", "details", "scan", "icons", "roots_verify", "convert", "raw_fill")
+    PAUSABLE = ("load", "list", "details", "scan", "icons", "roots_verify", "convert", "raw_fill", "cache_purge")
     # Held while cached data doesn't match several folders (``mismatch_hold``): loads and scans.
     # Browsing, cached reads, cache writes, saves, Live checks and icons go on (``mismatch_spared``).
     MISMATCH_HELD = ("load", "details", "scan")
@@ -193,7 +193,8 @@ class IOService(QObject):
               "root_reassign": "Make a copy's data root", "root_remove": "Remove .helab-root",
               "marker_save": "Save .helab-root to folder", "trace_check": "Check I/O trace folder",
               "result_find": "Read cached analysis", "result_save": "Save analysis to disk cache",
-              "convert": "Convert raw files to TXY", "raw_fill": "Cache raw pulses"}
+              "convert": "Convert raw files to TXY", "raw_fill": "Cache raw pulses",
+              "cache_purge": "Remove old cached data"}
     NOUNS = {"load": "load", "cached": "cached data read", "saved_list": "saved listing read", "list": "folder listing", "details": "folder details scan",
              "scan": "folder status check", "resolve": "folder lookup", "invalidate": "cache clear",
              "scan_history": "scan-history save", "icons": "folder icon lookup",
@@ -203,7 +204,8 @@ class IOService(QObject):
              "root_reassign": "data-root reassignment", "root_remove": ".helab-root removal",
              "marker_save": ".helab-root save", "trace_check": "I/O trace folder check",
              "result_find": "cached analysis read", "result_save": "analysis save",
-             "convert": "TXY conversion", "raw_fill": "raw pulse caching"}
+             "convert": "TXY conversion", "raw_fill": "raw pulse caching",
+             "cache_purge": "removal of old cached data"}
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -724,7 +726,8 @@ class IOService(QObject):
                   "volumes_verify": "Verifying volumes", "root_create": "Enabling disk cache",
                   "root_reassign": "Giving a copy its own data root", "root_remove": "Removing .helab-root",
                   "marker_save": "Saving .helab-root", "trace_check": "Checking the I/O trace folder",
-                  "result_find": "Reading cached analysis", "result_save": "Saving analysis to disk cache"}
+                  "result_find": "Reading cached analysis", "result_save": "Saving analysis to disk cache",
+                  "cache_purge": "Removing old cached data"}
 
     def activity_summary(self) -> str:
         """App-wide status-bar phrase from memory; zero counts are left out."""

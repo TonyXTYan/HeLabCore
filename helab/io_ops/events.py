@@ -120,6 +120,9 @@ class AdminResultFields(TypedDict, total=False):
     converted_txy: ConvertedSummaryField
     # ``mark_used``'s marks ([root, folder, at]) a busy or failing index left unwritten (A30.4).
     unwritten: list[list[Any]]
+    # ``cache_purge``: folders whose TXY data or raw pulses stayed, as their files weren't found or couldn't be looked at.
+    kept_gone: int
+    kept_away: int
 
 
 # Process and progress

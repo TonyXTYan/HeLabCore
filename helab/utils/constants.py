@@ -320,6 +320,11 @@ DIR_CACHES_CANDIDATES = [
 # logging.debug(f"{DIR_TEMPS_CANDIDATES = }")
 # logging.debug(f"{DIR_CACHES_CANDIDATES = }")
 
+def same_path(one: str, other: str) -> bool:
+    """Whether two paths are written the same, whatever their case where that doesn't matter (no I/O)."""
+    return os.path.normcase(os.path.abspath(one)) == os.path.normcase(os.path.abspath(other))
+
+
 def usable_directory(path: str, *, create: bool = False) -> bool:
     """A directory HeLab can write to, optionally created first.
 
@@ -342,7 +347,8 @@ def get_path_from_setting_or_use_default(key: str, candidates: List[str], settin
     """
     This function attempts to retrieve a setting value using the provided key. If the value is a writable
     directory, it is returned. Otherwise the function returns the first usable candidate (creating it when
-    ``create`` is set) and saves it. If no candidate is usable, an error is raised.
+    ``create`` is set), and saves it if nothing was saved. A saved folder that can't be used now is kept:
+    it may be on a drive that isn't connected. If no candidate is usable, an error is raised.
 
     :param settings: Optional QSettings to read/write instead of the app's own (e.g. an
         ini file in a test's tmp dir). Defaults to None.
@@ -358,15 +364,15 @@ def get_path_from_setting_or_use_default(key: str, candidates: List[str], settin
         if usable_directory(value):
             return str(value)
         else:
-            logging.warning(f"Setting {key} with path {value} is not a writable folder. Replacing with default.")
+            logging.warning(f"Setting {key} with path {value} is not a writable folder. Using a default for this session.")
     else:
         logging.warning(f"Setting {key} not found. Replacing with default.")
     new_value = next((path for path in candidates if usable_directory(path, create=create)), '')
     if new_value == '':
         logging.error(f"No valid default path found for {key}.")
         raise NotADirectoryError(f"No valid default path found for {key = }, {candidates = }.")
-    if persist:
-        settings.setValue(key, new_value)  # Save the replaced value
+    if persist and not value:
+        settings.setValue(key, new_value)
     return new_value
 
 
@@ -447,19 +453,31 @@ else:
 def resolve_cache_dir(settings: Optional[QSettings] = None, *, persist: bool = False) -> tuple[str, str, bool]:
     """The cache folder to use: the saved one if it is usable and safe, else a default; why the
     saved one isn't used ("" when it is); and whether the disk cache can be used at all.
-    ``persist`` saves a default that replaced a missing or unusable setting: only at startup
-    while ``cache.lock`` is held (a cache move may be renaming the saved folder right now)."""
+    ``persist`` saves the default when no folder was saved: only at startup while ``cache.lock``
+    is held (a cache move may be renaming the saved folder right now). A saved folder is never
+    replaced: it holds the only copies of presets, folder constants and saved results, and may be
+    back at the next start."""
     if _dir_caches_override:
         os.makedirs(_dir_caches_override, exist_ok=True)
         return _dir_caches_override, "", True
+    if settings is None:
+        settings = app_settings()
+    saved = read_setting(settings, DIR_CACHES_SETTING, typed=True)
     path = get_path_from_setting_or_use_default(DIR_CACHES_SETTING, DIR_CACHES_CANDIDATES, settings, create=True,
                                                 persist=persist)
-    return refuse_unsafe_cache_dir(path, DIR_CACHES_CANDIDATES)
+    path, refused, usable = refuse_unsafe_cache_dir(path, DIR_CACHES_CANDIDATES)
+    if not refused and saved and isinstance(saved, str) and not same_path(saved, path):
+        refused = (f"HeLab can't use the saved cache folder {saved}: it isn't there or can't be written to (is its "
+                   f"drive connected?). HeLab uses {path} for this session, without the presets, folder constants "
+                   f"and saved results kept in the other one. Connect it and restart HeLab; or, to keep using "
+                   f"{path}, choose it with Settings → General → Change….")
+        logging.warning(refused)
+    return path, refused, usable
 
 
 def start_cache_dir(settings: Optional[QSettings] = None, *, usable: bool = True, reason: str = "") -> None:
     """At startup, with ``cache.lock`` held and any move recovered: move a legacy temp cache
-    folder, save a replaced setting, and use the cache folder the setting names now. If an
+    folder, save the default if none was saved, and use the cache folder the setting names now. If an
     interrupted move couldn't be resolved (``usable`` False), the disk cache is off for this
     session and nothing is saved: the store may be in a folder the setting doesn't name yet."""
     if not usable:

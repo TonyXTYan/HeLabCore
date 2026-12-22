@@ -39,6 +39,8 @@ from helab.utils.number_format import byte_size
 
 RECORD_NAME = "cache-move.json"
 RENAME, COPY = "rename", "copy"
+# Not a move: the target already holds a HeLab cache, to use as it is.
+ADOPT = "adopt"
 STEPS = {RENAME: ("started", "renamed", "setting_updated"),
          COPY: ("started", "copied", "verified", "setting_updated", "old_deleted")}
 # SQLite's shared-memory index is rebuilt when the database opens; it is never copied.
@@ -337,9 +339,11 @@ def same_disk(source: str, target: str) -> bool:
     return os.stat(source).st_dev == os.stat(_existing(target)).st_dev
 
 
-def check_target(source: str, target: str, app_dir: str = "") -> MoveCheckFields:
+def check_target(source: str, target: str, app_dir: str = "", layout: int | None = None) -> MoveCheckFields:
     """Whether the cache in ``source`` can move to ``target``: ``problem`` ("" if it can, else
     why, in plain words), ``bytes`` to move, ``free`` space there and the ``method``.
+    A target that already holds a HeLab cache (``layout``: the live store's) is used as it is
+    (``ADOPT``), nothing moved: e.g. one HeLab stopped using while its drive was away.
     ``app_dir`` holds the move's record and locks, which must stay put: a cache folder
     containing it can't be moved."""
     size = folder_bytes(source)
@@ -356,10 +360,12 @@ def check_target(source: str, target: str, app_dir: str = "") -> MoveCheckFields
                       "Move the cache by hand while HeLab is closed, or choose its folder again.")
     if _inside(target, source):
         return refuse("The new folder can't be inside the current cache folder.")
+    adopt = False
     if os.path.exists(target):
         if not os.path.isdir(target):
             return refuse(f"{target} is a file, not a folder.")
-        if os.listdir(target):
+        adopt = store_id_at(target, dirname_for(layout)) is not None
+        if os.listdir(target) and not adopt:
             return refuse(f"'{name}' isn't empty. Choose an empty or new folder.")
     if problem := cache_location.cache_location_problem(target):
         return refuse(f"'{name}' is {problem}, where the cache can't work safely.")
@@ -371,6 +377,9 @@ def check_target(source: str, target: str, app_dir: str = "") -> MoveCheckFields
         os.remove(probe)
     except OSError:
         return refuse(f"HeLab can't write to '{os.path.basename(parent) or parent}'.")
+    if adopt:
+        result["method"] = ADOPT
+        return result
     method = RENAME if same_disk(source, target) else COPY
     result["method"] = method
     free = shutil.disk_usage(parent).free

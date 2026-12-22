@@ -34,7 +34,7 @@ Under **Directory Settings**:
 | Setting | What it does | Default |
 |---|---|---|
 | Temp folder | Where HeLab keeps temporary files. **Browse...** picks another folder, **Open Path** shows it, **Reset to Default** puts the default back. A change applies at the next start. | `HeLab/temps` in your user cache folder: `~/Library/Caches` on macOS, `%LOCALAPPDATA%` on Windows, `~/.cache` on Linux |
-| Cache folder | Where the disk cache is. You can't type a path: **Change…** moves the cache, with its contents, to an empty folder (HeLab pauses loading and folder checks while it moves). **Open Path** shows it. | `HeLab/caches` in the same user cache folder |
+| Cache folder | Where the disk cache is. You can't type a path: **Change…** moves the cache, with its contents, to an empty folder (HeLab pauses loading and folder checks while it moves); a folder that already holds a HeLab cache is used as it is from the next start. If the folder can't be used at a start (its drive isn't connected), HeLab says so and uses the default for that session. **Open Path** shows it. | `HeLab/caches` in the same user cache folder |
 
 ## Lab parameters
 
@@ -115,6 +115,10 @@ Each row removes what wasn't used, checked or shown in the last N days (1 to 3,6
 window opens): cached data, TXY data, HeLab's cached raw pulses, folder records, cached analysis,
 or everything. **Include scan failures (automatic checks will try those folders again)** also
 forgets folders whose scan failed. These choices aren't saved.
+
+TXY data and raw pulses go only once HeLab has found their files in their folders, so what may be the
+only copy stays, and so does what is on a drive that isn't connected. This reads the data folders, so it
+doesn't run while **File › Work Offline** is on.
 
 ### Memory
 

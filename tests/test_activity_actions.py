@@ -491,7 +491,7 @@ def test_probes_and_the_cache_move_report_their_ends(qtbot: QtBot) -> None:
         "Test-import scripts", "/scripts/a", "failed", "its import didn't finish within 10 s")
     assert entry.started is not None and 1 < time.time() - entry.started < 10
     from helab.views.CacheMover import CacheMover
-    mover = SimpleNamespace(lock=None, running=True, moving=True, _cancelled=True, move_id="m1", source="/old",
+    mover = SimpleNamespace(lock=None, running=True, moving=True, _cancelled=True, _adopted=False, move_id="m1", source="/old",
                             target="/new", method="copy", _abort_reason="", owner="cache-move-1",
                             finished=SimpleNamespace(emit=lambda moved: None))
     CacheMover._end(cast(Any, mover), False)

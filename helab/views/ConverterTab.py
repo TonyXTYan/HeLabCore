@@ -34,6 +34,7 @@ from helab.utils.constants import (
 )
 from helab.utils.folder_cache import FolderCache
 from helab.utils.settings_defaults import CONVERT_OUTPUTS, read_setting
+from helab.utils.wheel_guard import guard_wheel
 from helab.views.gaps import CELL_PADDING_STYLE, COLUMN_GAP
 from helab.views.txy_list import AskList, ask_txy_list, list_summary
 
@@ -133,6 +134,7 @@ class ProfileEditor(QDialog):
         self.buttons.rejected.connect(self.reject)
         layout.addWidget(self.buttons)
         self.resize(560, 640)
+        guard_wheel(self)
         self._check()
 
     def values(self) -> dict[str, Any]:
