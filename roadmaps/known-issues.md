@@ -503,7 +503,8 @@ How to use it:
   run on Ground (Quick Fixes 8, 2026-11-01, Rivet's handoff). Again on Ubuntu: Ground CI 41567847672 (Tests 1/3,
   job 125693660872, `5878bd2`, 2026-11-03), the same `'completed' == 'cancelled'`, passed on rerun. Again on macOS:
   `review/v0.0.9-0de469b` CI 42757504516 (Tests 1/3, job 129635247356, `58abfdb`, 2026-11-10), passed on rerun (that
-  branch made `AnalysisInstance.job_id` a property whose setter only enables the memory row's Cancel).
+  branch made `AnalysisInstance.job_id` a property whose setter only enables the memory row's Cancel). Again in a
+  local full run on macOS (`release/v0.0.11a1`, 2026-12-22); it passed on rerun and 3 of 3 alone.
 - [ ] `test_analysis_gui.py::test_scatter_from_the_panel` (a Dash/web-view plot) reran in local
   full runs on 2026-10-20 (`dld-d7` and `refactor-prep` handoffs); it passed on retry and alone.
   Cause unknown (audit #16, 2026-10-28).
