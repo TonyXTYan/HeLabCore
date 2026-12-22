@@ -233,6 +233,11 @@ How to use it:
   run on Ground (`fc58b51`, `-n 12`, 2026-11-10): "Timeout (0:01:40)!" with the test in `subprocess`'s
   `_execute_child`, starting `git` (`_git`, line 79, from `detach_at_tag`); it then passed, no RERUN. A `git` start
   that took over 100 s under load; first sighting, cause unchecked.
+- [ ] `test_updates_updater.py::test_releases_mode_checks_out_the_tag_and_restarts_into_it` reran once on macOS py3.14,
+  `fix/lock-look-clash` CI 50966000504 (Tests 2/3, `7f705c7`, 2026-12-22): its worker gw0 died ("node down: Not properly
+  terminated") in the `lab` fixture, in `subprocess`'s `_execute_child` starting `git` (`_git`, from `commit`), before
+  the updater ran; passed on gw4. The worker had Qt WebEngine and analysis threads running. Cause unknown; perhaps
+  the same place as the entry above.
 - [ ] `test_updates_launch.py::test_a_helab_the_updater_started_shows_that_updates_outcome_on_this_start` reran once
   on Windows, `review/v0.0.9-0de469b` CI 42757504516 (Tests 3/3, job 129635247309, `58abfdb`, 2026-11-10):
   `waitUntil timed out in 15000 milliseconds` at line 234 (the "updated to …" notice); passed on rerun. First
@@ -565,6 +570,10 @@ crashed" on CI with no traceback is usually CI's 120 s timeout, whose stacks
 Landed in `dev/v0.0.9` (`dev/v0.0.8`'s were dropped at the v0.0.8a1 tidy-up; their release-notes lines are in
 pre-HeLabCore PR #11):
 
+- [x] **A lock file left by `sudo helab` stopped every update** (2026-12-22, a Mac): "another HeLab (a helab convert,
+  process …) is running" with nothing running, and "Old log files couldn't be tidied" at each start. Root's
+  `instances/<pid>.lock` can't be opened for writing by the account's own HeLab, which read as held for ever. Fixed: a
+  look opens it read-only and the dead file is removed; HeLab asks before it goes on as root.
 - [x] **Two HeLab processes looking at `update.lock` at the same instant took each other for an update** (2026-12-22): one
   said "HeLab is being updated" and stopped with no update running. A look took the lock itself for an instant. Seen as
   one RERUN of `test_updates_updater.py::test_a_failed_or_rolled_back_update_frees_the_lock_before_the_previous_version_starts`

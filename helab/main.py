@@ -44,8 +44,34 @@ def _stop_during_update(command: bool) -> None:
         if sys.stderr is not None:
             print(UPDATING_COMMAND, file=sys.stderr)
     else:
+        _follow_update(_app_folder())
         _say_updating()
     raise SystemExit(1)
+
+
+def _follow_update(app_dir: str) -> None:
+    """``helab`` typed in a terminal during an update becomes the updater's ``--follow``: its steps, to the end.
+    Not in this process, which runs from the venv the updater waits to be quiet and would hold the update up: it is
+    replaced (``exec``) by the Python outside the venv running the updater's own copy. Returns when that can't be:
+    no terminal, Windows (no ``exec``: this process would stay), or an updater from before it had ``--follow``."""
+    if sys.platform == "win32" or getattr(sys, "frozen", False) or sys.stdout is None or not sys.stdout.isatty():
+        return
+    import os
+    from helab.utils.cache_locks import UPDATE_LOCK, read_token
+    token = read_token(os.path.join(app_dir, UPDATE_LOCK))
+    base = getattr(sys, "_base_executable", "")
+    script = os.path.join(app_dir, "updates", f"updater-{token}.py")
+    progress = os.path.join(app_dir, "updates", f"progress-{token}.json")
+    if not (base and token.isalnum() and os.path.isfile(script) and os.path.isfile(progress)):
+        return
+    # (Without the venv's variables: on macOS the updater knows a process of the venv by __PYVENV_LAUNCHER__.)
+    env = {key: value for key, value in os.environ.items()
+           if key not in ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV", "__PYVENV_LAUNCHER__")}
+    sys.stdout.flush()
+    try:
+        os.execve(base, [base, "-I", script, progress, "--follow"], env)
+    except OSError:
+        pass
 
 
 def _say_updating() -> None:
@@ -112,6 +138,7 @@ _stop_during_update(command=False)
 # This Python file uses the following encoding: utf-8
 import atexit
 import logging
+import os
 import tempfile
 
 import coloredlogs
@@ -291,6 +318,35 @@ def _another_running() -> bool:
     return True
 
 
+def _root_in_anothers_folder() -> bool:
+    """Whether this HeLab runs as root (``sudo helab``) on another account's app folder: what it writes there (locks,
+    logs, caches) can't be opened by that account's HeLab later. Root in a folder of its own is fine (a container)."""
+    if sys.platform == "win32" or os.geteuid() != 0:
+        return False
+    folder = os.path.abspath(app_folder())
+    while not os.path.exists(folder):
+        folder = os.path.dirname(folder)
+    return os.stat(folder).st_uid != 0
+
+
+def _quit_as_root() -> bool:
+    """Asks before HeLab goes on as root in another account's folder (Quit is the default); True to quit."""
+    if not _root_in_anothers_folder():
+        return False
+    text = ("HeLab was started as root (with sudo). The files it makes now can't be opened by your own account "
+            "later, and HeLab can't update itself as root.")
+    logging.warning(text)
+    if QApplication.platformName() == "offscreen":
+        return False  # (Nobody to answer.)
+    box = QMessageBox(QMessageBox.Icon.Warning, "HeLab runs as root", text + "\n\nQuit, and start HeLab without sudo.")
+    leave = box.addButton("Quit", QMessageBox.ButtonRole.RejectRole)
+    go_on = box.addButton("Start anyway", QMessageBox.ButtonRole.AcceptRole)
+    box.setDefaultButton(leave)
+    box.setEscapeButton(leave)
+    box.exec()
+    return box.clickedButton() is not go_on
+
+
 def main() -> None:
     # The packaged app has no console: errors leave their trace in the app folder's log file, and
     # an unhandled exception is logged there and HeLab carries on (PyQt6 would end it).
@@ -320,7 +376,7 @@ def main() -> None:
     app = QApplication(argv)
     # One HeLab per computer (Q39.1): a second start stops here, having opened no store, started no
     # helper and written no setting.
-    if _another_running():
+    if _quit_as_root() or _another_running():
         sys.exit(1)
     app.setStyle("Fusion")
     # app.setStyleSheet("QWidget { background-color: #fafafa; }")

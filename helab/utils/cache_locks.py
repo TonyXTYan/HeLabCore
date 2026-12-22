@@ -125,7 +125,7 @@ def locked_elsewhere(path: str) -> bool:
     """Whether another process (or another lock in this one) holds the lock at ``path``. Another look at the same
     instant doesn't count, and the file is neither made nor changed (its token stays)."""
     try:
-        fd = os.open(path, os.O_RDWR)
+        fd = os.open(path, os.O_RDONLY)  # (Read only: one left by a HeLab run as root can't be written.)
     except FileNotFoundError:
         return False
     try:
@@ -211,7 +211,16 @@ def other_instances(app_dir: str) -> list[int]:
             continue
         path = os.path.join(instances_dir(app_dir), name)
         probe = FileLock(path)
-        if not probe.try_lock():
+        try:
+            free = probe.try_lock()
+        except OSError:
+            # Another account's (a HeLab run with sudo): not writable here, so only looked at. One that ended is
+            # removed all the same: that takes the folder's permission, which is this account's.
+            try:
+                free = not locked_elsewhere(path)
+            except OSError:
+                free = False
+        if not free:
             pids.append(int(name[:-5]) if name[:-5].isdigit() else -1)
             continue
         try:

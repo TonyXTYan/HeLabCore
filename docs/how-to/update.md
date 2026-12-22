@@ -58,8 +58,15 @@ newer one is offered again.
    packages (`requirements.lock` or `setup.py` changed) does it build a new venv first, beside the old one,
    which takes a few minutes; otherwise the venv is kept.
 
-While the updater works, HeLab can't be started: started by hand, HeLab (or `helab convert`) says it is being
-updated and stops, and the update goes on. HeLab starts by itself when the update has finished.
+While the updater works, a small window shows each step and how long it has taken, and closes when HeLab is back.
+Closing it doesn't stop the update. If your Python has no Tk, there is no window and the update goes on without it.
+
+HeLab can't be started meanwhile: started by hand, HeLab (or `helab convert`) says it is being updated and stops,
+and the update goes on. On macOS and Linux, `helab` typed in a terminal shows the steps until the end instead;
+Ctrl-C stops watching, not the update. HeLab starts by itself when the update has finished.
+
+The version you are leaving runs the update, so the window and the steps first show on the update after the one
+that brings them.
 
 When HeLab starts again, the status bar says it was updated. If anything went wrong, HeLab is put back as
 it was and starts again, and a message says what happened, with the updater's log. (If the new version
@@ -75,6 +82,7 @@ HeLab won't update, and says why, when:
 - `git` isn't installed, or `uv` isn't when the venv must be rebuilt;
 - the new version needs another Python version;
 - another HeLab (a `helab convert`), a cache move or another update is running;
+- a lock file left by a HeLab run from another account can't be read: the message names the file to delete;
 - the checkout isn't on the branch it follows, has commits the repository's branch doesn't, or the release
   isn't on the repository's `main`.
 

@@ -31,6 +31,12 @@ only.
 running on this computer … Use its window, or quit it before starting HeLab again.* and exits with
 code 1. `helab convert` and `helab cache` don't count: they run beside the app.
 
+Start HeLab from your own account, not with `sudo`: files it makes as root can't be opened by your account later, and
+HeLab can't update itself as root. On macOS and Linux it asks before it goes on.
+
+Typed in a terminal while HeLab is being updated (macOS and Linux), `helab` shows the update's steps to the end. It
+exits with 0 if the update went well, otherwise 1.
+
 ## helab convert
 
 ```text
