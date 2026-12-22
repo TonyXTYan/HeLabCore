@@ -146,10 +146,31 @@ def _root_in_anothers_folder() -> bool:
     return os.stat(folder).st_uid != 0
 
 
-# The app itself: not while it is being updated (before Qt and the rest of HeLab are imported).
+def _stop_as_root() -> bool:
+    """Asks in the terminal (where ``sudo helab`` is typed) before HeLab goes on as root in another account's folder;
+    anything but yes ends it, and so does having no terminal to ask in. Whether it goes on so. Here, not in a window
+    from ``main``: importing the rest of HeLab makes folders already, and a "no" must leave nothing of root's."""
+    if not _root_in_anothers_folder():
+        return False
+    if sys.stderr is not None:
+        print("HeLab was started as root (with sudo). The files it makes now can't be opened by your own account "
+              "later, and HeLab can't update itself as root. Start it without sudo.", file=sys.stderr)
+    if sys.stdin is None or sys.stderr is None or not (sys.stdin.isatty() and sys.stderr.isatty()):
+        raise SystemExit(1)
+    print("Start as root anyway? [y/N] ", end="", file=sys.stderr, flush=True)
+    try:
+        answer = sys.stdin.readline().strip().lower()
+    except KeyboardInterrupt:
+        answer = ""
+    if answer not in ("y", "yes"):
+        raise SystemExit(1)
+    return True
+
+
+# The app itself: not while it is being updated, nor as root in another account's folder unasked (before Qt and the
+# rest of HeLab are imported).
 _stop_during_update(command=False)
-# (Asked about in ``main``, but looked at here: importing the rest of HeLab makes the app folder.)
-_AS_ROOT = _root_in_anothers_folder()
+_AS_ROOT = _stop_as_root()
 
 # This Python file uses the following encoding: utf-8
 import atexit
@@ -333,26 +354,6 @@ def _another_running() -> bool:
     return True
 
 
-def _quit_as_root() -> bool:
-    """Asks before HeLab goes on as root in another account's folder (Quit is the default); True to quit."""
-    if not _AS_ROOT:
-        return False
-    from helab.utils.accessible import identify_buttons
-    text = ("HeLab was started as root (with sudo). The files it makes now can't be opened by your own account "
-            "later, and HeLab can't update itself as root.")
-    logging.warning(text)
-    if QApplication.platformName() == "offscreen":
-        return False  # (Nobody to answer.)
-    box = QMessageBox(QMessageBox.Icon.Warning, "HeLab runs as root", text + "\n\nQuit, and start HeLab without sudo.")
-    leave = box.addButton("Quit", QMessageBox.ButtonRole.RejectRole)
-    go_on = box.addButton("Start anyway", QMessageBox.ButtonRole.AcceptRole)
-    identify_buttons(box, "run_as_root")  # (run_as_root_rejectrole: Quit; run_as_root_acceptrole: Start anyway.)
-    box.setDefaultButton(leave)
-    box.setEscapeButton(leave)
-    box.exec()
-    return box.clickedButton() is not go_on
-
-
 def main() -> None:
     # The packaged app has no console: errors leave their trace in the app folder's log file, and
     # an unhandled exception is logged there and HeLab carries on (PyQt6 would end it).
@@ -374,6 +375,8 @@ def main() -> None:
 
     logging.info(f"Starting HeLab v{APP_VERSION} ({APP_COMMIT_HASH})")
     logging.info(APP_BUILD_INFO.description())
+    if _AS_ROOT:
+        logging.warning("HeLab runs as root in another account's folder: that account's HeLab can't open what it makes")
 
     # font_db = QFontDatabase()
 
@@ -382,7 +385,7 @@ def main() -> None:
     app = QApplication(argv)
     # One HeLab per computer (Q39.1): a second start stops here, having opened no store, started no
     # helper and written no setting.
-    if _quit_as_root() or _another_running():
+    if _another_running():
         sys.exit(1)
     app.setStyle("Fusion")
     # app.setStyleSheet("QWidget { background-color: #fafafa; }")

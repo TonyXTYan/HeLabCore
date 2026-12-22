@@ -216,9 +216,9 @@ Landed `ba22460` (the App Updates floor; Q65.1 (b), Q65.3, Q68.1–Q68.12; [plan
   = an outcome, or `update.lock` free without one (killed); the lock isn't looked at after an outcome. The old version's
   updater runs an update, so a change here shows one update later.
 - **Lock files of a HeLab run as root** (`sudo helab`): looks open them read-only (`locked_elsewhere`, `lock_held`), so a
-  dead one is free; `other_instances` removes it; one that can't be read is named in the refusal. `main._quit_as_root`
-  asks before HeLab goes on as root in another account's app folder (logged only when offscreen; POSIX only: an
-  elevated Windows session isn't asked about).
+  dead one is free; `other_instances` removes it; one that can't be read is named in the refusal. `main._stop_as_root`
+  asks in the terminal before HeLab goes on as root in another account's folder, before the imports that make the app
+  folder, so a no leaves nothing of root's (no terminal: it stops; POSIX only: an elevated Windows session isn't asked).
 - **Pip installs** (`install: pip`; Tony 2026-12-18 "Add pip mode"; [plan](../../roadmaps/app-updates.md), "Pip
   installs"): `helab/updates/install.py` tells one by the package's `direct_url.json` (PEP 610: a git URL of a
   `REPOSITORIES` repo, not editable, this very package, `sys.prefix != sys.base_prefix`, not frozen);

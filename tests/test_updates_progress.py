@@ -16,9 +16,6 @@ from typing import Any
 
 import pytest
 from PyQt6 import QtWebEngineWidgets  # noqa: F401  (before any QApplication: helab.main)
-from PyQt6.QtCore import QTimer
-from PyQt6.QtWidgets import QApplication, QMessageBox
-from pytestqt.qtbot import QtBot
 
 from helab.updates import updater
 from helab.utils import cache_locks
@@ -114,6 +111,20 @@ def test_a_new_version_left_in_place_doesnt_say_it_was_put_back(lab: Lab) -> Non
     assert data["title"] == f"Updating HeLab to {target[:7]}"
     assert ids(data) == ["closing", "getting", "switching", "!starting"] and data["stays"]
     assert "starts again" not in updater.ending(data)
+
+
+def test_a_rollback_that_fails_too_stays_on_screen_with_what_to_do(tmp_path: Path) -> None:
+    """The HeLab started after it may be the broken one, so it isn't left to that to say."""
+    app = tmp_path / "app"
+    log = updater.Log(app / "updates" / "update.log")
+    log.progress = progress = updater.Progress(job(app))
+    progress.step(updater.STARTING)
+    progress.step(updater.UNDOING)
+    reason = "The new version didn't start" + updater.not_undone(job(app))
+    updater.record(job(app), "failed", reason, "", "", log, stays=True, undone=False)
+    data = recorded(app)
+    assert ids(data) == ["!starting", "!undoing"] and data["stays"]
+    assert updater.ending(data) == f"The update didn't finish: {reason}" and "by hand" in reason
 
 
 def test_a_helab_that_never_quits_leaves_the_reason_on_screen(lab: Lab) -> None:
@@ -212,11 +223,30 @@ def test_following_without_a_terminal_prints_a_line_for_each_step(running: tuple
 
 
 @posix
+def test_an_update_killed_mid_step_ends_on_a_line_of_its_own(running: tuple[updater.Progress, FileLock]) -> None:
+    if sys.platform == "win32":
+        return
+    import pty
+    progress, lock = running
+    main_end, terminal = pty.openpty()
+    try:
+        lock.unlock()
+        done = subprocess.run([sys.executable, "-I", updater.__file__, str(progress.path), "--follow"], stdout=terminal,
+                              timeout=60)
+        shown = os.read(main_end, 65536).decode()
+    finally:
+        os.close(terminal)
+        os.close(main_end)
+    assert done.returncode == 1 and "\nThe update stopped before it finished." in shown, shown
+
+
+@posix
 def test_helab_typed_in_a_terminal_follows_the_update_from_outside_the_venv(
         running: tuple[updater.Progress, FileLock]) -> None:
     """It becomes the updater's ``--follow`` (the same process, another program): one that stayed a process of the venv
     would hold up the very update it watches."""
-    assert sys.platform != "win32"
+    if sys.platform == "win32":  # (A check type checkers follow.)
+        return
     import pty
     progress, _ = running
     app = progress.path.parent.parent
@@ -288,7 +318,8 @@ def test_the_window_closes_by_itself_when_the_update_ends(running: tuple[updater
 def test_a_lock_file_left_by_root_holds_nothing_up(tmp_path: Path) -> None:
     """``sudo helab`` leaves ``instances/<pid>.lock`` as root's: not writable here (read-only stands in for it). It
     counted as a running ``helab convert`` for ever, and stopped the old logs' tidying (a Mac, 2026-12-22)."""
-    assert sys.platform != "win32"
+    if sys.platform == "win32":
+        return
     left = tmp_path / "instances" / "4242.lock"
     held = FileLock(str(left))
     assert held.try_lock()
@@ -312,7 +343,6 @@ def test_a_lock_file_left_by_root_holds_nothing_up(tmp_path: Path) -> None:
 @posix
 def test_root_counts_only_in_another_accounts_folder(entry: ModuleType, tmp_path: Path,
                                                      monkeypatch: pytest.MonkeyPatch) -> None:
-    assert sys.platform != "win32"
     monkeypatch.setenv("HELAB_APP_DIR_OVERRIDE", str(tmp_path / "not" / "made" / "yet"))
     monkeypatch.setattr(os, "geteuid", lambda: 501)
     assert not entry._root_in_anothers_folder()
@@ -334,30 +364,33 @@ def test_root_counts_only_in_another_accounts_folder(entry: ModuleType, tmp_path
 
 
 @posix
-def test_root_is_looked_at_before_importing_helab_makes_the_folder(tmp_path: Path) -> None:
-    """The imports of ``helab.main`` make the app folder; looked at only after them, it would be root's own."""
+@pytest.mark.parametrize("answer", ["", "y", None], ids=["Enter", "y", "no terminal"])
+def test_started_as_root_asks_first_and_a_no_leaves_nothing(tmp_path: Path, answer: str | None) -> None:
+    """``sudo helab``: asked before the imports, which make the app folder already (as root's)."""
+    if sys.platform == "win32":
+        return
+    if os.stat(tmp_path).st_uid == 0:
+        pytest.skip("run as root: no other account's folder")
+    import pty
     app = tmp_path / "caches" / "HeLab"
-    code = ("import os, sys; sys.path.insert(0, sys.argv[1]); app = sys.argv[2]; sys.argv = ['helab']; there = []"
-            "\nos.geteuid = lambda: there.append(os.path.exists(app)) or 0"
-            "\nimport helab.main; print(there[0], os.path.exists(app), helab.main._AS_ROOT)")
+    code = ("import os, sys; sys.path.insert(0, sys.argv[1]); sys.argv = ['helab']; os.geteuid = lambda: 0"
+            "\nimport helab.main; print('goes on', helab.main._AS_ROOT)")
     env = dict(os.environ, HELAB_APP_DIR_OVERRIDE=str(app), HELAB_DIR_CACHES_OVERRIDE=str(app / "caches"),
                HELAB_DIR_TEMPS_OVERRIDE=str(app / "temps"), QT_QPA_PLATFORM="offscreen")
-    done = subprocess.run([sys.executable, "-c", code, str(ROOT), str(app)], cwd=tmp_path, env=env, capture_output=True,
-                          text=True, timeout=180)
-    assert done.stdout.split() == ["False", "True", str(os.stat(tmp_path).st_uid != 0)], done.stderr[-2000:]
-
-
-def test_the_root_question_quits_by_default(entry: ModuleType, qtbot: QtBot, monkeypatch: pytest.MonkeyPatch) -> None:
-    assert not entry._quit_as_root()  # (Not root: nothing is asked.)
-    monkeypatch.setattr(entry, "_AS_ROOT", True)
-    assert not entry._quit_as_root()  # (Offscreen: nobody to answer, so it is only logged.)
-    monkeypatch.setattr(QApplication, "platformName", staticmethod(lambda: "cocoa"))
-    for name, leaves in (("run_as_root_rejectrole", True), ("run_as_root_acceptrole", False)):
-        def click(name: str = name) -> None:
-            box = QApplication.activeModalWidget()
-            assert isinstance(box, QMessageBox)
-            default = box.defaultButton()
-            assert default is not None and default.text() == "Quit"
-            next(b for b in box.buttons() if b.objectName() == name).click()
-        QTimer.singleShot(0, click)
-        assert entry._quit_as_root() is leaves
+    command = [sys.executable, "-c", code, str(ROOT)]
+    if answer is None:
+        done = subprocess.run(command, cwd=tmp_path, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                              timeout=180)
+        assert done.returncode == 1 and "started as root" in done.stderr and "goes on" not in done.stdout
+    else:
+        main_end, terminal = pty.openpty()
+        try:
+            asked = subprocess.Popen(command, cwd=tmp_path, env=env, stdin=terminal, stderr=terminal,
+                                     stdout=subprocess.PIPE, text=True)
+            os.write(main_end, f"{answer}\n".encode())
+            out = asked.communicate(timeout=180)[0]
+        finally:
+            os.close(terminal)
+            os.close(main_end)
+        assert (asked.returncode, "goes on True" in out) == ((0, True) if answer == "y" else (1, False)), out
+    assert app.parent.exists() is (answer == "y")

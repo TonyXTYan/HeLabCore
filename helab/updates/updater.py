@@ -277,7 +277,8 @@ class Progress:
 
     def finish(self, outcome: str, reason: str, stays: bool, undone: bool = True) -> None:
         """The run's outcome, which the step under way shares: a failed one is marked so (putting the previous version
-        back: only when not ``undone``). ``stays``: no HeLab starts to say it, so the window does, until closed."""
+        back: only when not ``undone``). ``stays``: no HeLab starts to say it, or perhaps none can (not ``undone``),
+        so the window does, until closed."""
         now = time.time()
         undoing = self.data["steps"][-1]["id"] == UNDOING
         self._end(now, failed=not undone if undoing else outcome not in FINE)
@@ -406,7 +407,7 @@ def follow(path: Path) -> int:
         sys.stdout.reconfigure(errors="replace")  # (A terminal that isn't UTF-8.)
     said: dict[str, str] = {}
 
-    def say(data: dict[str, Any]) -> None:
+    def say(data: dict[str, Any], over: bool) -> None:
         steps = data.get("steps") or []
         for index, step in enumerate(steps):
             began, ended, key = step.get("began"), step.get("ended"), str(step.get("id"))
@@ -419,13 +420,15 @@ def follow(path: Path) -> int:
                 said[key] = "ended"
             elif live:
                 print(f"\r\x1b[K{line}… {duration(time.time() - began)}", end="", flush=True)
+        if live and over and any(step.get("began") is not None and step.get("ended") is None for step in steps):
+            print(flush=True)  # (Killed in the middle of a step: its line is still open.)
 
     try:
         data, over = read_progress(path)
         print(f"{data.get('title', 'Updating HeLab')}. HeLab starts again by itself. Ctrl-C stops watching, not the "
               "update.", flush=True)
         while True:
-            say(data)
+            say(data, over)
             if over:
                 break
             time.sleep(POLL)
@@ -1511,7 +1514,7 @@ def wait_quiet(job: Job) -> list[str]:
 
 
 def record(job: Job, outcome: str, reason: str, previous: str, target: str, log: Log, **extra: Any) -> None:
-    """``last.json``, the log and the progress, over (``stays``, ``undone``: ``Progress.finish``'s)."""
+    """``last.json``, the log and the progress, over (``stays`` and ``undone`` are ``Progress.finish``'s)."""
     stays, undone = bool(extra.pop("stays", False)), bool(extra.pop("undone", True))
     write_json(job.updates / "last.json", {
         "token": job.token, "action": job.action, "outcome": outcome, "reason": reason, "from": previous,
@@ -1609,9 +1612,10 @@ def _update(job: Job, log: Log, lock: UpdateLock) -> tuple[int, bool]:
             if found.refusals:
                 raise Refused(" ".join(found.refusals))
         except Refused as refused:
-            record(job, "refused", str(refused), found.previous, found.target, log, stays=not handle.wait(0),
+            gone = handle.wait(0)  # (Once: what is said and what is started must agree.)
+            record(job, "refused", str(refused), found.previous, found.target, log, stays=not gone,
                    **versions(job, found))
-            if handle.wait(0):
+            if gone:
                 return 2, True
             # (It never quit: a second one would only find it running.)
             log("HeLab is still running: not started again")
@@ -1656,7 +1660,8 @@ def _update(job: Job, log: Log, lock: UpdateLock) -> tuple[int, bool]:
         progress.step(UNDOING)
         undone = rollback(job, found, moved, swapped, older, previous_record, log)
         record(job, "failed", str(failed) + ("" if undone else not_undone(job)),
-               found.previous, found.target, log, undone=undone, stash=stash_message, **versions(job, found))
+               found.previous, found.target, log, stays=not undone, undone=undone, stash=stash_message,
+               **versions(job, found))
         return 1, True
     progress.step(STARTING)
     process = relaunch(job, job.token, log)  # (Under the lock: its token lets it, and only it, start.)
@@ -1678,7 +1683,8 @@ def _update(job: Job, log: Log, lock: UpdateLock) -> tuple[int, bool]:
                    found.previous, found.target, log, stash=stash_message, **versions(job, found))
         else:
             record(job, "failed", "The new version didn't start" + not_undone(job),
-                   found.previous, found.target, log, undone=False, stash=stash_message, **versions(job, found))
+                   found.previous, found.target, log, stays=True, undone=False, stash=stash_message,
+                   **versions(job, found))
         return 1, True
     if state == "started":
         # (A restore says what it left, so the startup reminder skips it: design §7.)
