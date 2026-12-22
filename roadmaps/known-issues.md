@@ -263,7 +263,8 @@ How to use it:
   assert -2 == 0` from `wait(20)`), passed on rerun; that branch changed only `--output`'s parsing. Next
   step: put the watcher's stderr in the assertion message.
   Again on Ubuntu CI, `agent/folder-info` 41998150471 (Tests 3/3, job 127146449450, `4dd31db`, 2026-11-05), passed on
-  rerun.
+  rerun. Again on Ubuntu py3.11, `feature/update-progress` CI 50984888693 (Tests 3/3, `22eb260`, 2026-12-22): -2 again,
+  passed on rerun and 12 of 12 alone on macOS.
   Again on Ubuntu: Ground CI 42031225750 (Tests 3/3, job 127257995388, `90d8d9b`).
   Again on macOS: Ground CI 42486811905 (Converter backends, job 128750416374, `61f5832`, 2026-11-08), `assert -2 ==
   0` from `wait(20)`; passed on rerun.
