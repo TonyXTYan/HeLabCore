@@ -212,6 +212,8 @@ store-v3, planned for one release (Q50.14) and still present in v0.0.10a1.
 - MATLAB and Wolfram files run only on explicit request in the external script window. Never auto-run them on save or Live.
 - A reload of the user's scripts never runs while a `compute` of them is queued or running
   (`AnalysisRunner.in_flight`), and never touches HeLab's bundled analyses or installed modules.
+- Each user script folder's modules import under a package of the folder's own, never from `sys.path` or under a
+  bare name, so folders' helpers can't clash (`helab/scripts/folders.py`).
 - A user script folder is test-imported in a separate process before each import (`helab.scripts.probe`,
   `script_tree.FolderProbes`, Q49.3 (b)); the real import stays on the GUI thread.
 - Saved results are NumPy arrays plus JSON (`result_codec`), never a pickle.

@@ -1,12 +1,10 @@
 from __future__ import annotations
 import hashlib
-import importlib.machinery
 import importlib.util
 import inspect
 import logging
 import os
 import sys
-import sysconfig
 import time
 import traceback
 import weakref
@@ -19,15 +17,20 @@ from typing import Any, Dict, List, Optional, Tuple, Type
 from types import ModuleType
 
 from helab.analysis.identity import file_hash
+from helab.scripts import folders as folder_imports
 from helab.scripts.base import HelabAnalysisScript, ScriptMetadata
+# (How a script folder's files import. Under the same names here: ``as`` exports them.)
+from helab.scripts.folders import (_inside as _inside, _normal as _normal, _PROTECTED, _READ_DIGESTS as _READ_DIGESTS,
+                                   _SOURCE_ONLY as _SOURCE_ONLY, _source_only as _source_only,
+                                   _source_only_finder as _source_only_finder, _SourceOnlyLoader)
 
 
 def _described(error: BaseException) -> str:
     """An import's failure for one line: a syntax error with its kind and place, as Python writes it
-    ("SyntaxError: invalid syntax (counts.py, line 12)"), else its message."""
+    ("SyntaxError: invalid syntax (counts.py, line 12)"), else its message (a helper module as the file names it)."""
     if isinstance(error, SyntaxError):
         return f"{type(error).__name__}: {error}"
-    return str(error)
+    return folder_imports.plain(str(error))
 
 
 # The script modules being imported now (``_importing``), to refuse an overlapping load of one.
@@ -89,27 +92,6 @@ NO_SCRIPT = "No HelabAnalysisScript subclass found"  # (A file without script cl
 Stamp = Tuple[Tuple[str, int, int], ...]  # (file, size, modification time in ns) of each file
 
 
-def _normal(path: str) -> str:
-    return os.path.normpath(os.path.abspath(path))
-
-
-def _protected_roots() -> Tuple[str, ...]:
-    """Folders whose modules a reload never unloads, even inside a script folder: HeLab's package and
-    the interpreter's standard library and site-packages."""
-    roots = {os.path.dirname(os.path.dirname(os.path.abspath(__file__)))}  # helab/
-    paths = sysconfig.get_paths()
-    for key in ("stdlib", "platstdlib", "purelib", "platlib"):
-        if paths.get(key):
-            roots.add(paths[key])
-    return tuple(sorted(_normal(root) for root in roots))
-
-
-def _inside(path: str, folder: str) -> bool:
-    """Whether ``path`` is ``folder`` or below it (as the OS compares names)."""
-    path, folder = os.path.normcase(path), os.path.normcase(folder)
-    return path == folder or path.startswith(folder.rstrip(os.sep) + os.sep)
-
-
 def _same(first: str, second: str) -> bool:
     return os.path.normcase(first) == os.path.normcase(second)
 
@@ -123,11 +105,6 @@ def _source_file(module: object) -> str:
     return _normal(file) if isinstance(file, str) and file else ""
 
 
-# The user's script folders (and below), whose modules import from source alone (``_SourceOnlyLoader``).
-_SOURCE_ONLY: set[str] = set()
-# The SHA-256 of each source ``_SourceOnlyLoader`` read (normcase path): the code that ran, hashed without
-# another read of its file (GT-6). Written by whichever thread imports (a helper imported in ``compute`` too).
-_READ_DIGESTS: Dict[str, str] = {}
 # A folder's test import's reads (``FolderReads``) are used for its import this long after they were taken;
 # older, or missing, the import reads the folder as before.
 READS_SECONDS = 10.0
@@ -180,43 +157,6 @@ def _forget_digests(directory: str) -> None:
 
 def _fresh(reads: Optional[FolderReads], directory: str) -> Optional[FolderReads]:
     return reads if reads is not None and reads.fresh(directory) else None
-_PROTECTED = _protected_roots()
-
-
-class _SourceOnlyLoader(importlib.machinery.SourceFileLoader):
-    """Imports a module of a user's script folder from its source, never from ``__pycache__`` and
-    never writing one: Python checks a cached ``.pyc`` by the source's whole-second time and size, so
-    an edit saved within a second of the last load (``VALUE = 1`` to ``VALUE = 2``) would reload the
-    old code; and HeLab writes nothing into the user's folders."""
-
-    def get_code(self, fullname: str) -> Any:
-        path = self.get_filename(fullname)
-        data = self.get_data(path)
-        _READ_DIGESTS[os.path.normcase(_normal(path))] = hashlib.sha256(data).hexdigest()
-        return self.source_to_code(data, path)
-
-
-def _source_only_finder(path: str) -> importlib.machinery.FileFinder:
-    """``sys.path_hooks``' entry for the user's script folders and their packages (others: the next hook)."""
-    if not isinstance(path, str) or not path:
-        raise ImportError("not a script folder")
-    path = _normal(path)
-    # (Never the interpreter's or HeLab's folders inside a script folder: their modules aren't helpers.)
-    if not any(_inside(path, folder) for folder in _SOURCE_ONLY) or any(_inside(path, root) for root in _PROTECTED):
-        raise ImportError("not a script folder")
-    return importlib.machinery.FileFinder(
-        path, (importlib.machinery.ExtensionFileLoader, importlib.machinery.EXTENSION_SUFFIXES),
-        (_SourceOnlyLoader, importlib.machinery.SOURCE_SUFFIXES))
-
-
-def _source_only(directory: str) -> None:
-    """Import ``directory``'s modules (and its packages') from source from now on."""
-    _SOURCE_ONLY.add(directory)
-    if _source_only_finder not in sys.path_hooks:
-        sys.path_hooks.insert(0, _source_only_finder)
-    for entry in [entry for entry in sys.path_importer_cache if isinstance(entry, str) and entry
-                  and _inside(_normal(entry), directory)]:
-        del sys.path_importer_cache[entry]  # (Finders made before: the hook makes them again.)
 
 
 class ScriptsManager:
@@ -241,11 +181,13 @@ class ScriptsManager:
     Scripts must be subclasses of HelabAnalysisScript and provide valid metadata
     through the get_metadata() method including a name and group.
 
-    **The user's folders** (``folders``: those loaded with Load Scripts…) are recorded, and each is
-    on ``sys.path`` while it is loaded, at its end (HeLab's and installed modules keep their names),
-    so a script imports modules beside it (``import helpers``), at import or later in ``compute``.
-    Those are the folder's **helper modules** (``helper_modules``): every ``sys.modules`` entry whose
-    file is inside the folder, never HeLab's own nor the interpreter's (``_protected_roots``), even
+    **The user's folders** (``folders``: those loaded with Load Scripts…) are recorded. A script imports
+    modules beside it (``import helpers``), at import or later in ``compute``, from its own folder
+    whatever the other folders hold (``helab.scripts.folders``; the folders aren't on ``sys.path``;
+    HeLab's and installed modules keep their names).
+    Those are the folder's **helper modules** (``helper_modules``): the modules of the folder's package, and
+    any other ``sys.modules`` entry whose file is inside the folder (a script may put a subfolder on
+    ``sys.path``), never HeLab's own nor the interpreter's (``_protected_roots``), even
     when the folder holds them. Loading a folder again (``load_directory``, ``reload``) unloads its
     helper modules first, so they import fresh from disk with its scripts. HeLab's bundled
     analyses (``load_module``) are never reloaded. The folder's modules (its scripts too) import
@@ -264,7 +206,6 @@ class ScriptsManager:
         # A session-only selection limits every stage, including stale/missing probe reads.
         self._selected: Dict[str, Tuple[str, ...]] = {}
         self._preexisting_modules: Dict[str, set[str]] = {}
-        self._added_paths: set[str] = set()
         self._errors: Dict[str, LoadError] = {}  # File (or folder not found) -> why it didn't load
         # Each folder's files known as helper modules (by an import now or before): a helper whose script
         # fails to import isn't imported, and isn't a failure either.
@@ -291,7 +232,8 @@ class ScriptsManager:
         # A file may live directly in a broad directory such as the user's home.
         # Leave modules already there alone, but include later imports during compute.
         if key not in self._selected:
-            self._preexisting_modules[key] = set(self.helper_modules(directory))
+            self._preexisting_modules[key] = {name for name in self._modules_of(directory)
+                                              if not folder_imports.is_folders(name)}
         self._selected[key] = tuple(sorted(set(names)))
 
     def selected_files(self, directory: str) -> Tuple[str, ...]:
@@ -334,15 +276,20 @@ class ScriptsManager:
         return self._loaded_at.get(script_id, 0.0)
 
     def helper_modules(self, directory: str) -> Dict[str, str]:
-        """The folder's helper modules now: name -> file (``sys.modules`` entries whose file is inside
-        it, never ``helab``'s, the standard library's or site-packages')."""
+        """The folder's helper modules now: name, as its files import it -> file (never ``helab``'s, the
+        standard library's or site-packages')."""
+        return {folder_imports.helper_name(name): file for name, file in self._modules_of(directory).items()}
+
+    def _modules_of(self, directory: str) -> Dict[str, str]:
+        """``helper_modules`` by their names in ``sys.modules``."""
         directory = _normal(directory)
         found: Dict[str, str] = {}
+        own = folder_imports.package_name(directory) + "."
         preexisting = self._preexisting_modules.get(os.path.normcase(directory))
         for name, module in list(sys.modules.items()):
             if preexisting is not None and name in preexisting:
                 continue
-            if name == "helab" or name.startswith("helab."):
+            if name == "helab" or (name.startswith("helab.") and not name.startswith(own)):
                 continue
             file = _source_file(module)
             if file and _inside(file, directory) and not any(_inside(file, root) for root in self._protected):
@@ -426,7 +373,7 @@ class ScriptsManager:
     def skip_folder(self, directory: str, message: str, details: str = "") -> None:
         """Record a user folder that isn't imported now (Q49.3 (b): its test import in a separate process hung
         or crashed): its scripts leave the lists, its errors become this one (``message``, ``details``); its
-        helper modules and place on ``sys.path`` stay as they were (nothing of it was imported)."""
+        helper modules stay as they were (nothing of it was imported)."""
         directory = _normal(directory)
         if not any(_same(folder, directory) for folder in self._folders):
             self._folders.append(directory)
@@ -440,8 +387,7 @@ class ScriptsManager:
         return [folder for folder in chosen if self.add_folder(folder)]
 
     def remove_folder(self, directory: str) -> None:
-        """Forget a user folder: its scripts, errors and helper modules, and its place on ``sys.path``
-        (its files are untouched)."""
+        """Forget a user folder: its scripts, errors and helper modules (its files are untouched)."""
         directory = _normal(directory)
         self._clear_directory_scripts(directory)
         self._unload_helpers(directory)
@@ -451,10 +397,7 @@ class ScriptsManager:
         key = os.path.normcase(directory)
         self._selected.pop(key, None)
         self._preexisting_modules.pop(key, None)
-        if key in self._added_paths:
-            self._added_paths.remove(key)
-            sys.path[:] = [entry for entry in sys.path
-                           if not (isinstance(entry, str) and entry and _same(_normal(entry), directory))]
+        folder_imports.forget(directory)
 
     def load_directory(self, directory: str, reads: Optional[FolderReads] = None) -> None:
         """Load all Python files from a directory that contain valid analysis scripts.
@@ -462,7 +405,7 @@ class ScriptsManager:
         This method:
         1. Scans the given directory for .py files
         2. Clears any existing scripts from this directory, its errors and its helper modules
-        3. Attempts to load each .py file as a script, in name order, the folder on ``sys.path``
+        3. Attempts to load each .py file as a script, in name order
         4. Organizes loaded scripts into groups
 
         Scripts must:
@@ -495,12 +438,9 @@ class ScriptsManager:
         self._clear_errors(directory)
         self._know_helpers(directory, fresh)
         self._unload_helpers(directory)
-        _source_only(directory)
+        folder_imports.import_from_source(directory)
         _forget_digests(directory)
         invalidate_caches()  # (A helper file added since the last import is found.)
-        if not any(isinstance(entry, str) and entry and _same(_normal(entry), directory) for entry in sys.path):
-            sys.path.append(directory)
-            self._added_paths.add(os.path.normcase(directory))
 
         failed: Dict[str, str] = {}  # Logged once the folder's helper modules are known (they aren't failures).
         for filename in sorted(self._entries(directory, fresh)):
@@ -564,8 +504,9 @@ class ScriptsManager:
             del self._errors[path]
 
     def _unload_helpers(self, directory: str) -> None:
-        for name in self.helper_modules(directory):
+        for name in self._modules_of(directory):
             sys.modules.pop(name, None)
+        folder_imports.folder(directory).renew()
 
     def _clear_directory_scripts(self, directory: str) -> None:
         """Remove all scripts from the specified directory"""

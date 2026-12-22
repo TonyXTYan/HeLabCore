@@ -29,6 +29,8 @@ from typing import Any, Callable, Iterable, Mapping, Union
 import numpy as np
 import numpy.typing as npt
 
+from helab.scripts import folders
+
 FORMAT = "npz-json-1"
 TREE = "__tree__"
 Arrays = dict[str, npt.NDArray[Any]]
@@ -53,7 +55,8 @@ Declared = Union[type, Reducer]
 
 
 def type_name(cls: type) -> str:
-    return f"{cls.__module__}.{cls.__qualname__}"
+    """What a file calls ``cls`` (a script folder's helper module as its scripts import it, wherever the folder is)."""
+    return f"{folders.helper_name(cls.__module__)}.{cls.__qualname__}"
 
 
 def _types(types: Iterable[Declared]) -> dict[str, type]:

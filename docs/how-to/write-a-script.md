@@ -104,6 +104,12 @@ file may hold several scripts. A file with no script in it that your scripts imp
 module: put shared code there and `import` it as usual. Your scripts can also import the
 packages HeLab itself runs with, such as NumPy, SciPy and Matplotlib.
 
+Each folder has its own helper modules. If two folders both hold a `calibration.py`, the scripts of
+each use the one beside them, in whatever order the folders load. A script can also import a helper
+that isn't beside it from another folder in the list, if only one of them has it; if several do,
+the import fails and names them. Don't name a helper after a Python or installed module
+(`random.py`, `numpy.py`): the installed one is imported.
+
 HeLab remembers the folder and loads it again at each start, once the window has shown. A folder
 on a network share, or one HeLab was loading when it last stopped, waits for **Reload** instead,
 and an amber line under the buttons says so.
@@ -255,6 +261,8 @@ What each part does:
     HeLab runs a script's file rather than importing it, so after loading it isn't in
     `sys.modules`: `typing.get_type_hints()` can't resolve a script class's string annotations
     (those `from __future__ import annotations` makes). Dataclasses work either way.
+    Helper modules are in `sys.modules`, under a longer name of their folder's own: use `import` or
+    `importlib.import_module("calibration")` rather than looking there.
 
 ## Threads and shared data
 

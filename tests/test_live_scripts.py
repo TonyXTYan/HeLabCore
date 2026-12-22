@@ -36,7 +36,7 @@ from helab.views.plots.arrangement import PlotReopen
 from helab.views.plots.script_tree import ProbeFailure, TreePanelWidget, loading_marker, marker_path, on_network, read_script_folders
 from test_presets_plots import (Window, Windows, cache, dataset, folder, fresh_presets, new_window,  # noqa: F401
                                       no_disk_cache, runner, set_values, windows)
-from test_scripts_reload import restored_imports  # noqa: F401
+from test_scripts_reload import helper_of, restored_imports  # noqa: F401
 
 HEADER = '''
 from typing import Any, List, Optional
@@ -201,7 +201,7 @@ def test_a_reload_waits_for_a_run_of_its_scripts_on_the_worker_thread(
     window = new_window(qtbot, cache, windows)
     write_script(tmp_path, "lab_live_d", "old", wait=BLOCKS.format(helper="lab_live_d"))
     window.scripts.add_folder(str(tmp_path))
-    gate, started = sys.modules["lab_live_d"].GATE, sys.modules["lab_live_d"].STARTED
+    gate, started = helper_of(tmp_path, "lab_live_d").GATE, helper_of(tmp_path, "lab_live_d").STARTED
     gate.set()
     instance = open_plot(qtbot, window, cache)
     gate.clear()
@@ -332,7 +332,8 @@ def test_remembered_folders_load_after_the_panel_is_made_and_plots_wait_for_them
                                                                        folder("run")),)).dumps())
     window = new_window(qtbot, cache, windows)
     scripts = window.scripts
-    assert scripts.folders_pending and "Lab" not in scripts.groups and "lab_live_h" not in sys.modules
+    assert scripts.folders_pending and "Lab" not in scripts.groups
+    assert scripts.script_manager.helper_modules(str(tmp_path)) == {}
     reopen = PlotReopen(window.plots, scripts)
     assert reopen.restore() == []  # (Waits for the folders.)
     with qtbot.waitSignal(scripts.foldersRestored, timeout=10_000):
@@ -452,7 +453,7 @@ def test_removing_the_folder_a_reload_waits_for_ends_the_wait(
     window = new_window(qtbot, cache, windows)
     write_script(tmp_path, "lab_live_k", "old", wait=BLOCKS.format(helper="lab_live_k"))
     window.scripts.add_folder(str(tmp_path))
-    gate, started = sys.modules["lab_live_k"].GATE, sys.modules["lab_live_k"].STARTED
+    gate, started = helper_of(tmp_path, "lab_live_k").GATE, helper_of(tmp_path, "lab_live_k").STARTED
     gate.set()
     instance = open_plot(qtbot, window, cache)
     gate.clear()
@@ -508,7 +509,7 @@ def test_a_plot_opened_while_its_folder_is_tested_waits_for_the_reload(
     scripts = window.scripts
     write_script(tmp_path, "lab_live_p", "old", wait=BLOCKS.format(helper="lab_live_p"))
     scripts.add_folder(str(tmp_path))
-    started = sys.modules["lab_live_p"].STARTED
+    started = helper_of(tmp_path, "lab_live_p").STARTED
     rounds, seen = fake_probes(monkeypatch, scripts), imports_seen(monkeypatch, scripts)
     window.view = view_of(dataset("run", range(1, 4)), cache.root_of(folder("run")))
     scripts.reload_scripts()
@@ -519,7 +520,7 @@ def test_a_plot_opened_while_its_folder_is_tested_waits_for_the_reload(
                     timeout=10_000)
     write_script(tmp_path, "lab_live_p", "new")
     folders, answer = rounds[0]
-    old_gate = sys.modules["lab_live_p"].GATE
+    old_gate = helper_of(tmp_path, "lab_live_p").GATE
     answer({folder_: None for folder_ in folders})
     assert seen == [0]  # (Imported at once: no run of the old code under it.)
     old_gate.set()  # (Had the old compute run, it would return now.)
@@ -562,7 +563,7 @@ def test_the_import_waits_for_a_run_that_started_while_its_folder_was_tested(
     scripts = window.scripts
     write_script(tmp_path, "lab_live_q", "old", wait=BLOCKS.format(helper="lab_live_q"))
     scripts.add_folder(str(tmp_path))
-    gate, started = sys.modules["lab_live_q"].GATE, sys.modules["lab_live_q"].STARTED
+    gate, started = helper_of(tmp_path, "lab_live_q").GATE, helper_of(tmp_path, "lab_live_q").STARTED
     gate.set()
     instance = open_plot(qtbot, window, cache)
     gate.clear()
@@ -598,7 +599,7 @@ def test_a_run_ending_as_the_reload_counts_it_doesnt_leave_the_reload_waiting(
     scripts = window.scripts
     write_script(tmp_path, "lab_live_t", "old", wait=BLOCKS.format(helper="lab_live_t"))
     scripts.add_folder(str(tmp_path))
-    gate, started = sys.modules["lab_live_t"].GATE, sys.modules["lab_live_t"].STARTED
+    gate, started = helper_of(tmp_path, "lab_live_t").GATE, helper_of(tmp_path, "lab_live_t").STARTED
     gate.set()
     instance = open_plot(qtbot, window, cache)
     gate.clear()
@@ -638,7 +639,7 @@ def test_removing_the_folder_a_tested_reload_waits_for_lets_it_go_on(
     scripts = window.scripts
     write_script(tmp_path, "lab_live_r", "old", wait=BLOCKS.format(helper="lab_live_r"))
     scripts.add_folder(str(tmp_path))
-    gate, started = sys.modules["lab_live_r"].GATE, sys.modules["lab_live_r"].STARTED
+    gate, started = helper_of(tmp_path, "lab_live_r").GATE, helper_of(tmp_path, "lab_live_r").STARTED
     gate.set()
     instance = open_plot(qtbot, window, cache)
     gate.clear()
@@ -676,7 +677,7 @@ def test_a_helper_first_imported_in_a_run_isnt_a_change(qtbot: QtBot, tmp_path: 
     monkeypatch.setattr(scripts, "reload_scripts", lambda folders=None, deliberate=True: reloaded.append(folders))
     script_class = scripts.script_manager.get_script(f"{tmp_path / 'live.py'}::Live")
     assert script_class is not None
-    __import__("lab_pkg_l.inner")  # (As its compute would, in a run after the load.)
+    helper_of(tmp_path, "lab_pkg_l.inner")  # (As its compute would, in a run after the load.)
     (tmp_path / "notes.txt").write_text("an unrelated save")
     scripts._check_changes()
     assert reloaded == []
