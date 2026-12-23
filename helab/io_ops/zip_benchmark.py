@@ -147,7 +147,7 @@ def pack_sample(path: str, sample: Sequence[tuple[Found, bytes]], choice: Compre
 def read_sample(path: str) -> tuple[int, float, bool]:
     """Read the zip's files in order, on one core, from its disk: their bytes, the seconds, and whether the disk
     itself was asked. Twice, the quicker one counting: the first may wait for a drive to wake."""
-    best = (0, 0.0)
+    best: tuple[int, float] = (0, 0.0)
     uncached = True
     for _ in range(2):
         with diskio.DiskFile(path) as disk:
@@ -165,7 +165,7 @@ def read_sample(path: str) -> tuple[int, float, bool]:
                 archive.close()
         if not best[1] or size / seconds > best[0] / best[1]:
             best = (size, seconds)
-    return *best, uncached
+    return best[0], best[1], uncached
 
 
 def measure(source: str, place: str, task: str, choices: Sequence[str], sample_bytes: int, send: Emit = emit) -> None:

@@ -2449,16 +2449,16 @@ class FolderExplorer(QWidget):
             convert.setToolTip(f"Not now: {why}" if why else
                                "Convert this folder's raw files (d<N>.txt) to HeLab's TXY with a profile you pick, to "
                                "HeLab's cache, its temp folder or beside them; this folder only, not its subfolders")
+        why = folder_copies(self.model.cache).in_use(path)
         copy = menu.addAction("Copy to…", lambda: self.copyRequested.emit(path))
         if copy:
-            why = folder_copies(self.model.cache).in_use(path)
             copy.setEnabled(not why)
             copy.setToolTip(f"Not now: {why}" if why else
                             "Copy this folder and its subfolders to another drive or folder, every file read back and "
                             "compared; the original is only read")
         pack = menu.addAction("Pack into zip…", lambda: self.packRequested.emit(path))
-        if pack and copy:
-            pack.setEnabled(copy.isEnabled())
+        if pack:
+            pack.setEnabled(not why)
             pack.setToolTip(f"Not now: {why}" if why else
                             "Pack this folder and its subfolders into one zip, which HeLab opens like a folder; every "
                             "file read back and compared, and the folder only read")
