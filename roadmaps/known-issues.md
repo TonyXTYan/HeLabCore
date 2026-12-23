@@ -203,10 +203,6 @@ How to use it:
   about 4 times its TXY (356 MB peaked at 1,434 MB), so a load allowed at 25 % of the RAM could need about all of it
   (extrapolated). Workaround: a lower **Folder never loads above**, or Don't cache for very large folders. Fix: compress in
   chunks.
-- [ ] **Moving the cache to another disk deletes the old copy before the new one is flushed** (2026-12-22, any OS; by
-  reading and a trace, no power cut tried). A power cut in the seconds after a move could lose the cache, presets
-  included. Workaround: don't switch off or unplug the drive just after a move. Fix: `fsync` the copy before the
-  deletion.
 - [ ] **Clear all, Make room and a data root's Clear cached data… know only the only copies a listing has marked**
   (2026-12-22, any OS). A run folder archived whole since HeLab last listed it isn't marked, so the question doesn't count
   its raw pulses and TXY. The purges of TXY data and raw pulses by age look for the files first (`cache_purge`);

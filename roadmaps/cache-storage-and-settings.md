@@ -260,14 +260,14 @@ rewrite. Design rules for every session:
      disk, in this order:
      1. **Checkpoint**, with every helper stopped: `PRAGMA wal_checkpoint(TRUNCATE)` on the
         source, so `records.sqlite` holds all committed state and no `-wal` file is needed
-     2. copy
-     3. **verify the copy as a store, not just as files**:
+     2. copy, each file flushed to the disk, with its size, date and SHA-256 noted
+     3. **verify the copy as a store, not just as files** (then read each file back against its SHA-256):
         - open the destination read-only
         - `PRAGMA integrity_check` returns `ok`
         - same `store_id` and layout
         - every `datasets` and `pending_saves` row's file exists, with the recorded bytes
      4. update `dir_caches`
-     5. delete the old folder
+     5. delete from the old folder what was copied, file by file; anything else stays and is named
      - **Cancel** works until the copy is verified (deletes the partial copy, resumes on the
        source). From "Switching to the new folder…" (`verified` recorded) the button is
        disabled: the switch finishes or is recovered at the next start. A rename has no
@@ -322,11 +322,15 @@ rewrite. Design rules for every session:
     | rename | any | `from` only | Nothing moved: setting = `from`. |
     | rename | any | `to` only | Rename done (recorded or not): setting = `to`. |
     | rename | any | neither | Can't happen with an atomic rename. Treat as lost: new empty store at the setting, tell the user, keep the record for the log. |
-    | copy | `started`, `copied` | `from` (and maybe `to`) | The copy is unverified: delete `to`, setting = `from`. A copy that finished but wasn't recorded is redone next time; safe, only slower. |
-    | copy | `verified` | both | setting = `to`, then record `setting_updated`, then delete `from`. |
-    | copy | `setting_updated` | `to` (and maybe a partly deleted `from`) | Finish deleting `from`. Never roll back to it. |
+    | copy | `started`, `copied` | `from` (and maybe `to`) | The copy is unverified: delete `to` (databases first, its marker last) if `from` has its marker and holds all `to` does, setting = `from`. A copy that finished but wasn't recorded is redone next time; safe, only slower. |
+    | copy | `started`, `copied` | not `from`, or it lacks files or the marker | Keep the copy, set the record aside, tell the user. |
+    | copy | `verified` | both | Check `to` again. Whole: setting = `to`, then record `setting_updated`, then delete from `from` what was copied. Not whole: setting = `from`, delete nothing. |
+    | copy | `setting_updated` | `to` (and maybe a partly deleted `from`) | Check `to` again. Whole: finish deleting from `from`. Not whole: delete nothing more, tell the user. |
     | copy | `old_deleted` | `to` | Nothing left but deleting the record. |
-    | copy | `verified` or later | `to` invalid | Shouldn't happen (`to` was checked). If `from` is still valid, setting = `from`; otherwise a new empty store. Tell the user either way. |
+    | copy | `verified` or later | `to` invalid | Before the setting named `to`: it stays `from`. After, `to` may hold newer saves: if its folder is there but damaged, and `from` is valid with nothing deleted, setting = `from`; else (its disk is away) the setting stays, the record is set aside. Tell the user either way. |
+
+    A file of `from` that can't be deleted is tried again at the next starts, five in all; then the record goes, so
+    another move can start. (Until v0.0.13a1 `from` was deleted whole, by its path, once `to` had the store's id.)
 
   - Deleting `from` starts only after `setting_updated` is recorded, so a partly deleted `from`
     is never the setting's target.

@@ -927,6 +927,7 @@ class MoveFailedEvent(TypedDict):
 class MoveCleanedEvent(TypedDict):
     kind: Literal["move_cleaned"]
     left: list[str]
+    kept: str  # Why something in the old folder was kept ("" if nothing was).
 
 
 class MoveAbortedEvent(TypedDict):

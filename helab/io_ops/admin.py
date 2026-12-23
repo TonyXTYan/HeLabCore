@@ -438,8 +438,8 @@ def _cache_move_step(mover: Any, action: str, app_dir: str, move: dict[str, Any]
         send({"kind": "move_done", "record": record})
     elif action == "cleanup":
         saved = mover.read_record(app_dir)
-        left = mover.cleanup(app_dir, saved) if saved is not None and ours(saved) else []
-        send({"kind": "move_cleaned", "left": left})
+        left, kept = mover.finish(app_dir, saved) if saved is not None and ours(saved) else ([], "")
+        send({"kind": "move_cleaned", "left": left, "kept": kept})
     elif action == "abort":
         saved = mover.read_record(app_dir)
         left = mover.abort(app_dir, saved, before_cutover=bool(move.get("before_cutover"))) if (
