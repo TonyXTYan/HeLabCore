@@ -31,6 +31,7 @@ from helab.io_ops.save_held import save_held
 from helab.io_ops.scanning import save_scan_history, save_subtrees, scan
 from helab.io_ops.stores import _deadline, _removal_events, _usage
 from helab.io_ops.trace_check import trace_check
+from helab.io_ops.transfer import archive_copy, check as archive_check
 from helab.utils import crash_file
 
 
@@ -43,7 +44,8 @@ CACHE_ONLY = ("cached", "saved_list", "invalidate", "subtree_save", "scan_histor
 # Requests acting on the source folder they name (``path``, or an icon batch's ``paths``), which
 # ``_guard`` checks first under tests; the others name a folder only as a cache key.
 SOURCE_OPERATIONS = frozenset({"list", "icons", "scan", "details", "load", "root_create", "root_reassign",
-                               "root_remove", "marker_save", "convert", "raw_fill"})
+                               "root_remove", "marker_save", "convert", "raw_fill",
+                               "archive_check", "archive_copy"})
 
 
 # Work Offline (cache-only browsing): requests whose cache options say ``offline`` never run these;
@@ -132,6 +134,10 @@ def main() -> None:
             convert_folder(request["path"], request)
         elif operation == "raw_fill":  # (Caching v2: a folder's raw files into store-v4's raw layers.)
             raw_fill(request["path"], request["cache"])
+        elif operation == "archive_check":
+            archive_check(request["path"], request["target"])
+        elif operation == "archive_copy":  # (Copy a run folder, checked file by file.)
+            archive_copy(request)
         elif operation == "cached":
             read_cached(request["path"], request["output"], cache_options=request.get("cache"),
                         limits=request.get("limits"), allow_large=bool(request.get("allow_large")),

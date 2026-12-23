@@ -1,12 +1,31 @@
 # Run archives: index, pack, move and read
 
-Horizon: design, for Tony's review. Added: 2026-12-21. Nothing here is built yet.
+Horizon: near term. Added: 2026-12-21; Tony asked for "move to and zip" on 2026-12-23 ([status](#status)).
 Priority and completion: [overview](_readme.md). Companion plan for runs larger than RAM:
 [large runs](large-runs.md).
 
 Status words used below: **Proposed** (a default this design picks, open to change),
 **Open** (needs Tony's answer, listed in [Questions](#questions-for-tony)), **Inferred** (a
 number or behaviour estimated, not measured on lab data).
+
+## Status
+
+| Part | State |
+|---|---|
+| Index with SHA-256, staged and resumable copy, read back from the disk, Live block | built (2026-12-23): [how it works](../.ai/architecture/archives.md) |
+| **Copy to…** for plain folders, Window › Copies | built (2026-12-23) |
+| **Move to…**, with the cached data following | next |
+| Read a zip as a run folder; pack into zip; compare zip settings | next, in that order |
+| Per-drive catalogue, pointer files, other formats, cloud | not started |
+
+**Where the built copy differs from the text below:**
+
+- Each copy's record and index stay in HeLab's app folder on this computer (`archive/<id>.json`,
+  `<id>.manifest.json`): no per-drive catalogue yet, and nothing is added to the copied folder.
+- A copy runs in a lane of its own instead of a background slot.
+- An unfinished copy waits for the user's Resume; nothing goes on by itself at a start.
+- A folder holding a link is refused.
+- `archive.recent_change_warning` is `copy_recent_change_minutes`.
 
 ## Purpose
 

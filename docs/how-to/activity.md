@@ -23,6 +23,7 @@ Tasks are grouped by kind:
 | Saves | saving a folder's data to the disk cache, Live's new shots, folder settings, plot results |
 | Live | each tab's Live session, with its checks, saves and auto-convert under it |
 | Conversions | converting raw files to TXY from Folder details or **Convert this folder…**, and a converter question waiting for your answer |
+| Copies | [copying a folder](copy-folders.md) to another drive: one at a time, paused while other folder work runs |
 | Cache upkeep | caching raw pulses, cleaning up and trimming the disk cache, moving the cache folder |
 | Analysis | each plot's run, queued or computing |
 | Scripts | test imports of your script folders, and a reload waiting for runs to end |

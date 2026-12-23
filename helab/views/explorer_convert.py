@@ -61,6 +61,7 @@ from helab.utils import activity, cache_location, events, folder_cache
 from helab.utils.accessible import identify, identify_buttons
 from helab.utils.folder_cache import FolderCache
 from helab.views.explorer_text import plural
+from helab.views.folder_copies import copying
 
 if TYPE_CHECKING:
     from helab.utils.io_service import IORequest
@@ -462,6 +463,8 @@ class ExplorerConverter:
         here is running."""
         if self.box is not None:
             return "a converter question is open: answer it first"  # (Never a silent refusal, TP-9.)
+        if why := copying(self.explorer.model.cache, path):
+            return why
         if self.explorer.live_control.auto_converting(path):
             return "Live's Auto-convert converts this folder (its menu: Convert with…)"
         conversion = self.conversions.get(path)

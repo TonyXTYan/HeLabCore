@@ -91,6 +91,9 @@ MAIN_SPLIT_SETTING = "main_window_split"
 ACTIVITY_SIZE_SETTING = "activity_window_size"
 # The Folder info window's size (Q64.7; helab/views/FolderInfoWindow.py).
 FOLDER_INFO_SIZE_SETTING = "folder_info_window_size"
+# Copying run folders (roadmaps/archives.md; helab/views/CopiesWindow.py).
+COPY_DESTINATION_SETTING = "copy_destination"
+COPY_RECENT_MINUTES_SETTING = "copy_recent_change_minutes"
 # Caching v2's store (Q28.3): developers only, off until stage 2 and Tony's go; no Settings control.
 STORE_V4_SETTING = "store_v4"
 CACHE_POLICY_SETTING = "cache_policy"
@@ -179,6 +182,11 @@ SETTINGS: tuple[Setting, ...] = (
             "Log files to keep, every session's helab-<pid>.log files and their rotated copies counted; "
             "at startup the oldest beyond it are deleted, never a running HeLab's, 1 to 100,000 "
             "(Settings → General)."),
+    Setting(COPY_DESTINATION_SETTING, str, "",
+            "The folder the last folder copy went into, offered again by Copy to… (right-click a folder)."),
+    Setting(COPY_RECENT_MINUTES_SETTING, int, 10,
+            "Copy to… warns when a file in the folder changed within this many minutes, as something may still be "
+            "writing there; 0: never. No control in Settings."),
     Setting(CONVERT_OUTPUT_SETTING, str, "cache",
             "Where HeLab's own TXY files (d_txy_helab_<tag>_<N>.txt) go: cache (the disk cache's folder, keyed by "
             "the folder's data root; a folder without one goes to temp) or temp (HeLab's temp folder). "

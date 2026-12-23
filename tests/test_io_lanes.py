@@ -14,7 +14,7 @@ from pytestqt.qtbot import QtBot
 from helab.io_ops.browse import list_folder
 from helab.io_ops.infra import Pause
 from helab.utils.folder_cache import get_folder_cache
-from helab.utils.io_service import BACKGROUND, FOREGROUND, REQUEUED, IORequest, IOService
+from helab.utils.io_service import BACKGROUND, FOREGROUND, REQUEUED, TRANSFER, IORequest, IOService
 
 
 def lanes_service(monkeypatch: pytest.MonkeyPatch, foreground: set[str]) -> IOService:
@@ -328,4 +328,45 @@ def test_failures_slow_stops_and_full_queue_are_logged_once(
         service.submit("bulk", 0, f"/folder-{index}", "scan")
     assert not service.submit("bulk", 0, "/overflow", "scan")
     assert "I/O queue full (128 requests); not queued: folder status check /overflow" in caplog.text
+    service.shutdown()
+
+
+def test_a_folder_copy_has_a_lane_of_its_own_and_gives_way(qtbot: QtBot, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A copy may take hours: it holds no background slot, one runs at a time, and it pauses while anything else
+    reads folders, in the current tab or the background."""
+    service = lanes_service(monkeypatch, {"tab"})
+    service.submit("copy1", 0, "/run1", "archive_copy")
+    service.submit("copy2", 0, "/run2", "archive_copy")
+    copy = active(service, "copy1", "archive_copy")
+    assert copy.lane == TRANSFER and [r.owner for r in service.pending] == ["copy2"]
+    service.submit("dialog", 0, "/run3", "archive_check")  # (The dialog's look isn't held up by a copy.)
+    exit_helper(service, active(service, "dialog", "archive_check"))
+    # The one background slot is free for a scan, and the copy waits for it.
+    service.submit("bulk", 0, "/bulk", "scan")
+    scan = active(service, "bulk", "scan")
+    service._tick()
+    assert scan.lane == BACKGROUND and copy.pause_requested and not scan.pause_requested
+    exit_helper(service, scan)
+    service._tick()
+    assert not copy.pause_requested
+    # The current tab's listing pauses it, and none starts meanwhile.
+    service.submit("tab", 0, "/browse", "list")
+    service._tick()
+    assert copy.pause_requested
+    exit_helper(service, active(service, "tab", "list"))
+    service._foreground_busy_at -= service.RESUME_DELAY
+    service._tick()
+    assert not copy.pause_requested
+    service.set_user_hold(True)
+    assert copy.pause_requested
+    service.set_user_hold(False)
+    assert not copy.pause_requested
+    # A cancelled copy keeps the lane until its helper has exited.
+    service.cancel("copy1")
+    service._tick()
+    assert [r.owner for r in service.pending] == ["copy2"]
+    exit_helper(service, copy)
+    assert active(service, "copy2", "archive_copy").lane == TRANSFER
+    service.set_offline(True)
+    assert not service.submit("copy3", 0, "/run4", "archive_copy")
     service.shutdown()

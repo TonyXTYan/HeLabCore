@@ -306,6 +306,8 @@ class FolderCache(QObject):
         # The app's cache mover (S9, ``helab.views.CacheMover.cache_mover``): kept here so a move
         # outlives the Settings dialog that started it.
         self.cache_mover: QObject | None = None
+        # The app's folder copies (``helab.views.folder_copies.folder_copies``), kept here likewise.
+        self.folder_copies: QObject | None = None
         # Settings → General's check of cached data, sent with every load (``io_ops.loading.load``).
         self.check_level = DEFAULT_CHECK_LEVEL
         # Live: seconds from the end of one check to the next (Settings → General), and how many
