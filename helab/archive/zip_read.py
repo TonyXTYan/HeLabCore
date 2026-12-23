@@ -233,7 +233,7 @@ class ZipArchive:
             name, usable = _name(info)
             if not usable:
                 # Never joined to a path. A shot isn't left out unsaid, whatever its folder is called.
-                if not info.is_dir() and file_kinds.match(name.rpartition("/")[2]):
+                if not info.is_dir() and file_kinds.match(name.rpartition("/")[2].partition("\0")[0]):
                     raise ArchiveError(f"It holds {name!r}, a path this computer can't use as one inside the zip, so that shot "
                                        "would be missing. Pack the run again without that name", self.path)
                 continue
@@ -243,7 +243,11 @@ class ZipArchive:
                 self._folder(name)
                 continue
             if stat.S_ISLNK(info.external_attr >> 16):
-                continue  # (A link, not a file's bytes; HeLab doesn't follow links in folders either.)
+                # (Where it leads isn't in the zip. A linked folder is passed over, as in any folder; a linked shot was one there.)
+                if file_kinds.match(name.rpartition("/")[2]):
+                    raise ArchiveError(f"It holds {name} as a link to a file elsewhere, not the file, so that shot would be missing. "
+                                       "Pack the run again with the files themselves", self.path)
+                continue
             if name in infos or name in self.folders:
                 raise ArchiveError(f"It holds two entries named {name}: which is the run's isn't known", self.path)
             infos[name] = info
