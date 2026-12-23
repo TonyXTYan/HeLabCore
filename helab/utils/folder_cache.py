@@ -4377,8 +4377,10 @@ class FolderCache(QObject):
                 if kind != "done":
                     self._budget_timer.start(int(self.SWEEP_RETRY * 1000))  # Not recorded: again.
             clears, chosen_at = self._pref_clears.pop(producer.owner, ("", 0.0))
-            if clears and kind == "done" and not self.quitting \
-                    and float((self.prefs.get(clears) or {}).get("set_at", 0.0)) == chosen_at:
+            choice = self.prefs.get(clears) or {}
+            # (Its flag too: Windows' clock can give two choices one time.)
+            if clears and kind == "done" and not self.quitting and choice.get("no_cache") \
+                    and float(choice.get("set_at", 0.0)) == chosen_at:
                 # Don't cache is saved, so no load saves it again: now its cached data goes, as a Clear, while that is
                 # still the choice (the store checks it again as each part goes).
                 self.cache_admin("clear_folder", paths=[clears], chosen_at=chosen_at,
