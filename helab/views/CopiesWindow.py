@@ -311,7 +311,10 @@ class PackFolderDialog(CopyFolderDialog):
 
     def _compare(self) -> None:
         dialog = ZipBenchmarkDialog(self.copies, self.source, self)
-        dialog.finished.connect(lambda _result: self.fill_presets(str(read_setting(app_settings(), ZIP_PRESET_SETTING))))
+        # Closing without saving keeps what is chosen here; closing this window stops a comparison.
+        dialog.finished.connect(lambda _result: self.fill_presets(str(
+            read_setting(app_settings(), ZIP_PRESET_SETTING) if dialog.saved_any else self.preset.currentData() or "")))
+        self.finished.connect(dialog.close)
         dialog.show()
 
     def compression(self) -> Compression:

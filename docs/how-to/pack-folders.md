@@ -36,8 +36,8 @@ A file that compression wouldn't make smaller is stored as it is.
 How small and how fast each method is depends on the files, the computer and the drive. **Compare…**, beside the presets, measures
 it:
 
-1. Choose the folder to **test on**, on the drive your zips go to, and how much of the run to use (64 MB is usually enough).
-2. Press **Compare**. HeLab reads files evenly spaced through the run, packs them with each method, writes each test zip to the drive, reads it back and
+1. Choose the folder to **test on**, on the drive your zips go to, and how much of the run to use (64 MB, or MiB on Windows, is usually enough).
+2. Press **Compare**. HeLab reads files evenly spaced through the run, mixes them so that a slow method that stops early still measures every kind, packs them with each method, writes each test zip to the drive, reads it back and
    deletes it. It takes one to three minutes. The run is only read.
 3. Look at the table: each method's size, packing and reading speed, and what the whole run would take.
 4. Choose which preset packing uses, and press **Save presets**.
@@ -45,8 +45,8 @@ it:
 | Preset | Picks |
 |---|---|
 | Smallest zip | the best ratio |
-| Fastest to pack | the most files per second into the zip, on as many cores as packing uses |
-| Fastest to read | the most files per second out of it, on one core, as loading a run does |
+| Fastest to pack | the most data per second into the zip, on as many cores as packing uses |
+| Fastest to read | the most data per second out of it, on one core, as loading a run does |
 
 Differences too small to mean anything don't decide: within 5% in speed the smaller zip wins, and within 0.5% in size the one that packs quicker.
 Store is measured for comparison but is never a preset, since it compresses nothing; you can still choose it by hand.

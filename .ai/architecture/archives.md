@@ -93,10 +93,10 @@ What differs:
 ## Comparing settings (`zip_benchmark.measure`)
 
 - **Sample:** files evenly spaced through the listing (each kind in shot order), so kinds count as in the run; at most 16 MB of one file; held in
-  memory. Its reading time gives the run's drive speed.
+  memory. Its reading time gives the run's drive speed. Packed in `mixed` order, so that any first part of it holds every kind.
 - **Pack time** is the wall clock's from the first file to the end of `fsync`, on `packing.threads()` cores; **read time** is one core through `ZipArchive`
   on a `DiskFile`, the better of two. A slow method stops after 8 s with fewer files.
-- **Test zips:** `<place>/.helab-bench-<id>/sample.zip`, one at a time, marked. The helper deletes the folder at its end. A killed one can't, so the place
+- **Test zips:** `<place>/.helab-bench-<id>/sample.zip`, one at a time, marked. The helper deletes the folder at its end, failed or not, and says whether it is gone. A killed one can't, so the place
   and id are in the `zip_benchmark_scratch` setting (a list) from before it starts until a `clean` says the folder is gone, which it never does while the drive is away.
 - It runs in the transfer lane, so never beside a copy or a pack; a pause waits between methods, never inside a timed part.
 
