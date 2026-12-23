@@ -402,7 +402,7 @@ def test_places_a_copy_cant_go(job: Job, tmp_path: Path) -> None:
     assert "isn't there" in transfer.place_problem(source, str(tmp_path / "no" / "run"))
     assert "full folder path" in transfer.place_problem(source, "run")
     for name in ("a:b", "run ", "run.", "what?"):
-        assert "isn't a folder name" in transfer.place_problem(source, str(job.drive / name))
+        assert "isn't a folder name" in transfer.place_problem(source, f"{job.drive}{os.sep}{name}")
     assert transfer.place_problem(source, str(job.drive / "run 42 é")) == ""
 
 
