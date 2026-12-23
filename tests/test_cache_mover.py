@@ -16,7 +16,7 @@ from PyQt6.QtWidgets import QWidget
 
 from helab.utils import cache_locks, cache_move
 from helab.utils.cache_locks import FileLock, lock_for_move, other_instances, startup
-from helab.utils.cache_store import CacheStore, DatasetRecord, store_root
+from helab.utils.cache_store import CacheStore, DatasetRecord, live_layout, store_root
 from helab.utils.constants import cache_dir, cache_dir_refused, set_cache_dir
 from helab.utils.folder_cache import get_folder_cache, store_options
 from helab.utils.io_service import IORequest, IOService
@@ -590,8 +590,95 @@ def test_the_cache_path_is_saved_only_at_startup(tmp_path: Path, monkeypatch: py
     monkeypatch.setattr(constants, "DIR_CACHES_CANDIDATES", [str(tmp_path / "default")])
     path, _, _ = constants.resolve_cache_dir(settings)
     assert path == str(tmp_path / "default") and settings.value("dir_caches", type=str) == str(tmp_path / "gone")
+    settings.remove("dir_caches")  # A first start.
+    assert constants.resolve_cache_dir(settings) == (path, "", True) and not settings.contains("dir_caches")
     constants.start_cache_dir(settings)  # At startup, holding cache.lock: saved.
-    assert settings.value("dir_caches", type=str) == str(tmp_path / "default") == cache_dir()
+    assert settings.value("dir_caches", type=str) == str(tmp_path / "default") == cache_dir() and not cache_dir_refused()
+
+
+def test_a_saved_cache_folder_away_for_one_start_is_used_again_at_the_next(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The cache lives on an external drive; HeLab starts once without it. The saved folder (the only copy of its
+    presets, folder constants and saved results) used to be replaced by the default for good, unsaid."""
+    from helab.utils import constants
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    external = tmp_path / "external" / "cache"
+    external.mkdir(parents=True)
+    settings.setValue("dir_caches", str(external))
+    monkeypatch.setattr(constants, "_dir_caches_override", None)
+    monkeypatch.setattr(constants, "DIR_CACHES_CANDIDATES", [str(tmp_path / "default")])
+    constants.start_cache_dir(settings)
+    assert cache_dir() == str(external) and not cache_dir_refused()
+    (tmp_path / "external").rename(tmp_path / "unplugged")
+    constants.start_cache_dir(settings)
+    assert cache_dir() == str(tmp_path / "default") and constants.cache_dir_enabled()
+    assert str(external) in cache_dir_refused() and "drive connected" in cache_dir_refused()
+    assert settings.value("dir_caches", type=str) == str(external)
+    (tmp_path / "unplugged").rename(tmp_path / "external")
+    constants.start_cache_dir(settings)
+    assert cache_dir() == str(external) and not cache_dir_refused()
+
+
+def test_a_default_cache_folder_deleted_by_hand_is_made_again_unsaid(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from helab.utils import constants
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    settings.setValue("dir_caches", str(tmp_path / "default"))
+    monkeypatch.setattr(constants, "_dir_caches_override", None)
+    monkeypatch.setattr(constants, "DIR_CACHES_CANDIDATES", [str(tmp_path / "default")])
+    constants.start_cache_dir(settings)
+    assert cache_dir() == str(tmp_path / "default") and not cache_dir_refused() and (tmp_path / "default").is_dir()
+
+
+def test_choosing_a_folder_that_holds_a_cache_uses_it_from_the_next_start(
+    qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    run = Run(qtbot, monkeypatch, tmp_path)
+    try:
+        make_cache(Path(run.source))
+        other = make_cache(Path(run.target))
+        checked = cache_move.check_target(run.source, run.target, run.app, live_layout())
+        assert not checked["problem"] and checked["method"] == cache_move.ADOPT
+        run.mover.change(run.target, run.parent)
+        run.send(run.request("check"), {"kind": "move_check", **checked})
+        assert run.reports[-1][0] == "Restart HeLab to use that cache"
+        assert run.settings.value("dir_caches", type=str) == run.target and cache_dir() == run.source
+        assert not run.mover.running and run.mover.lock is None and not run.service.cache_hold
+        assert cache_move.store_id_at(run.target) == other and cache_move.store_id_at(run.source)  # Both as they were.
+    finally:
+        run.close()
+
+
+def test_the_old_folder_of_an_unfinished_move_isnt_taken_back(
+    qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    """Its cache is readable, but the next start still has to delete it: chosen, it would go."""
+    run = Run(qtbot, monkeypatch, tmp_path)
+    try:
+        cache_move.write_record(run.app, {"from": run.target, "to": run.source, "method": cache_move.COPY,
+                                          "step": "setting_updated", "store_id": "s", "id": "earlier"})
+        before = run.settings.value("dir_caches")
+        run.mover.change(run.target, run.parent)
+        run.send(run.request("check"), {"kind": "move_check", "problem": "", "method": cache_move.ADOPT, "bytes": 1,
+                                        "free": None})
+        assert run.reports[-1][0] == "Can't move the disk cache now" and not run.confirmed
+        assert run.settings.value("dir_caches") == before and not run.mover.running
+    finally:
+        run.close()
+
+
+def test_choosing_the_folder_in_use_saves_it_when_the_saved_one_cant_be_used(
+    qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    run = Run(qtbot, monkeypatch, tmp_path)
+    try:
+        run.settings.setValue("dir_caches", str(tmp_path / "gone"))
+        set_cache_dir(run.source, "HeLab can't use the saved cache folder")
+        assert not run.mover.change(run.source, run.parent)
+        assert run.settings.value("dir_caches", type=str) == run.source and not cache_dir_refused()
+        assert run.reports[-1][0] == "Cache folder saved" and not run.mover.running
+    finally:
+        run.close()
 
 
 def test_cleanup_and_abort_touch_only_their_own_move(tmp_path: Path) -> None:

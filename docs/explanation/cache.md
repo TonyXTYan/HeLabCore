@@ -105,8 +105,13 @@ Everything below asks first and says what goes and what stays. Loaded data stays
 - **Settings › Cache** clears by kind (**Cached data**, **Folder summaries**, **Scan failures**,
   **Subfolder status**, **Folder listings**, **Cached analysis**, and the raw pulses and TXY data
   rows), or everything with **Clear all…** (which keeps cached analysis, folder preferences and
-  presets). **Remove old entries** removes what you haven't used for a number of days.
-- **Settings › Data roots › Clear cached data…** clears one data root.
+  presets). **Remove old entries** removes what you haven't used for a number of days. Before it
+  removes TXY data or cached raw pulses, HeLab looks for the files they came from: data whose files
+  are gone or changed stays, as it may be the only copy (a run folder you archived), and so does data on a drive
+  that isn't connected. The Cache tab then says how many folders were kept.
+- **Settings › Data roots › Clear cached data…** clears one data root, only copies included: the
+  question says how many HeLab knows of. It doesn't look in the folders, so if you moved or deleted
+  raw files since HeLab last loaded them, their cached pulses may be the only copy without being counted.
 - Right-click a folder › **Clear loaded data cache** clears that folder.
 
 ## What HeLab never deletes without asking
@@ -130,9 +135,17 @@ macOS, `%LOCALAPPDATA%\HeLab\caches` on Windows and `~/.cache/HeLab/caches` on L
 **Settings › Cache** shows where, with **Open**.
 
 To move it, use **Settings › General › Cache folder › Change…**. The new folder must be empty
-or new, writable, with enough free space, and not on a network drive or in a synced folder.
+or new (or already hold a HeLab cache, see below), writable, with enough free space, and not on a network drive or in a synced folder.
 HeLab pauses loading and folder checks while it moves, and keeps the cache's contents. If the
 move is interrupted, HeLab finishes or undoes it at the next start.
+
+If the cache folder can't be used when HeLab starts (it is on a drive that isn't connected, say), HeLab
+says so and uses the default folder for that session only. Presets, folder constants and saved results
+kept in your own cache folder aren't there meanwhile. Connect the drive and restart HeLab to use it
+again. To keep the default folder instead, choose it with **Change…**.
+
+Choosing a folder that already holds a HeLab cache moves nothing: HeLab offers to use that cache from
+the next start, and leaves the current one where it is. The two are never merged.
 
 If the cache folder also holds an older HeLab's cache, the **Older cache (store-v3)** row in
 **Settings › Cache** lets you keep reading it, ignore it or clear it.

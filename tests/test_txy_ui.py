@@ -88,6 +88,11 @@ def test_the_clear_questions_name_only_copies_by_folder(qtbot: QtBot, monkeypatc
         service.shutdown()
 
 
+def purge_request(service: IOService) -> dict[str, Any]:
+    """The newest purge of layers asked for (``cache_purge``, which looks for the folders' files first)."""
+    return next(r.payload for r in reversed(service.pending) if r.operation == "cache_purge")
+
+
 def v4_ages(tab: Any) -> None:
     """Old TXY layers in 1 folder (2 rows) and a newer one, old raw layers in 2 folders, no old dataset."""
     old = time.time() - 400 * 86400
@@ -120,7 +125,7 @@ def test_each_kind_of_cached_data_has_its_own_purge_in_store_v4(qtbot: QtBot, mo
         assert asked[-1][0] == "Remove old TXY data?"
         assert "TXY data of 1 folder (41.0 MB) not used in the last 30 days" in asked[-1][1]
         assert "Only copies stay" in asked[-1][1] and "TXY files are never touched" in asked[-1][1]
-        assert admin_request(service, "purge").payload["params"]["what"] == "txy"
+        assert purge_request(service)["what"] == "txy"
         tab._job = ""
         tab.purge_raw()
         assert asked[-1][0] == "Remove old cached raw pulses?"
@@ -129,8 +134,8 @@ def test_each_kind_of_cached_data_has_its_own_purge_in_store_v4(qtbot: QtBot, mo
         tab._job = ""
         tab.purge_datasets()
         assert "cached data for 0 folders (0 B)" in asked[-1][1] and "TXY data" not in asked[-1][1]
-        assert {r.payload["params"]["what"] for r in service.pending if r.payload.get("action") == "purge"} == {
-            "txy", "raw", "datasets"}
+        assert {r.payload["what"] for r in service.pending if r.operation == "cache_purge"} == {"txy", "raw"}
+        assert admin_request(service, "purge").payload["params"]["what"] == "datasets"  # (No source file to look for.)
     finally:
         service.shutdown()
 
@@ -152,14 +157,13 @@ def test_remove_everything_old_names_every_part_and_its_size(qtbot: QtBot, monke
                      "folder record", "(scan failures are kept)", "cached analysis: ", "saved result",
                      "of your plots", "Only copies stay", "Raw files and TXY files are never touched"):
             assert part in text, part
-        params = admin_request(service, "purge").payload["params"]
+        params = purge_request(service)
         assert params["what"] == "all" and params["include_failures"] is False
         tab._job = ""
         tab.include_failures.setChecked(True)
         tab.purge_all()
         assert "scan failures are kept" not in asked[-1][1] and "try folders whose scan failed again" in asked[-1][1]
-        assert [r.payload["params"]["include_failures"] for r in service.pending
-                if r.payload.get("action") == "purge"][-1] is True
+        assert purge_request(service)["include_failures"] is True
         tab._job = ""
         tab.inventory = inventory()  # (store-v3: no TXY data or raw pulses to name.)
         tab._update()

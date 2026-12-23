@@ -25,6 +25,7 @@ from helab.io_ops.loading import load, read_cached
 from helab.io_ops.results import result_find, result_save
 from helab.io_ops.markers import (create_root, reassign_root, remove_root, save_marker_copy, verify_known_roots,
                                   verify_volumes)
+from helab.io_ops.purge import cache_purge
 from helab.io_ops.raw_fill import raw_fill
 from helab.io_ops.save_held import save_held
 from helab.io_ops.scanning import save_scan_history, save_subtrees, scan
@@ -36,7 +37,7 @@ from helab.utils import crash_file
 # Operations that need the disk cache on: the app's ``IOService.CACHE_OPERATIONS`` and the two marker
 # writes that update its ``roots`` (tests/test_helper_dispatch.py checks they agree).
 CACHE_ONLY = ("cached", "saved_list", "invalidate", "subtree_save", "scan_history", "cache_admin", "roots_verify",
-              "volumes_verify", "root_reassign", "root_remove", "result_find", "result_save", "raw_fill")
+              "volumes_verify", "root_reassign", "root_remove", "result_find", "result_save", "raw_fill", "cache_purge")
 
 
 # Requests acting on the source folder they name (``path``, or an icon batch's ``paths``), which
@@ -47,7 +48,7 @@ SOURCE_OPERATIONS = frozenset({"list", "icons", "scan", "details", "load", "root
 
 # Work Offline (cache-only browsing): requests whose cache options say ``offline`` never run these;
 # the app doesn't send them then (``IOService.OFFLINE_OPERATIONS``), and this refuses them anyway.
-OFFLINE_REFUSED = SOURCE_OPERATIONS | {"resolve", "roots_verify"}
+OFFLINE_REFUSED = SOURCE_OPERATIONS | {"resolve", "roots_verify", "cache_purge"}
 
 
 def main() -> None:
@@ -155,6 +156,9 @@ def main() -> None:
                       **_usage(store)})
         elif operation == "cache_move":
             cache_move_job(request["move"])
+        elif operation == "cache_purge":  # (Purge by age of what the folders, which it lists, still hold.)
+            cache_purge(request["cache"], str(request["what"]), float(request["cutoff"]),
+                        include_failures=bool(request.get("include_failures")))
         elif operation == "cache_admin":
             cache_admin(request["cache"], request["action"], **request.get("params", {}))
         elif operation == "roots_verify":

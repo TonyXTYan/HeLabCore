@@ -23,6 +23,7 @@ from helab.analysis.parameter_tree import UnitSpinBox
 from helab.analysis.physics import CONSTANTS, TABLE, Constant, ResolvedConstants, resolve
 from helab.utils.accessible import identify, identify_buttons
 from helab.utils.folder_cache import FolderCache
+from helab.utils.wheel_guard import guard_wheel
 from helab.utils.colours import AMBER as AMBER
 from helab.views.ElidedLabel import ElidedLabel
 from helab.views.LabParametersTab import CENTRED, UNCONFIRMED_TIP, constant_editor, name_label, number
@@ -123,6 +124,7 @@ class FolderConstantsDialog(QDialog):
             check.toggled.connect(lambda *_: self._update())
         for box in self.editors.values():
             box.sigValueChanged.connect(lambda *_: self._update())
+        guard_wheel(self)
         self._fit_to_screen()  # Sized to its content once the values (and their widths) are in.
 
     def _fit_to_screen(self) -> None:

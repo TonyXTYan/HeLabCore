@@ -40,7 +40,7 @@ HANDLERS = ("list_folder", "folder_icons", "scan", "save_scan_history", "save_su
             "save_held", "load", "read_cached", "cache_move_job", "cache_admin", "result_find", "result_save",
             "verify_known_roots",
             "verify_volumes", "trace_check", "create_root", "reassign_root", "remove_root", "save_marker_copy",
-            "saved_list_folder", "newest_root_folder", "convert_folder", "raw_fill")
+            "saved_list_folder", "newest_root_folder", "convert_folder", "raw_fill", "cache_purge")
 
 
 @pytest.fixture(autouse=True)
@@ -185,6 +185,8 @@ ROUTES: list[tuple[dict[str, Any], str, tuple[Any, ...], dict[str, Any]]] = [
     ({"operation": "cache_admin", "cache": CACHE, "action": "purge", "params": {"days": 30, "kinds": ["x"]}},
      "cache_admin", (CACHE, "purge"), {"days": 30, "kinds": ["x"]}),
     ({"operation": "cache_admin", "cache": CACHE, "action": "inventory"}, "cache_admin", (CACHE, "inventory"), {}),
+    ({"operation": "cache_purge", "cache": CACHE, "what": "raw", "cutoff": 5}, "cache_purge", (CACHE, "raw", 5.0),
+     {"include_failures": False}),
     ({"operation": "roots_verify", "cache": CACHE, "volume_ids": [["/v", "dev", "id"]]}, "verify_known_roots",
      (CACHE,), {"volume_ids": [["/v", "dev", "id"]]}),
     ({"operation": "volumes_verify", "cache": CACHE}, "verify_volumes", (CACHE,), {}),

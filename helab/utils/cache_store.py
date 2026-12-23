@@ -3737,7 +3737,8 @@ class CacheStore:
             self._maker = store_v4.session_maker()
         return {"maker": self._maker["maker"], "record": self._maker["record"]}
 
-    def mark_txy_seen(self, path: str, present: Mapping[str, Mapping[int, tuple[int, int]]], seen_at: float) -> int:
+    def mark_txy_seen(self, path: str, present: Mapping[str, Mapping[int, tuple[int, int]]], seen_at: float,
+                      layers: Collection[str] | None = None, *, exact: bool = False) -> int:
         """A full listing of ``path`` taken at ``seen_at`` found these sources: ``"raw"`` the raw files
         (``{shot: (size, mtime_ns)}``), and by layer name the TXY files of that layer's own source (``"matlab"``:
         MATLAB's; ``"helab:<hash>"``: HeLab's of that profile). An entry keyed by its raw file is checked against
@@ -3747,7 +3748,9 @@ class CacheStore:
         (``seen_at``). Each mark goes by when its
         evidence was taken (C2-10's rule, S2-2): a sighting clears a gone mark only if newer than it, and a gone
         mark needs a listing newer than the last sighting, so an older listing landing late undoes nothing.
-        The layers marked gone."""
+        ``layers``: only these are marked (a listing that looked for no others' sources). ``exact``: a source found
+        with another size or time isn't the one an entry was read from (another run's file of that shot number, say),
+        so a layer with one is left unmarked. The layers marked gone."""
         self._needs_v4()
         key = self._path_key(path)
         gone = 0
@@ -3755,8 +3758,13 @@ class CacheStore:
             with self.transaction():
                 for layer, entries in self._conn.execute("SELECT layer, entries FROM txy_layers WHERE path = ?",
                                                          (key,)).fetchall():
-                    missing = any(entry.shot not in present.get("raw" if entry.kind == "raw" else str(layer), {})
-                                  for entry in map(TxyEntry.from_json, json.loads(entries)))
+                    if layers is not None and str(layer) not in layers:
+                        continue
+                    sources = [(entry, present.get("raw" if entry.kind == "raw" else str(layer), {}).get(entry.shot))
+                               for entry in map(TxyEntry.from_json, json.loads(entries))]
+                    missing = any(found is None for _, found in sources)
+                    if exact and not missing and any(found != (entry.size, entry.mtime_ns) for entry, found in sources):
+                        continue
                     if missing:
                         gone += self._conn.execute(
                             "UPDATE txy_layers SET gone_at = COALESCE(gone_at, ?) WHERE path = ? AND layer = ? "
@@ -4115,8 +4123,10 @@ class CacheStore:
     # Removals and cleanup
 
     def root_usage(self) -> dict[str, dict[str, int]]:
-        """Per data root UUID: folders with cached records or data, and their datasets' bytes; its
-        saved results (``results``) and their files' bytes (``result_bytes``) apart."""
+        """Per data root UUID: folders with cached records or data, and their cached data's bytes (datasets; in
+        store-v4 TXY data and raw pulses too), with the only copies among them as :meth:`inventory` counts them
+        (``only_copy_folders`` with such TXY data, ``only_copy_shots`` with such raw pulses); its saved results
+        (``results``) and their files' bytes (``result_bytes``) apart."""
         usage: dict[str, dict[str, int]] = {}
         folders: dict[str, set[str]] = {}
         try:
@@ -4131,6 +4141,18 @@ class CacheStore:
                         entry = usage.setdefault(identifier, {"folders": 0, "bytes": 0})
                         entry["bytes"] += int(size)
                         folders.setdefault(identifier, set()).add(str(path))
+                if self.layout >= store_v4.LAYOUT:
+                    for table in ("raw_layers", "txy_layers"):
+                        for path, size, only in self._conn.execute(
+                                f"SELECT path, SUM(bytes), SUM(gone_at IS NOT NULL) FROM {table} "
+                                "WHERE substr(path, 1, 7) = 'root://' GROUP BY path"):
+                            identifier = str(path)[7:].partition("/")[0]
+                            entry = usage.setdefault(identifier, {"folders": 0, "bytes": 0})
+                            entry["bytes"] += int(size)
+                            name, count = (("only_copy_shots", int(only)) if table == "raw_layers"
+                                           else ("only_copy_folders", int(bool(only))))
+                            entry[name] = entry.get(name, 0) + count
+                            folders.setdefault(identifier, set()).add(str(path))
                 if self._results_table:
                     for path, size in self._conn.execute(
                             "SELECT path, bytes FROM results WHERE substr(path, 1, 7) = 'root://'"):
@@ -4366,11 +4388,49 @@ class CacheStore:
         """Remove datasets not used since ``cutoff`` (a timestamp): :meth:`purge_cached` of datasets alone."""
         return self.purge_cached(cutoff, ("datasets",))
 
-    def purge_cached(self, cutoff: float, kinds: Iterable[str] = PURGE_KINDS) -> Removal:
+    def old_layer_folders(self, cutoff: float, kinds: Iterable[str], checking_at: float) -> list[str]:
+        """The folders (as stored: ``root://…``) with TXY or raw layers of ``kinds`` a purge at ``cutoff`` would take
+        if their sources are still there (:meth:`purge_cached`), before a check of each folder started at
+        ``checking_at``. A sighting dated later than that (this computer's clock was ahead then) vouches for nothing
+        now: it is dated just before the check, so only the check counts."""
+        if self.layout < store_v4.LAYOUT:
+            return []
+        folders: set[str] = set()
+        try:
+            with self.transaction():
+                for kind, table in (("raw", "raw_layers"), ("txy", "txy_layers")):
+                    if kind in kinds:
+                        self._conn.execute(f"UPDATE {table} SET seen_at = ? WHERE seen_at >= ?",
+                                           (checking_at - 1, checking_at))
+                        folders.update(str(path) for (path,) in self._conn.execute(
+                            f"SELECT DISTINCT path FROM {table} WHERE last_used < ? AND gone_at IS NULL", (cutoff,)))
+        except sqlite3.Error as exc:
+            raise StoreError(f"Disk cache could not be written: {exc}") from exc
+        return sorted(folders)
+
+    def only_copy_folders(self, folders: Iterable[str], kinds: Iterable[str]) -> set[str]:
+        """Those of ``folders`` (as stored) with an only copy among their raw (``raw``) or TXY (``txy``) layers."""
+        if self.layout < store_v4.LAYOUT:
+            return set()
+        found: set[str] = set()
+        try:
+            with self.transaction(write=False):
+                for kind, table in (("raw", "raw_layers"), ("txy", "txy_layers")):
+                    if kind in kinds:
+                        found.update(str(path) for (path,) in self._conn.execute(
+                            f"SELECT DISTINCT path FROM {table} WHERE gone_at IS NOT NULL"))
+        except sqlite3.Error as exc:
+            raise StoreError(f"Disk cache could not be read: {exc}") from exc
+        return found & set(folders)
+
+    def purge_cached(self, cutoff: float, kinds: Iterable[str] = PURGE_KINDS, *,
+                     seen_since: float = math.inf) -> Removal:
         """Remove cached data of ``kinds`` (any of :data:`PURGE_KINDS`) not used since ``cutoff`` (a timestamp), in
         one transaction: ``datasets``; in store-v4 ``txy``, TXY layers with their segments and their folders' views;
-        ``raw``, raw layers. Only layers whose sources were seen go: only copies stay, named only by Make room and
-        Clear (A47.4, Q47.1; S3-1, Q22.6, C2-9). store-v3 has datasets only."""
+        ``raw``, raw layers. Only layers whose sources a listing found at ``seen_since`` or later go (none by
+        default): only copies stay, named only by Make room and Clear (A47.4, Q47.1; S3-1, Q22.6, C2-9). A layer
+        not marked gone may still be an only copy: its folder may have been moved or deleted since HeLab last
+        listed it. store-v3 has datasets only."""
         asked = set(kinds)
         if unknown := asked - set(PURGE_KINDS):
             raise ValueError(f"Unknown purge kinds: {sorted(unknown)}")
@@ -4380,8 +4440,9 @@ class CacheStore:
                     "SELECT path FROM datasets WHERE last_used < ?", (cutoff,))] if "datasets" in asked else []
                 removal = (self.remove(("datasets",), paths, _stored_keys=True) if "datasets" in asked
                            else Removal((), ()))
-                return self._with_layers_removed(removal, " WHERE last_used < ? AND gone_at IS NULL", (cutoff,), [],
-                                                 kinds=asked)
+                return self._with_layers_removed(
+                    removal, " WHERE last_used < ? AND gone_at IS NULL AND seen_at >= ?", (cutoff, seen_since), [],
+                    kinds=asked)
         except sqlite3.Error as exc:
             raise StoreError(f"Disk cache could not be written: {exc}") from exc
 

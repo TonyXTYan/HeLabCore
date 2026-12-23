@@ -137,7 +137,7 @@ def page(qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
     qtbot.addWidget(settings)
     rows = [{"location": "smb://server/dld_output", "uuid": A, "kind": "smb", "label": "dld_output",
              "first_seen": 1.0e9, "last_seen": 1.7e9, "decision": "confirmed", "path": "",
-             "cached": {"folders": 12, "bytes": 3 * 10**9}},
+             "cached": {"folders": 12, "bytes": 3 * 10**9, "only_copy_folders": 1, "only_copy_shots": 5}},
             {"location": "vol://abc/data", "uuid": B, "kind": "vol", "label": "data",
              "first_seen": 1.0e9, "last_seen": 1.6e9, "decision": "confirmed", "path": "/data"}]
     cache.cacheAdminResult.emit("inventory", {"kind": "inventory", "inventory": {"roots": rows}})
@@ -163,8 +163,11 @@ def test_clear_names_the_root_and_its_size_then_asks_a_helper(
         return len(asked) > 1
     page.confirm = answer
     page.clear_selected()
-    assert asked == ["Clears 12 cached folders (3.0 GB) for data root “dld_output” on this computer. "
-                     "The .helab-root, folder flags and cached analysis stay."] and len(jobs) == 1
+    assert asked == ["Clears 12 cached folders (3.0 GB) for data root “dld_output” on this computer: cached TXY data, "
+                     "HeLab's cached raw pulses and saved folder status. Your d files aren't touched. "
+                     "The .helab-root, folder flags and cached analysis stay.\n\n"
+                     "Some of it is the only copy (TXY data of 1 folder and HeLab's cached raw pulses of 5 shots): "
+                     "their files are gone from their folders, so it can't be read again.\n\n" + tab_module.MOVED_SINCE] and len(jobs) == 1
     page.clear_selected()
     assert jobs[-1] == ("clear_root", {"uuid": A}) and not page.clear_button.isEnabled()
     assert page.cache is not None

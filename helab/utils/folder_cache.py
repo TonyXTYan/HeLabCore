@@ -3622,6 +3622,23 @@ class FolderCache(QObject):
             self.quitSavesChanged.emit()
         return owner
 
+    def purge(self, what: str, cutoff: float, include_failures: bool = False) -> str:
+        """Settings › Cache's Remove old … of cached TXY data, raw pulses or everything (``what``: ``PURGES``; asked
+        first): the folders are looked at, so only copies stay (``io_ops.purge``, a background source job, refused
+        by Work Offline). Its owner, or "" if it couldn't be queued; it ends as ``cache_admin``'s jobs do."""
+        options = store_options()
+        if not options or self.service.closed or self.offline:
+            return ""
+        owner = uuid4().hex
+        if not self.service.submit(owner, 0, options["directory"], "cache_purge", {
+                "cache": options, "what": what, "cutoff": cutoff, "include_failures": include_failures},
+                priority=True):
+            logging.warning("Disk cache purge: queue full")
+            return ""
+        self._admin[owner] = "purge"
+        self._started[owner] = stamp()
+        return owner
+
     def folder_info(self, path: str) -> str:
         """Ask for Folder info's read of ``path`` (``cache_admin`` "folder_info", local lane; the store and HeLab's
         converted-TXY index, never the folder): its owner, or "" if it couldn't be queued (or the cache is off). The

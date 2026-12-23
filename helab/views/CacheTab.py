@@ -65,7 +65,7 @@ def remove_raw_following_text(following: Mapping[str, Any]) -> str:
 RAW_KEPT_MESSAGE = "Cached raw pulses kept: Clear raw pulses removes them"
 
 
-def _only_copies(txy: Mapping[str, Any] | None, raw: Mapping[str, Any] | None) -> str:
+def only_copies_text(txy: Mapping[str, Any] | None, raw: Mapping[str, Any] | None) -> str:
     """The sentence a question that removes store-v4's TXY data or raw pulses (Clear, Clear all) gives their only
     copies (Q22.6, C2-9: never removed unnamed), or "" when there are none."""
     parts: list[str] = []
@@ -90,7 +90,16 @@ PURGE_TEXT = {
     "txy": "Loaded data stays open; the next load of each folder caches its TXY again. TXY files are never touched.",
     "raw": "Your d files aren't touched: their pulses are cached again from them after the next load of each folder.",
 }
-ONLY_COPIES_STAY = "Only copies stay (Make room names them)."
+ONLY_COPIES_STAY = ("Only copies stay: HeLab first looks for each folder's files, and keeps the data whose files are "
+                    "gone or whose drive isn't connected.")
+PURGE_OFFLINE = "Work Offline is on, so HeLab can't look for the files: nothing was removed"
+
+
+def kept_text(gone: int, away: int) -> str:
+    """What a purge of TXY data or raw pulses left because its files aren't there, or couldn't be looked for."""
+    parts = [f"{plural(gone, 'folder')} whose files are gone (only copies)"] if gone else []
+    parts += [f"{plural(away, 'folder')} HeLab couldn't check (drive not connected, or files changed)"] if away else []
+    return f"Kept: {' and '.join(parts)}" if parts else ""
 
 
 @dataclass(frozen=True)
@@ -259,6 +268,7 @@ class CacheTab(QWidget):
         self._inventory_owner = ""
         self._job = ""
         self._job_label = ""
+        self._kept = ""  # (What the purge that just ended left: ``kept_text``.)
         self._budget_job = ""
         # The disk budget the store has recorded (``apply_budget``): the only one Save writes.
         self._acknowledged: int | None = None
@@ -714,7 +724,26 @@ class CacheTab(QWidget):
         self.message = "" if self._job else "Disk cache queue full — try again"
         self._update()
 
+    def _purge_layers(self, label: str, what: str, cutoff: float, include_failures: bool = False) -> None:
+        """Remove old TXY data, raw pulses or everything: with store-v4 through ``FolderCache.purge``, which looks in
+        the folders first, so an only copy stays."""
+        if self.cache is None:
+            return
+        if "txy" not in (self.inventory or {}).get("ages", {}):
+            self._run(label, "purge", what=what, cutoff=cutoff, include_failures=include_failures)  # (store-v3.)
+            return
+        if self.cache.offline:
+            self.message = PURGE_OFFLINE
+            self._update()
+            return
+        self._job = self.cache.purge(what, cutoff, include_failures)
+        self._job_label = label
+        self.message = "" if self._job else "Disk cache queue full — try again"
+        self._update()
+
     def _on_result(self, action: str, event: dict[str, Any]) -> None:
+        if action == "purge" and event.get("kind") == "admin_result":
+            self._kept = kept_text(int(event.get("kept_gone") or 0), int(event.get("kept_away") or 0))
         if action == "trim" and self._planning is not None and event.get("kind") == "admin_result" and "items" in event:
             self._trim_plan = event  # (What lowering the budget would remove, only copies named.)
         if (action == "budget" and self._budget_job and event.get("kind") == "admin_result"
@@ -779,7 +808,8 @@ class CacheTab(QWidget):
             self.refresh()
         elif owner == self._job:
             self._job = ""
-            self.message = f"{self._job_label} failed: {message}" if message else ""
+            self.message = f"{self._job_label} failed: {message}" if message else self._kept
+            self._kept = ""
             self.refresh()  # Show what is left.
         else:
             return
@@ -839,7 +869,7 @@ class CacheTab(QWidget):
                     + " folder summaries, scan failures, subfolder status and folder listings.\n\n"
                     "Loaded data stays open. Automatic checks will try failed folders again. Cached analysis "
                     "stays (its own Clear).")
-            only = _only_copies(txy, raw)
+            only = only_copies_text(txy, raw)
             if only:
                 text += f"\n\n{only}"
             verb, label = "Clear all", "Clear all"
@@ -879,7 +909,7 @@ class CacheTab(QWidget):
         txy = (inventory or {}).get("txy")
         if inventory is None or self.busy or not txy:
             return
-        only = _only_copies(txy, None)
+        only = only_copies_text(txy, None)
         text = (f"Removes the cached TXY data of {plural(int(txy['folders']), 'folder')} "
                 f"({byte_size(int(txy['bytes']), 'disk')}). It is cached again at the next load of each folder."
                 + (f"\n\n{only}" if only else ""))
@@ -959,7 +989,7 @@ class CacheTab(QWidget):
                         f"Removes the cached TXY data of {plural(estimate.get('txy_folders', 0), 'folder')} "
                         f"({byte_size(estimate['bytes'], 'disk')}) not used in the last {plural(days, 'day')}.\n\n"
                         f"{PURGE_TEXT['txy']} {ONLY_COPIES_STAY}", "Remove"):
-            self._run("Remove old TXY data", "purge", what="txy", cutoff=cutoff)
+            self._purge_layers("Remove old TXY data", "txy", cutoff)
 
     def purge_raw(self) -> None:
         """Remove HeLab's cached raw pulses (store-v4's raw layers) not used since the cutoff; only copies stay."""
@@ -971,7 +1001,7 @@ class CacheTab(QWidget):
                         f"Removes HeLab's cached raw pulses of {plural(estimate.get('raw_folders', 0), 'folder')} "
                         f"({byte_size(estimate['bytes'], 'disk')}) not used in the last {plural(days, 'day')}.\n\n"
                         f"{PURGE_TEXT['raw']} {ONLY_COPIES_STAY}", "Remove"):
-            self._run("Remove old cached raw pulses", "purge", what="raw", cutoff=cutoff)
+            self._purge_layers("Remove old cached raw pulses", "raw", cutoff)
 
     def purge_all(self) -> None:
         """Everything by age (A47.4): every kind of cached data, folder records (scan failures only with the box)
@@ -981,7 +1011,7 @@ class CacheTab(QWidget):
         days, cutoff = asked
         failures = self.include_failures.isChecked()
         if self.confirm("Remove everything old?", everything_text(self.inventory, cutoff, days, failures), "Remove"):
-            self._run("Remove everything old", "purge", what="all", cutoff=cutoff, include_failures=failures)
+            self._purge_layers("Remove everything old", "all", cutoff, failures)
 
     def purge_records(self) -> None:
         if self.inventory is None or self.busy:

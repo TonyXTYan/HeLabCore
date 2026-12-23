@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 import contextlib
+import math
 import os
 import time
-from typing import Any
+from typing import Any, TYPE_CHECKING
 
 from helab.io_ops import helab_txy, stores
 from helab.io_ops.events import AdminResultFields
@@ -13,6 +14,9 @@ from helab.io_ops.markers import _location_path, _root_rows
 from helab.io_ops.stores import (_cache_info, _deadline, _raw_removed_event, _removal_events, _removed_event,
                                  _results_removed_event, _store_fields, _txy_removed_event,
                                  _usage)
+
+if TYPE_CHECKING:
+    from helab.utils.cache_store import CacheStore
 
 
 # Why a folder's constants weren't saved (``cache_admin`` "constants"; the app keeps them for the
@@ -30,6 +34,44 @@ ADMIN_ACTIONS = ("inventory", "clear", "purge", "trim", "adopt", "discard", "swe
 PURGES = ("datasets", "txy", "raw", "records", "results", "all")
 
 
+def purge_by_age(store: CacheStore, what: str, cutoff: float, result: AdminResultFields, send: Emit, *,
+                 include_failures: bool = False, seen_since: float = math.inf) -> None:
+    """``purge``, by age (A47.4): one kind of cached data (datasets, TXY layers, raw layers), folder records, cached
+    analysis, or ``all`` of them with one cutoff; only copies stay. Fills ``result``. ``seen_since``: a layer goes only
+    if a listing found its sources then or later (``io_ops.purge``, which lists the folders first; without it, this
+    local job, no layer goes)."""
+    from helab.utils.cache_store import PURGE_KINDS
+    if what not in PURGES:
+        raise ValueError(f"Unknown purge: {what}")
+    removals: list[Any] = []
+    if what in ("results", "all"):
+        # Saved analysis results not shown since ``cutoff`` (R2).
+        purged = store.remove_results(cutoff=cutoff)
+        send(_results_removed_event(purged))
+        result["removed"] = {"results": purged.results}
+        result["bytes"] = purged.bytes
+    cached = [kind for kind in PURGE_KINDS if what in (kind, "all")]
+    if cached:
+        removals.append(store.purge_cached(cutoff, cached, seen_since=seen_since))
+    if what in ("records", "all"):
+        removals.extend(store.purge_records(cutoff, include_failures))
+    for removal in removals:
+        for event in _removal_events(removal):  # (store-v4: the layers a purge of cached data took, S3-1.)
+            if event["kinds"] or event["paths"]:
+                send(event)
+    if removals:
+        removed = result.setdefault("removed", {})
+        for removal in removals:
+            for kind in removal.kinds:
+                removed[kind] = removed.get(kind, 0) + len(removal.paths or ())
+            if removal.txy_bytes or removal.txy_seen:
+                removed["txy"] = removed.get("txy", 0) + len({path for path, _ in removal.txy_seen})
+            if removal.raw_rows:
+                removed["raw"] = removed.get("raw", 0) + len(removal.raw_paths)
+        result["bytes"] = int(result.get("bytes") or 0) + sum(
+            removal.dataset_bytes + removal.txy_bytes + removal.raw_bytes for removal in removals)
+
+
 def cache_admin(cache_options: dict[str, Any], action: str, send: Emit = emit, **params: Any) -> None:
     """Disk cache maintenance on the local lane; never touches source folders.
 
@@ -39,7 +81,7 @@ def cache_admin(cache_options: dict[str, Any], action: str, send: Emit = emit, *
     """
     from dataclasses import asdict
     from helab.utils.cache_store import (
-        KINDS, PURGE_KINDS, CacheStore, Kind, SaveRejected, StoreError, StoreReadOnly, remove_old_caches,
+        KINDS, Kind, SaveRejected, StoreError, StoreReadOnly, remove_old_caches,
     )
     if action not in ADMIN_ACTIONS:
         raise ValueError(f"Unknown cache action: {action}")
@@ -116,39 +158,8 @@ def cache_admin(cache_options: dict[str, Any], action: str, send: Emit = emit, *
                 txy = store.remove_txy()
                 send(_txy_removed_event(None, [], txy.bytes))
         elif action == "purge":
-            # By age (A47.4): one kind of cached data (datasets, TXY layers, raw layers), folder records, cached
-            # analysis, or ``all`` of them with one cutoff; only copies stay.
-            cutoff = float(params["cutoff"])
-            what = params["what"]
-            if what not in PURGES:
-                raise ValueError(f"Unknown purge: {what}")
-            removals: list[Any] = []
-            if what in ("results", "all"):
-                # Saved analysis results not shown since ``cutoff`` (R2).
-                purged = store.remove_results(cutoff=cutoff)
-                send(_results_removed_event(purged))
-                result["removed"] = {"results": purged.results}
-                result["bytes"] = purged.bytes
-            cached = [kind for kind in PURGE_KINDS if what in (kind, "all")]
-            if cached:
-                removals.append(store.purge_cached(cutoff, cached))
-            if what in ("records", "all"):
-                removals.extend(store.purge_records(cutoff, bool(params.get("include_failures"))))
-            for removal in removals:
-                for event in _removal_events(removal):  # (store-v4: the layers a purge of cached data took, S3-1.)
-                    if event["kinds"] or event["paths"]:
-                        send(event)
-            if removals:
-                removed = result.setdefault("removed", {})
-                for removal in removals:
-                    for kind in removal.kinds:
-                        removed[kind] = removed.get(kind, 0) + len(removal.paths or ())
-                    if removal.txy_bytes or removal.txy_seen:
-                        removed["txy"] = removed.get("txy", 0) + len({path for path, _ in removal.txy_seen})
-                    if removal.raw_rows:
-                        removed["raw"] = removed.get("raw", 0) + len(removal.raw_paths)
-                result["bytes"] = int(result.get("bytes") or 0) + sum(
-                    removal.dataset_bytes + removal.txy_bytes + removal.raw_bytes for removal in removals)
+            purge_by_age(store, str(params["what"]), float(params["cutoff"]), result, send,
+                         include_failures=bool(params.get("include_failures")))
         elif action == "trim":
             # In Make room's order (A42.2): datasets, then in store-v4 TXY layers and raw layers. With ``plan_only``
             # it says what that would remove, only copies named (S2-1); with ``plan`` (those items) only copies
@@ -384,7 +395,7 @@ def cache_move_job(move: dict[str, Any], send: Emit = emit) -> None:
     from helab.utils.cache_locks import cache_lock, held_with, move_lock
     action, app_dir = move["action"], move["app_dir"]
     if action == "check":
-        send({"kind": "move_check", **mover.check_target(move["from"], move["to"], app_dir)})
+        send({"kind": "move_check", **mover.check_target(move["from"], move["to"], app_dir, move.get("layout"))})
         return
     lock = move_lock(app_dir)
     if not lock.try_lock():

@@ -16,6 +16,7 @@ from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QLabel, QLineEdit,
 
 from helab.utils import file_manager, folder_cache
 from helab.utils.accessible import identify, identify_buttons
+from helab.views.CacheTab import only_copies_text
 from helab.views.wrap_row import WrapRow
 from helab.views.gaps import CELL_PADDING_STYLE
 from helab.utils.folder_cache import OFFLINE_TOOLTIP, FolderCache, marker_path
@@ -37,7 +38,10 @@ DELETE_TEXT = ("Deletes {marker}. This folder and its subfolders use RAM only on
                "a new marker gets a new ID and starts fresh. Other computers that use this drive lose their "
                "disk cache for it too.")
 CLEAR = "Clear cached data…"
-CLEAR_TOOLTIP = ("Clear what this computer cached below this data root (datasets and saved folder status). "
+# What a question that counts only copies can't know: folders are marked when HeLab lists them.
+MOVED_SINCE = ("If you have moved or deleted raw files since HeLab last loaded their folder, their cached pulses may be "
+               "the only copy too: HeLab doesn't look in the folders for this.")
+CLEAR_TOOLTIP = ("Clear what this computer cached below this data root (TXY data, raw pulses and saved folder status). "
                  "The .helab-root, folder flags and cached analysis stay.")
 # Saved analysis results below the root (result caching R2), apart from its cached data (Tony, 2026-10-22).
 CLEAR_RESULTS = "Clear cached analysis…"
@@ -299,9 +303,15 @@ class DataRootsTab(QWidget):
         cached = row.get("cached")
         what = (f"{cached['folders']:,} cached folder{'' if cached['folders'] == 1 else 's'} "
                 f"({byte_size(cached['bytes'], 'disk')})" if cached else "the cached data")
+        # (store-v4: only copies among it are never removed unnamed, as Settings › Cache's Clear all, Q22.6.)
+        only = only_copies_text({"only_copy_folders": (cached or {}).get("only_copy_folders")},
+                                {"only_copy": (cached or {}).get("only_copy_shots")})
         if not self.confirm("Clear this data root's cached data?",
-                            f"Clears {what} for data root “{row['label']}” on this computer. "
-                            "The .helab-root, folder flags and cached analysis stay.", "Clear"):
+                            f"Clears {what} for data root “{row['label']}” on this computer: cached TXY data, HeLab's "
+                            "cached raw pulses and saved folder status. Your d files aren't touched. "
+                            "The .helab-root, folder flags and cached analysis stay."
+                            + (f"\n\n{only}" if only else "")
+                            + (f"\n\n{MOVED_SINCE}" if cached and cached["folders"] else ""), "Clear"):
             return
         self._job = self.cache.cache_admin("clear_root", uuid=row["uuid"])
         self._job_name = "Clear cached data"

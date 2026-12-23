@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from helab.io_ops.admin import cache_admin
+from helab.io_ops.purge import cache_purge
 from helab.utils import cache_store
 from helab.utils.cache_store import CacheStore
 from test_txy_loading import data_folder, first, opened, run_load, v4_options
@@ -71,7 +72,7 @@ def test_a_purge_by_age_takes_its_kind_only_and_never_only_copies(tmp_path: Path
     if "txy" in kinds:
         assert estimate["txy_bytes"] == layer_bytes > 0
     events: list[Any] = []
-    cache_admin(options, "purge", events.append, what=what, cutoff=cutoff)
+    cache_purge(options, what, cutoff, events.append)
     [result] = [event for event in events if event["kind"] == "admin_result"]
     assert result["bytes"] == estimate["bytes"] > 0
     removed = {kind for event in events if event["kind"] == "removed" for kind in event["kinds"]}

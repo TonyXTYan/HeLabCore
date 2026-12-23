@@ -24,6 +24,7 @@ from helab.utils.settings_defaults import (
     LOAD_MODE_SETTING, LOG_KEEP_SETTING, REOPEN_PLOTS_SETTING, RETIRED, SETTLE_SECONDS_SETTING, SIMULTANEOUS_IO_SETTING,
     WORK_OFFLINE_SETTING, read_setting)
 from helab.utils.settings_store import app_settings
+from helab.utils.wheel_guard import guard_wheel
 from helab.views.DataRootsTab import DataRootsTab
 from helab.views.CacheTab import CacheTab, read_result_reuse
 from helab.views.ConverterTab import ConverterTab
@@ -256,6 +257,7 @@ class SettingsDialog(QDialog):
 
         self.load_settings()
         self._identify()
+        guard_wheel(self)
 
         # self.main_layout.setStretch(0, 1)
         # self.main_layout.setStretch(1, 0)
@@ -322,14 +324,14 @@ class SettingsDialog(QDialog):
             self.dir_temps_edit.setText(folder)
 
     def change_cache_folder(self, folder: str = "") -> None:
-        """Move the disk cache to an empty or new folder (``CacheMover``)."""
+        """Move the disk cache to an empty or new folder, or use the cache a folder already holds (``CacheMover``)."""
         if self.cache is None:
             return
         from helab.views.CacheMover import cache_mover
         mover = cache_mover(self.cache, self.settings)
         if mover.running:
             return
-        folder = folder or choose_folder(self, "Move the disk cache to an empty folder")
+        folder = folder or choose_folder(self, "Move the disk cache to an empty folder, or choose one that holds a HeLab cache")
         if not folder:
             return
         if self.mover is None:
