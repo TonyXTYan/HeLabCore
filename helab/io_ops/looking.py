@@ -15,8 +15,8 @@ import os
 import time
 from typing import Any, Iterable, Literal, Mapping, TYPE_CHECKING
 
-from helab.io_ops import helab_txy
-from helab.io_ops.infra import Emit, Heartbeat, _entry_stat, _isdir, _read_marker, _scandir
+from helab.io_ops import fingerprints, helab_txy
+from helab.io_ops.infra import Emit, Heartbeat, _entry_stat, _isdir, _read_marker, _scandir, _stat
 from helab.utils import file_kinds
 
 if TYPE_CHECKING:
@@ -26,6 +26,10 @@ if TYPE_CHECKING:
 Prints = dict[int, tuple[int, int]]  # shot → (size, mtime_ns)
 NOT_CONNECTED = "Its drive isn't connected"
 FRESH = 20.0  # Seconds.
+# How long after a look began a folder whose modification time hasn't changed since is still as it was seen (nothing added,
+# removed or renamed); after that, e.g. a long pause, it is listed again.
+CONFIRMS = 600.0
+INTERRUPTED = "HeLab was interrupted while it looked at the folders"
 OTHER_ROOT = "Its folder belongs to another data root now"
 
 
@@ -40,6 +44,7 @@ class Found:
     names: dict[tuple[str, int], str] = field(default_factory=dict)  # ("raw" or "matlab", shot) → its file's name.
     # HeLab's TXY of each shot, beside the raw files and in HeLab's own folders (any profile).
     helab: dict[int, set[tuple[int, int]]] = field(default_factory=dict)
+    modified_ns: int | None = None  # The folder's own modification time, just before it was listed (``_quick_mtime``).
 
     def source(self, layer: str, kind: str, shot: int, size: int, mtime_ns: int) -> tuple[int, int] | None:
         """The file a TXY layer's entry came from, as it is now; None when it isn't there."""
@@ -62,14 +67,17 @@ class Looker:
         self.beat = Heartbeat(send, "looking for the files")
         self.there: dict[str, frozenset[str]] = {}
         self.found: dict[str, Found] = {}
-        self._at: dict[str, tuple[float, float]] = {}
+        self._at: dict[str, tuple[float, float]] = {}  # When what a look saw was last known to hold (steady, wall).
+        self._began: dict[str, tuple[float, float]] = {}  # When the look began.
         self._roots: dict[str, bool] = {}
         self._options = {"cache_base": os.path.dirname(os.path.abspath(store.root)), "temps": temps}
 
     def look(self, key: str) -> Found:
         """List one folder (``root://<uuid>/…``), compare what is cached of it, and mark its layers by what is there;
         nothing is marked when that can't be told."""
-        listed_at = time.time()
+        # (Dated by its beginning: a pause or a slow share in the middle of it makes what it saw first old.)
+        began = time.monotonic(), time.time()
+        listed_at = began[1]
         if self.stale(key):
             self._roots.pop(key[7:].partition("/")[0], None)  # (Its drive may have gone since.)
         found = self._list(key)
@@ -78,20 +86,41 @@ class Looker:
         if found.state != "away":
             self._mark(key, found, listed_at)
         self.found[key] = found
-        self._at[key] = time.monotonic(), time.time()
+        self._at[key] = self._began[key] = began
         return found
 
     def fresh(self, key: str) -> Found:
-        """What the folder holds, looked at now unless it just was."""
-        return self.look(key) if self.stale(key) or key not in self.found else self.found[key]
+        """What the folder holds, looked at now unless it just was. Still ``stale`` afterwards only if every try was
+        interrupted: then nothing may go by it."""
+        for _ in range(3):
+            if key in self.found and (not self.stale(key) or self._unchanged(key)):
+                break
+            self.look(key)
+        return self.found[key]
 
     def stale(self, key: str) -> bool:
-        """Whether a folder was looked at too long ago to remove anything by it (both clocks: one may stand still while
-        the computer sleeps)."""
-        if key not in self._at:
+        """Whether a folder was looked at too long ago to remove anything by it."""
+        return key in self._at and _older(self._at[key], FRESH)
+
+    def until(self) -> tuple[float, float]:
+        """When the first of the looks goes stale (steady, wall)."""
+        steady, wall = (min(times) for times in zip(*self._at.values())) if self._at else (time.monotonic(), time.time())
+        return steady + FRESH, wall + FRESH
+
+    def _unchanged(self, key: str) -> bool:
+        """Whether a folder listed not long ago has had nothing added, removed or renamed since, by its modification time:
+        one stat, for a folder whose listing itself takes long."""
+        modified = self.found[key].modified_ns
+        if self.found[key].state != "there" or modified is None or _older(self._began[key], CONFIRMS):
             return False
-        steady, wall = self._at[key]
-        return time.monotonic() - steady > FRESH or abs(time.time() - wall) > FRESH
+        now = time.monotonic(), time.time()
+        try:
+            if _stat(self.store._source_path(key), "looking: folder").st_mtime_ns != modified:
+                return False
+        except OSError:
+            return False
+        self._at[key] = now
+        return not self.stale(key)
 
     def token(self, held: Held) -> str:
         """``Held.token`` of what a folder holds, with each file its last look didn't find as it was read."""
@@ -110,7 +139,13 @@ class Looker:
         if the folder above it is there."""
         self.beat(0)
         try:
-            return self._files(path)
+            for _ in range(3):
+                began = time.monotonic(), time.time()
+                found = self._files(path)
+                if not _older(began, FRESH) or found.modified_ns is not None and not _older(began, CONFIRMS) \
+                        and _stat(path, "looking: folder").st_mtime_ns == found.modified_ns:
+                    return found
+            return Found("away", INTERRUPTED)
         except (FileNotFoundError, NotADirectoryError):
             above = os.path.dirname(path)
             try:
@@ -146,7 +181,7 @@ class Looker:
         return found
 
     def _files(self, path: str) -> Found:
-        found = Found("there")
+        found = Found("there", modified_ns=fingerprints._quick_mtime(_stat(path, "looking: folder"), time.time()))
         with _scandir(path, "looking: listing") as directory:
             for entry in directory:
                 self.beat()
@@ -210,6 +245,12 @@ class Looker:
             except (OSError, ValueError):
                 self._roots[identifier] = False
         return self._roots[identifier]
+
+
+def _older(at: tuple[float, float], seconds: float) -> bool:
+    """Whether a moment (steady, wall) is longer ago than this, by either clock: one may stand still while the computer
+    sleeps."""
+    return time.monotonic() - at[0] > seconds or abs(time.time() - at[1]) > seconds
 
 
 def _unreadable(exc: Exception) -> str:
@@ -301,4 +342,4 @@ def totals(whys: Iterable[str]) -> tuple[int, int]:
     return gone, len(reasons) - gone
 
 
-__all__ = ["FRESH", "Found", "Looker", "dataset_files", "files", "run_of", "shown_path", "totals"]
+__all__ = ["FRESH", "INTERRUPTED", "Found", "Looker", "dataset_files", "files", "run_of", "shown_path", "totals"]

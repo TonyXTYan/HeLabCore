@@ -250,7 +250,11 @@ raw file is listed; the two priority modes share one view; whole rows in Make ro
       save since is another item, not vouched for. **Never go by `seen_at` here:** every load's listing sets it for files
       that are merely present (`txy_cache.mark_seen`). The look also marks layers seen or gone, as a listing does. A folder
       that is gone while its data root is there is `gone`; one whose root isn't, whose root's marker has another UUID, or
-      that can't be read is `away`, and marks and vouches for nothing. A look is good for `FRESH` (20 s).
+      that can't be read is `away`, and marks and vouches for nothing. A look is good for `FRESH` (20 s) from
+      its beginning, as a pause can come in the middle of a listing (the heartbeats check for one). `Looker.fresh` looks again,
+      or, up to `CONFIRMS` (10 min) after the look, makes do with one stat: a folder whose own modification time is as it was
+      has had nothing added, removed or renamed (a listing of thousands of files on a share takes longer than `FRESH`).
+      Whatever is still `stale` stays.
     - **The question:** any run not wholly vouched for, and nothing is removed: `clear_question` lists the runs
       (`events.UnfoundRun`: why, counts, shots, bytes, last seen, `key`, `token`) and what goes regardless.
       `FolderCache.clearAsked` → `ClearQuestions` (`helab/views/LastCopiesDialog.py`) → `answer_clear(owner, tokens or None)`;
@@ -260,14 +264,15 @@ raw file is listed; the two priority modes share one view; whole rows in Make ro
       files weren't found or had changed, so a tick holds for nothing cached since,
       nor once more of its files are gone. What went missing meanwhile stays, counted in `kept_gone`/`kept_away`
       (`FolderCache.clear_kept`).
-    - **The removal** is in batches (`clearing.Batches`), each looked at again if its look is old (a pause can last hours),
-      then one `CacheStore.remove_held` transaction that takes exactly the items named, bumping each folder's epochs. A run
+    - **The removal** is in batches (`clearing.Batches`), each looked at again if its look is old (a pause can last hours);
+      a tick counts only by the token of that last look. Then one `CacheStore.remove_held` transaction (`fresh`: the looks
+      still hold once it has the store's lock) takes exactly the items named, bumping each folder's epochs. A run
       goes whole or stays whole; a purge takes what was found of a run. `end_clear(kinds, scope)` ends a Clear (`Scope`:
       everything, a root, named folders, or those following Settings' policy): the epochs and generations each Clear bumped
       before, so a save already running can't bring anything back (waiting saves it kept are re-fenced), and the records of
       folders that keep no data.
     - **Make room and a lowered budget** look in the folders of their plan and plan again until it names none not looked at
-      (`Look` in `_free_space`: what wasn't vouched for is group 5); `room["runs"]` names them, and a plan whose runs the user
+      (`Look` in `_free_space`: what wasn't vouched for, or was too long ago (`until`), is group 5); `room["runs"]` names them, and a plan whose runs the user
       wasn't shown (`shown`: their tokens), or that changed, removes nothing and is asked again. `trim` without a plan takes
       nothing from a folder not looked at.
     - **Converted TXY** (`clear_converted_txy`): each of HeLab's folders goes whole once every shot's raw file is there as

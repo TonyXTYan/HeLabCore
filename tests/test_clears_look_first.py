@@ -17,7 +17,7 @@ from helab.convert.provenance import open_index
 from helab.io_ops.admin import cache_admin
 from helab.io_ops.clearing import CLEARS, cache_clear
 from helab.io_ops.convert import folder_for
-from helab.utils.cache_store import CacheStore, Look
+from helab.utils.cache_store import PURGE_KINDS, CacheStore, Look
 
 from test_folder_info_helper import provenance
 from test_only_copies import Archive, make_marker
@@ -328,6 +328,154 @@ def test_a_ticked_run_that_loses_more_files_during_a_pause_is_kept(tmp_path: Pat
     monkeypatch.setattr(Batches, "flush", paused)
     assert result(clear(archive, "clear_raw", answered=1, delete=[run["token"]]))["kept_gone"] == 1
     assert archive.held() == {"run": (1, 2)}
+
+
+class Clock:
+    """``looking``'s clocks, which a pause can put forward."""
+    ahead = 0.0
+
+    def time(self) -> float:
+        return time.time() + self.ahead
+
+    def monotonic(self) -> float:
+        return time.monotonic() + self.ahead
+
+
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
+    from helab.io_ops import looking
+    clock = Clock()
+    monkeypatch.setattr(looking, "time", clock)
+    return clock
+
+
+@pytest.mark.parametrize("minutes", [5, 60])
+@pytest.mark.parametrize("action", ["clear", "purge", "trim", "clear_converted_txy", "clear_legacy"])
+def test_a_run_archived_during_a_pause_in_the_middle_of_its_listing_is_kept(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clock: Clock, action: str, minutes: int) -> None:
+    """All its files were seen, then the listing was paused: what it saw is as old as the pause is long."""
+    from helab.io_ops import infra, looking
+    archive = Archive(tmp_path, "run")
+    older = {"directory": os.path.join(os.path.dirname(archive.options["directory"]), "store-v3")}
+    if action == "clear_legacy":
+        load_in(archive, older)
+    converted = convert(archive, "run") if action == "clear_converted_txy" else ""
+    seen: list[str] = []
+    stat = infra._entry_stat
+
+    def entry_stat(entry: Any, reason: str) -> os.stat_result:
+        seen.append(entry.name)
+        return stat(entry, reason)
+
+    def paused(send: Any) -> None:
+        if len(seen) == 4 and (archive.drive / "run").exists():
+            archive_away(archive, "run")
+            clock.ahead += minutes * 60
+    monkeypatch.setattr(looking, "_entry_stat", entry_stat)
+    monkeypatch.setattr(infra.Pause, "checkpoint", paused)
+    if action == "purge":
+        assert archive.purge("all")["kept_gone"] == 1
+    elif action == "trim":
+        clear(archive, "trim", budget=1, budget_set_at=time.time())
+    elif action == "clear_legacy":
+        [run] = question(clear(archive, action))["runs"]
+        assert run["why"] == "gone" and os.path.isdir(older["directory"])
+    else:
+        # (The question's look may be the one that was paused; the answer's own look finds out.)
+        events = clear(archive, action)
+        assert "clear_question" in kinds(events) or result(events)["kept_gone"] == 1
+    assert archive.held() == {"run": (1, 2)} and (not converted or txy_in(converted) == 2)
+
+
+def test_a_tick_doesnt_hold_for_files_gone_between_the_look_and_the_removal(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clock: Clock) -> None:
+    from helab.io_ops.clearing import Batches
+    archive = Archive(tmp_path, "run")
+    (archive.folders["run"] / "d1.txt").unlink()
+    [run] = question(clear(archive, "clear_raw"))["runs"]
+    take = Batches.take
+
+    def slow(batches: Batches, held: Any) -> None:
+        (archive.folders["run"] / "d2.txt").unlink(missing_ok=True)
+        clock.ahead += 3600  # (The computer slept.)
+        take(batches, held)
+    monkeypatch.setattr(Batches, "take", slow)
+    assert result(clear(archive, "clear_raw", answered=1, delete=[run["token"]]))["kept_gone"] == 1
+    assert archive.held() == {"run": (1, 2)}
+
+
+@pytest.mark.parametrize("action", ["clear", "purge", "trim", "trim plan"])
+def test_looking_again_at_one_folder_doesnt_make_do_with_an_old_look_at_another(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clock: Clock, action: str) -> None:
+    from helab.io_ops.looking import Looker
+    archive = Archive(tmp_path, "first", "second")
+    listed: list[str] = []
+    listing = Looker._list
+
+    def slow(looker: Looker, key: str) -> Any:
+        listed.append(key)
+        if len(listed) == 4:  # (Looking again at the second, once the first was: paused once more.)
+            archive_away(archive, "first")
+            clock.ahead += 3600
+        found = listing(looker, key)
+        if len(listed) == 2:
+            clock.ahead += 3600
+        return found
+    monkeypatch.setattr(Looker, "_list", slow)
+    if action == "purge":
+        archive.purge("all")
+    elif action == "clear":
+        clear(archive, "clear")
+    else:
+        plan = {"plan": ["everything"], "shown": []} if action == "trim plan" else {}
+        clear(archive, "trim", budget=1, budget_set_at=time.time(), **plan)
+    assert archive.held()["first"] == (1, 2)
+
+
+def test_a_clear_interrupted_at_every_look_removes_nothing(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clock: Clock) -> None:
+    from helab.io_ops.looking import Looker
+    archive = Archive(tmp_path, "run")
+    listing = Looker._list
+
+    def slow(looker: Looker, key: str) -> Any:
+        found = listing(looker, key)
+        clock.ahead += 3600
+        return found
+    monkeypatch.setattr(Looker, "_list", slow)
+    assert result(clear(archive, "clear"))["kept_away"] == 1
+    with pytest.raises(ValueError, match="interrupted"):
+        clear(archive, "trim", budget=1, budget_set_at=time.time())
+    assert archive.held() == {"run": (1, 2)}
+
+
+def test_a_folder_that_takes_long_to_list_can_still_be_cleared(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clock: Clock) -> None:
+    """Thousands of files on a slow share: its modification time says nothing was added or removed since."""
+    from helab.io_ops.looking import Looker
+    archive = Archive(tmp_path, "run", "other")
+    listing = Looker._list
+
+    def slow(looker: Looker, key: str) -> Any:
+        found = listing(looker, key)
+        clock.ahead += 90
+        return found
+    monkeypatch.setattr(Looker, "_list", slow)
+    assert result(clear(archive, "clear"))["kept_away"] == 0 and archive.held() == {"run": (0, 0), "other": (0, 0)}
+
+
+def test_a_look_that_is_too_old_once_the_store_is_free_removes_nothing(tmp_path: Path) -> None:
+    archive = Archive(tmp_path, "run")
+    with opened(archive.options, archive.drive) as store:
+        [key] = store.cached_folders(PURGE_KINDS)
+        held = store.held(key, PURGE_KINDS)
+        assert held is not None
+        there = [item.id for item in held.items]
+        store.remove_held([(held, True)], fresh=lambda key: False)
+        assert store.trim(1, look=Look([key], there, (time.monotonic() - 1, time.time() + 60))) is not None
+        assert store.held(key, PURGE_KINDS) == held
+        store.remove_held([(held, True)], fresh=lambda key: True)
+        assert store.held(key, PURGE_KINDS) is None
 
 
 def test_a_run_left_unticked_stays_even_if_its_drive_came_back(tmp_path: Path) -> None:
