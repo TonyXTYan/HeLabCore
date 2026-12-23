@@ -292,9 +292,24 @@ def test_the_mover_checks_confirms_holds_moves_and_switches_in_place(
         assert cleanup.payload["move"]["id"] == run.mover.move_id
         assert run.mover.running and run.mover.lock is not None and run.finished == []
         assert not run.mover.change(run.target, run.parent)
-        run.send(cleanup, {"kind": "move_cleaned", "left": [run.source]})
+        run.send(cleanup, {"kind": "move_cleaned", "left": [run.source], "kept": ""})
         assert run.reports[-1][0] == "Old cache folder not fully deleted" and run.reports[-1][2] == [run.source]
         assert run.mover.lock is None and not run.mover.running and run.finished == [True]
+    finally:
+        run.close()
+
+
+def test_an_old_folder_with_files_of_another_kind_is_named(
+    qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    run = Run(qtbot, monkeypatch, tmp_path)
+    try:
+        run.mover.source, run.mover.target, run.mover.running = run.source, run.target, True
+        run.mover._submit("cleanup")
+        run.send(run.request("cleanup"), {"kind": "move_cleaned", "left": [], "kept": "A file in the old folder was kept."})
+        title, text, folders = run.reports[-1]
+        assert title == "Old cache folder kept" and text.endswith("A file in the old folder was kept.")
+        assert folders == [run.source] and not run.mover.running
     finally:
         run.close()
 

@@ -37,6 +37,8 @@ DAMAGED_RAW = "damaged_raw"  # a raw file Live's auto-convert found damaged (Q18
 READ_STOPPED_RAW = "read_stopped_raw"  # a raw file whose read stopped early in Live's auto-convert (Q48.2), once per file
 RAW_OVERWRITTEN = "raw_overwritten"  # a raw file overwritten in place since store-v4 cached it (Q28.6), once per shot
 RAW_KEPT = "raw_kept"  # Settings set TXY only but couldn't offer to remove the cached raw pulses (S4~1, S4R-1)
+COPY_DONE = "copy_done"  # a folder copy finished, every file read back and checked (FolderCopies)
+COPY_STOPPED = "copy_stopped"  # a folder copy stopped, or a finished one no longer matches (FolderCopies)
 SEEN_LIMIT = 4096
 HISTORY_LIMIT = 256
 

@@ -66,7 +66,7 @@ import secrets
 import sqlite3
 import time
 import urllib.parse
-from typing import Any, Callable, Iterable, Literal, TypeVar, overload
+from typing import Any, Callable, Iterable, Literal, Mapping, TypeVar, overload
 
 from helab.utils.sqlite_read import connect_read_only
 
@@ -390,6 +390,36 @@ class TxyIndex:
         self._write([*statements, self._bytes(folder),
                      ("DELETE FROM folders WHERE folder = ?1 AND NOT EXISTS (SELECT 1 FROM shots WHERE folder = ?1)",
                       (folder,))])
+
+    def move_folder(self, folder: str, to: str, key: str, source: str, raw_times: Mapping[tuple[int, int], int],
+                    rename: Callable[[], None], undo: Callable[[], None]) -> bool:
+        """``folder`` and its shots' records as ``to``, for the source folder ``key`` at ``source`` whose raw files are the
+        same ones ((shot, time then) → time now, in ns): ``rename``, which renames the folder itself, is called under the write lock, so both
+        change or neither. False when ``to`` has records already."""
+        renamed = False
+        self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            # (Under the write lock: a conversion of another process may have recorded shots there just before it.)
+            if self.conn.execute("SELECT 1 FROM shots WHERE folder = ?", (to,)).fetchone():
+                self.conn.execute("ROLLBACK")
+                return False
+            self.conn.execute("DELETE FROM folders WHERE folder = ?", (to,))
+            self.conn.execute("UPDATE folders SET folder = ?, key = ?, source = ? WHERE folder = ?",
+                              (to, key, source, folder))
+            self.conn.execute("UPDATE shots SET folder = ? WHERE folder = ?", (to, folder))
+            self.conn.executemany("UPDATE shots SET raw_mtime_ns = ? WHERE folder = ? AND shot = ? AND raw_mtime_ns = ?",
+                                  [(now, to, shot, then) for (shot, then), now in raw_times.items() if now != then])
+            rename()
+            renamed = True
+            self.conn.execute("COMMIT")
+        except BaseException:
+            if self.conn.in_transaction:
+                with contextlib.suppress(sqlite3.Error):
+                    self.conn.execute("ROLLBACK")
+            if renamed:
+                undo()
+            raise
+        return True
 
     def set_fence(self, now: float) -> str:
         """A Clear's first step: a new token (making the table in an index without it), so every

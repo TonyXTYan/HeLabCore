@@ -20,6 +20,7 @@ from helab.io_ops.loading import load, read_cached
 from helab.io_ops.save_held import save_held
 from helab.io_ops import stores
 from helab.utils.cache_store import CacheStore
+from clearing_helpers import purge_all
 
 
 def data_folder(tmp_path: Path, shots: range = range(1, 3)) -> Path:
@@ -500,7 +501,7 @@ def test_helabs_txy_doesnt_make_a_gone_matlab_txys_layer_recoverable(tmp_path: P
         layers = store.txy_layers(str(source)).value or {}
         assert layers["matlab"].gone_at is not None  # (Shot 1's MATLAB TXY is gone: the only copy.)
         assert layers["helab:" + MATLAB_2019.content_hash()].gone_at is None  # (Its raw files are there.)
-        removal = store.purge_cached(time.time() + 3600, ("txy",))
+        removal = purge_all(store, time.time() + 3600, ("txy",))
         left = store.txy_layers(str(source)).value or {}
         assert "matlab" in left and (str(source), "matlab") not in removal.txy_seen  # (The only copy stays.)
 

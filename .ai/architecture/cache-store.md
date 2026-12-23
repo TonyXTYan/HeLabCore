@@ -8,7 +8,7 @@ update it in the same commit as the code. Feature plans are in `roadmaps/`. Note
 
 ## Caching
 
-**Caching:** The disk cache is store-v4 (`DIR_CACHES/store-v4`, the default from v0.0.8; section "store-v4 (caching v2; on by default from v0.0.8)" below). This section describes the older store-v3 layout, `DIR_CACHES/store-v3` (`helab/utils/cache_store.py`, `CacheStore`), read only today except under the hidden `store_v4=false` fallback: SQLite records in `records.sqlite` (WAL, JSON text) and one Blosc-compressed dataset file per folder in `datasets/` (caching v2's `store-v4`, Q19.4, [`roadmaps/caching-v2.md`](../../roadmaps/caching-v2.md), is on from v0.0.8 (the switch-on landed `92f9d1a`; `store_v4=false` falls back here for one release): [below](#store-v4-caching-v2-behind-the-switch); the rest of this file, outside that section, describes store-v3, which `store_v4=false` still uses, and what both stores share; store-v4's own tables, layers and Settings › Cache rows are in that section). **Only helpers, `helab convert` (a headless process without the GUI) and, read only, `helab cache` open it**; the GUI sends `store_options()` (`helab/utils/folder_cache.py`) with each request and never opens the store, at startup or in Settings. Reads answer found / missing / error, and an error is never "nothing saved". Every write checks a save guard taken when its job started (per-kind generations, the folder's epoch, and for datasets a `job_seq`), so a save that was already running can't bring back removed data or overwrite newer data; a save whose guard names a folder re-keyed since (a nested root found) is `SaveRejected("cleared", REKEYED)` and its file retired at once, like any other rejected save (cache-5). Replaced dataset files are retired, never deleted at once; a `cache_admin sweep` helper on the local lane deletes them later (it also expires pending saves and results held over an hour, and deletes store files no row names once they are over an hour old, `_sweep_orphans`: in store-v4 the same rule covers `raw/`'s layer files, no new removal) (at startup, then by the deadline each helper reports, via one `FolderCache` timer), and at startup also deletes the old diskcache folders (`data_ram_cache`, `status_cache`, `os_file_system_cache`). **Apart from the housekeeping AGENTS.md lists, nothing is removed without the user asking.** Maintenance goes through `FolderCache.cache_admin(action, …)` (the actions are `ADMIN_ACTIONS` in `helab/io_ops/admin.py`; `clear_prefs` is Settings → Cache's Clear folder preferences; results on `cacheAdminResult`). Every removal sends `removed` (kinds, paths); `FolderCache.removed()` resets exactly those flags and saved results in memory, and ignores results read before the removal.
+**Caching:** The disk cache is store-v4 (`DIR_CACHES/store-v4`, the default from v0.0.8; section "store-v4 (caching v2; on by default from v0.0.8)" below). This section describes the older store-v3 layout, `DIR_CACHES/store-v3` (`helab/utils/cache_store.py`, `CacheStore`), read only today except under the hidden `store_v4=false` fallback: SQLite records in `records.sqlite` (WAL, JSON text) and one Blosc-compressed dataset file per folder in `datasets/` (caching v2's `store-v4`, Q19.4, [`roadmaps/caching-v2.md`](../../roadmaps/caching-v2.md), is on from v0.0.8 (the switch-on landed `92f9d1a`; `store_v4=false` falls back here for one release): [below](#store-v4-caching-v2-behind-the-switch); the rest of this file, outside that section, describes store-v3, which `store_v4=false` still uses, and what both stores share; store-v4's own tables, layers and Settings › Cache rows are in that section). **Only helpers, `helab convert` (a headless process without the GUI) and, read only, `helab cache` open it**; the GUI sends `store_options()` (`helab/utils/folder_cache.py`) with each request and never opens the store, at startup or in Settings. Reads answer found / missing / error, and an error is never "nothing saved". Every write checks a save guard taken when its job started (per-kind generations, the folder's epoch, and for datasets a `job_seq`), so a save that was already running can't bring back removed data or overwrite newer data; a save whose guard names a folder re-keyed since (a nested root found) is `SaveRejected("cleared", REKEYED)` and its file retired at once, like any other rejected save (cache-5). Replaced dataset files are retired, never deleted at once; a `cache_admin sweep` helper on the local lane deletes them later (it also expires pending saves and results held over an hour, and deletes what unfinished saves left once over an hour old, `_sweep_orphans`: `tmp-` files and files still with their `unsaved-` mark, which `_publish` puts beside a file as it gets its final name and `transaction` removes just before the commit that names it (`_unmark`; after it, a kill could leave a saved file marked); any other file no row names is kept and counted as `orphans`, since its row may be what was lost) (at startup, then by the deadline each helper reports, via one `FolderCache` timer), and at startup also deletes the old diskcache folders (`data_ram_cache`, `status_cache`, `os_file_system_cache`). **Apart from the housekeeping AGENTS.md lists, nothing is removed without the user asking.** Maintenance goes through `FolderCache.cache_admin(action, …)` (the actions are `ADMIN_ACTIONS` in `helab/io_ops/admin.py`; `clear_prefs` is Settings → Cache's Clear folder preferences; results on `cacheAdminResult`). Every removal sends `removed` (kinds, paths); `FolderCache.removed()` resets exactly those flags and saved results in memory, and ignores results read before the removal.
 
 ## Disk budget and pending saves
 
@@ -100,18 +100,16 @@ removes it. The store-v3 question is asked only when an older HeLab's store-v3 i
   `raw:<key>`, the root's epoch, the folder's `job_seq`), `save_raw_batch` (one transaction and fit check per
   batch; a later job's version replaces, changes in place named in `overwritten` for Q28.6; over the budget
   nothing is saved and nothing waits, Q42.1), `mark_raw_seen` (`gone_at` marks an only copy, by when its
-  evidence was taken), `read_raw`, `remove_raw`; raw bytes count in the usage; `inventory()` adds `raw` and
+  evidence was taken), `read_raw`; raw bytes count in the usage; `inventory()` adds `raw` and
   `older_stores` (Q28.5). Make room's order: other folders' datasets, then raw layers whose files were seen,
-  then only copies, named (D8). A root's Clear takes its raw layers; Don't cache with "remove cached data"
-  takes the folder's seen raw layers and keeps only copies (Q42.4); the admin's `clear_raw`, `removed` kind
-  `raw`; Settings › Cache's Clear all takes `raw` too. With TXY layers, Make room has five groups ([TXY
+  then only copies, named (D8). Clears: [every Clear looks first](#txy-layers-stage-2) (`removed` kind `raw`). With TXY layers, Make room has five groups ([TXY
 layers](#txy-layers-stage-2) below).
 - **Filling them** (`raw_fill`, `helab/io_ops/raw_fill.py`; checkpoint 3): a background-lane operation after a
   valid `cache_saved` (Load, auto-load, presets' and reopened plots' loads, Live's saves), one per folder
   ([io-and-browsing](io-and-browsing.md)); never for listings or scans, a Don't cache folder, a folder
   without a data root, or in store-v3. Batches of at most 50 shots or 64 MB of raw text (`BATCH_SHOTS`,
-  `BATCH_BYTES`), each `.hlb` published just before its batch's save (an unsaved file is an orphan the sweep
-  deletes); each entry's `read_at` (when the file was read) is the evidence C2-10's ordering uses. It yields
+  `BATCH_BYTES`), each `.hlb` published just before its batch's save (the sweep deletes a file whose
+  save never finished); each entry's `read_at` (when the file was read) is the evidence C2-10's ordering uses. It yields
   after about 30 s of work (`more`) and is queued again at the back. Over the budget it saves nothing and
   asks nothing (Q42.1). A raw file that is blank or doesn't end with a newline waits, as in the converter
   (`raw.not_done`'s checks that need no profile; C3-2; the trigger check runs when a load converts from the
@@ -151,7 +149,7 @@ folders seed when used (Q50.16).
   `leftover_bytes`) and shown in the Older cache row; only the next asked Clear removes it, never
   housekeeping (C3-4).
 - **Make room under v4** names what it would remove: raw pulses ("raw pulses of N folders") and only copies
-  ("only copy: their raw files are gone from …"), and while store-v3 counts in the budget it also offers
+  ("may be the only copy: it didn't find their raw files for …"), and while store-v3 counts in the budget it also offers
   "Clear old stores…"; `room_paths` is exactly what it named (`room_items`). `trim` (a lowered budget) follows
   the same planner (A42.2, below).
 - **Reading `.hlb` outside HeLab:** `helab.utils.hlb.read(path)`, `raw_layer.columns(layer, bin_time=25e-12)`
@@ -172,7 +170,18 @@ folders seed when used (Q50.16).
 - **Cache moves with two stores:** `cache_move` verifies every store folder present (`store_ids_at`, the record's
   `store_ids` beside `store_id`), the live layout (sent by `CacheMover` as `layout`) is the primary
   (`primary`), `checkpoint` writes the primary only, and a v3 beside a v4 is read through `LegacyStore`. Older
-  records recover as before.
+  records recover too.
+- **What a cache move deletes** (`cache_move._delete_old`, `_lost`; the module's docstring): the old folder has its own
+  marker, `.helab-move-from-<id>` (never copied; the copy's is `.helab-move-<id>`), since its path can name another folder
+  or disk by the time a recovery runs, or the new cache itself. `cache-move.files.json` beside the record lists what
+  was copied (size, mtime, SHA-256): each copied file is flushed and read back before `verified`, and a file is deleted
+  only while the original still matches the list, the databases last, never a tree. A recovery first verifies the store again and reads
+  every copied file whose original is still there; a file missing from the new store that its database doesn't name was
+  dropped since. In doubt nothing is deleted: the record is set aside (`cache-move.failed-<time>.json`) and the user
+  told. A record without a list (HeLab up to v0.0.13a1) moves on but deletes nothing. An unchecked copy is deleted only while the old
+  folder has its marker and holds all the copy does. Once the setting named the new folder it stays the cache while its
+  disk is away (it may hold newer saves); an old folder already partly deleted is never the cache again
+  (`tests/test_cache_move_old_folder.py`). The cleanup in the same session trusts the check just made.
 
 ### TXY layers (stage 2)
 
@@ -236,45 +245,118 @@ raw file is listed; the two priority modes share one view; whole rows in Make ro
   rows; (2) HeLab layers whose entries are raw-keyed with their raw rows held; (3) `matlab` and TXY-keyed
   layers whose files were seen; (4) raw layers seen; (5) only copies, named. Items: the path for a dataset,
   `txy:`, `txy-seen:`, `raw:`, `raw-only:`, `txy-only:<layer>:<path>` (`cache_store.room_items`, which the
-  dialog uses too). **`trim`** stops before group 5 unless given the plan the user was shown: `trim_plan`
+  dialog uses too; `data-only:` a dataset whose files weren't found). **`trim`** stops before group 5 unless given the plan the user was shown: `trim_plan`
   (the admin's `trim` with `plan_only`) gives it, and `trim(…, expected)` removes exactly those items or
   nothing (S2-1); `trim_estimate` is store-v3's.
-- **Clear:** `remove_txy` (admin `clear_txy`, `removed` kind `txy` with `layers` and `bytes`) joins Clear all,
-  `clear_root` and Don't cache's "remove cached data" (only copies kept, C2-9). A folder's Clear data cache
-  (`invalidate`, `clear_folder_data`) takes its layers, views and seen raw layers, only copies kept (S3-1).
+- **Every Clear looks first** (Tony, 2026-12-23): `gone_at` is set only by a listing, so a run folder archived or deleted
+  whole keeps no mark, and its cached layers may be the only copy. So nothing that removes cached data runs in the local
+  lane any more. `FolderCache.cache_admin` sends such actions (`looks_first`: `clear` of cached kinds, `clear_raw`,
+  `clear_txy`, `clear_root`, `clear_folder`, `clear_converted_txy`, `clear_legacy`, `trim`, `adopt` with Make room) as the
+  operation `cache_clear` (`helab/io_ops/clearing.py`; background lane, pausable, refused by Work Offline:
+  `FolderCache.clear_refused`), as is a folder's Clear loaded data cache (`invalidate`). `cache_admin` itself refuses them.
+    - **The look** (`helab/io_ops/looking.py`, `Looker`; the purges use it too) lists a folder once and compares each thing
+      cached of it (`CacheStore.held` → `HeldItem`: a raw layer row, a TXY layer, a dataset, a save waiting for an answer)
+      with the files it was read from. `Looker.there` holds the `id`s of the items whose files are all there with the same
+      size and time; an `id` names exactly the saved data (the raw or dataset file, or a hash of the layer's entries), so a
+      save since is another item, not vouched for. **Never go by `seen_at` here:** every load's listing sets it for files
+      that are merely present (`txy_cache.mark_seen`). The look also marks layers seen or gone, as a listing does. A folder
+      that is gone while its data root is there is `gone`; one whose root isn't, whose root's marker has another UUID, or
+      that can't be read is `away`, and marks and vouches for nothing. A look is good for `FRESH` (20 s) from
+      its beginning, as a pause can come in the middle of a listing (the heartbeats check for one). `Looker.fresh` looks again,
+      or, up to `CONFIRMS` (10 min) after the look, makes do with one stat: a folder whose own modification time is as it was
+      has had nothing added, removed or renamed (a listing of thousands of files on a share takes longer than `FRESH`).
+      Whatever is still `stale` stays.
+    - **The question:** any run not wholly vouched for, and nothing is removed: `clear_question` lists the runs
+      (`events.UnfoundRun`: why, counts, shots, bytes, last seen, `key`, `token`) and what goes regardless.
+      `FolderCache.clearAsked` → `ClearQuestions` (`helab/views/LastCopiesDialog.py`) → `answer_clear(owner, tokens or None)`;
+      for who asked for the Clear it is one job, `cacheAdminDone` coming once, `CLEAR_DECLINED` on a no (or with nobody to
+      ask). The second pass gets `delete` (tokens ticked) and `keep` (keys listed, not ticked: left alone even if their files
+      are back). A `token` (`Looker.token`) is a hash of the run's items and, for each, which of its
+      files weren't found or had changed, so a tick holds for nothing cached since,
+      nor once more of its files are gone. What went missing meanwhile stays, counted in `kept_gone`/`kept_away`
+      (`FolderCache.clear_kept`).
+    - **The removal** is in batches (`clearing.Batches`), each looked at again if its look is old (a pause can last hours);
+      a tick counts only by the token of that last look. Then one `CacheStore.remove_held` transaction (`fresh`: the looks
+      still hold once it has the store's lock) takes exactly the items named, bumping each folder's epochs. A run
+      goes whole or stays whole; a purge takes what was found of a run. `end_clear(kinds, scope)` ends a Clear (`Scope`:
+      everything, a root, named folders, or those following Settings' policy): the epochs and generations each Clear bumped
+      before, so a save already running can't bring anything back (waiting saves it kept are re-fenced), and the records of
+      folders that keep no data.
+    - **Make room and a lowered budget** look in the folders of their plan and plan again until it names none not looked at
+      (`Look` in `_free_space`: what wasn't vouched for, or was too long ago (`until`), is group 5); `room["runs"]` names them, and a plan whose runs the user
+      wasn't shown (`shown`: their tokens), or that changed, removes nothing and is asked again. `trim` without a plan takes
+      nothing from a folder not looked at.
+    - **Converted TXY** (`clear_converted_txy`): each of HeLab's folders goes whole once every shot's raw file is there as
+      its record says, else (a shot without a record too) it is a run of the question. **store-v3** (`clear_legacy`): all or nothing, asked with its runs.
+    - **Don't cache** with "remove cached data" saves the flag, then runs `clear_folder` with `chosen_at` (that choice's
+      `set_at`): nothing goes once the folder's saved flags are another choice, checked in each removal's transaction.
   **The purge by age** is per kind (A47.4, `5cbf1d4`, landed `1d91897`; Q47.1, Q50.12, Q50.13; the
-  purge note (`sessions/2026-10-31-claude-caching-v2/design-purge.md`)): `purge_cached(cutoff, kinds)` over
-  `PURGE_KINDS` (`datasets`, `txy`: TXY layers with their segments and their folders' views, `raw`: raw layers),
-  in one transaction with the same epochs and generations, taking only layers with `last_used < cutoff AND
-  gone_at IS NULL AND seen_at >= seen_since`, so only copies stay; `purge_datasets` takes datasets only; `purge_estimate(…, kinds=)` uses
-  the same comparison (C2S2-2's per-part counts). The helper's `purge` takes `what` from `PURGES` (`datasets`,
+  purge note (`sessions/2026-10-31-claude-caching-v2/design-purge.md`)): over
+  `PURGE_KINDS` (`datasets`, `txy`: TXY layers with their segments, `raw`: raw layers), `held(key, kinds, cutoff)` names what
+  was last used before the cutoff and isn't marked gone, and `remove_held(…, cutoff)` takes what of it the look found, so
+  only copies stay; `purge_estimate(…, kinds=)` uses the same comparison (C2S2-2's per-part counts). The helper's `purge` takes `what` from `PURGES` (`datasets`,
   `txy`, `raw`, `records`, `results`, `all`); `all` takes every cached kind the store has, folder records (scan
   failures only when asked) and cached analysis, sending each purge's `removed` events; the result's `bytes`
   counts layers too, and an empty removal sends no event.
-  **It looks first**: `gone_at` is set only by a listing, so a run folder archived whole kept no mark and lost its only
-  copy. For `txy`, `raw` and `all` the app therefore asks for the operation `cache_purge` (`helab/io_ops/purge.py`,
-  `FolderCache.purge`; a background source job, refused by Work Offline), which lists each folder the purge would
-  touch (`old_layer_folders`; its data root checked by the marker), marks its layers seen or gone, and then removes
-  only layers seen since it started; folders it can't look at keep theirs, unmarked (`kept_away`, `kept_gone`).
-  `cache_admin purge` (local lane, no source I/O) gives `purge_cached` no `seen_since`, so it takes no layer. A root's
-  Clear and Clear all still go by the marks: they name the only copies known (`root_usage`'s `only_copy_folders` and
-  `only_copy_shots`; its `bytes` count layers too). store-v3 has only `datasets`. The inventory's `txy` (shots, folders, bytes, tags,
+  **It looks first** too, and never asks: for `datasets`, `txy`, `raw` and `all` the app asks for the operation
+  `cache_purge` (`helab/io_ops/purge.py`, `FolderCache.purge`; a background source job, refused by Work Offline), which
+  looks in each folder the purge would touch (`old_folders`) and removes only what it found there; the rest
+  stays (`kept_away`, `kept_gone`). `cache_admin purge` (local lane, no source I/O) takes no cached data, only records and
+  results. A Clear's first question names the only copies known by their marks
+  (`root_usage`'s `only_copy_folders` and `only_copy_shots`; its `bytes` count layers too). store-v3 has only `datasets`. The
+  inventory's `txy` (shots, folders, bytes, tags,
   `only_copy_folders`) and `ages` (`txy`, `raw`) feed Settings › Cache.
+- **Pointing a moved run's cache at its new folder** (Tony, 2026-12-23): `helab/io_ops/repoint.py`, with no UI in it.
+  `repoint(store, old, new, send, *, only=None, original=False, temps="")` takes each run cached at or below `old` (a path, or a
+  `root://` key) to the same place below `new`, each by itself, and returns a `Repointed`: `runs`, a `RepointedRun` for each
+  (`moved`, or `refused` with a `reason` and, for `differs`, the files), and `settings`, the folders with nothing cached whose
+  flags and constants moved along (only without `only`, once the folder is gone and left no cached run: constants are
+  inherited, so a day's must not go while it holds other runs; `constants_above` names those a moved run lost). A tool that moves run folders calls it after its copy is verified, with
+  `original=True` if the old folder is still there. The app's operation is `cache_repoint` (background lane, pausable, refused
+  offline; `FolderCache.repoint` → `repointed`).
+    - **The match:** every file the cached data was read from must be in the new folder: the same size and time (then `SAMPLE`
+      raw and TXY files are read and compared all the same), else the whole file is read: raw against `raw_layers.sha256` (or
+      the conversion record's `raw_sha256`), TXY rows against the cached ones. One that can't be told is `unknown`: no match.
+      HeLab's own converted TXY count by the raw file their record names.
+    - **The move:** `CacheStore.repoint`, one transaction, only while both folders' cached data is what was compared
+      (`Held.token`). Raw layers, TXY layers with their views, the dataset, results and `SETTINGS_TABLES` change `path`; times
+      are set to the new files' (layer entries, fingerprints, `raw_times`, signatures). What `new` has stays, and shots only `old` has join its layers (`_merge_txy`, their segments
+      renumbered); of results the newer one. A setting set in both stays in
+      `new`, and `old`'s row is left if it differs (`settings_left`): the user's settings are never removed. `old`'s epochs are bumped, what moves gets a new `job_seq`,
+      so a job of `new` already running can't replace it. A layer joined from two TXY readers' data loses its views'
+      `txy_reader`, so the next load reads it again. Its records (summary, history,
+      listing) stay behind. Then HeLab's folder of converted TXY is renamed with its index rows (`TxyIndex.move_folder`).
+    - **Refused:** `differs`, `not_there`, `no_root`, `same`, `waiting` (a save or result waits for an answer), `occupied` (`new` has cached
+      data of other files), `original_there`, `no_cache` (`new` is set to Don't cache), `unsettled` (a file there is within the
+      settle time or dated in the future: nothing is read), `changed` (a save, or its files there, meanwhile), `failed` (its cached data can't be
+      read; the other runs go on), `nothing`.
+    - **UI:** `helab/views/RepointDialogs.py` (`Repointing`), from `LastCopiesDialog`'s button, a folder's right-click menu and
+      Settings › Cache › Find moved runs… (`cache_clear` action `look`: the question with nothing to clear). Runs moved while a
+      Clear's list is open are left alone by that Clear (`keep`: `moved`).
 - **Seeds** (Q45.4, Q45.5): a folder with no view yet reuses store-v4's own `datasets` row, else store-v3's
   under Keep (`LegacyStore.dataset_row`, `CacheStore.legacy_dataset`; never one store-v4 removed); the load's
   save then writes them into the layers. **A42.1:** a store-v3 result `result_find` returns is copied into
   v4 (`save_result(only_new=True)`, under the find's guard, within the budget, never over a newer one; the
   event carries v4's `result_id`).
+- **A store whose records are lost** (`helab/utils/store_aside.py`): `records.sqlite` missing or empty beside data files
+  (or a `-wal`), without HeLab's tables, or damaged by SQLite's own word (`SQLITE_CORRUPT`, `SQLITE_NOTADB`, then
+  `quick_check`). `CacheStore` renames the whole folder to `store-v4.kept-<date>-<time>-<4 hex>` before SQLite writes to it,
+  under `store.lock` in the app folder and after looking again, and begins a new store. Busy, unreachable or older-layout
+  stores stay where they are, as an error. If the rename fails (Windows: a file in it is open), nothing is begun over it. Every
+  opening shares `store.lock` until its first read (`in_place`), and a write checks that `records.sqlite` is still the file it
+  opened (`_check_in_place`). Damage in a table opening doesn't read stays an error of whatever reads it; nothing is deleted. The
+  sweep's and the inventory's `kept_stores` list them: a notice says each once (`kept_caches_told`), and Settings › Cache has
+  a row, with the store's own unnamed files (`lost_rows`). The records can't be rebuilt from the files: a raw layer's header has its file's name, size, mtime and SHA-256
+  and a TXY segment its shots, but neither names the run's folder.
 - **The sweep, `_live`, the inventory and cache moves** cover `txy/` (segments named by a row or a waiting
   part are kept; `cache_move` verifies `txy_segments`). **`rekey_subtree`** (a nested marker) moves raw
   layers per shot and a folder's TXY layers, segments, views and choices as one set (S2-0).
 - **TXY only's offer** (stage 4, S4-1, Q50.9; `1ad31a9`, review fixes `73f49cb`, `3085e53`, `eb38718`; landed
   `8071c04`): the admin's `folder_choice` with policy `txy` reports the folder's raw pulses
   (`CacheStore.folder_raw`: shots, bytes, only copies) as `folder_raw`, and the app asks before `clear_raw` for
-  that folder; Settings' TXY only asks for the folders following the setting (`clear_raw` with `following`,
-  `CacheStore.remove_raw_following`: their raw layers, each folder's `raw:` epoch bumped). The inventory's raw
-  summary counts `following` by `remove_raw_following`'s own condition (`_FOLLOWING`: no policy of its own), so
-  the question names exactly what a yes removes. A policy change alone removes nothing (Q50.10); what users see:
+  that folder; Settings' TXY only asks for the folders following the setting (`clear_raw` with `following`:
+  their raw layers, each folder's `raw:` epoch bumped). The inventory's raw summary counts `following` by the same
+  condition (no policy of its own), so the question names what a yes may remove. A policy change alone removes nothing (Q50.10); what users see:
   [app-runtime-and-ui](app-runtime-and-ui.md).
 - **A new store opened by several helpers at once** (found by the switch-on run; `c06f342`, `768ac40`; store-v3
   too): with store-v4 on, a first start opens the new store from several helpers together. `CacheStore._create`
@@ -299,7 +381,7 @@ raw file is listed; the two priority modes share one view; whole rows in Make ro
   layer's shots as `d_txy<N>.<ext>` (`t_s`, `x_m`, `y_m`); without `--layer`, the only layer, or a list of
   them. A segment `.hlb` exports as one file with a `shot` column. Format: [`docs/hlb-format.md`](../../docs/hlb-format.md).
 - **Folder info's read** (`CacheStore.folder_contents`, `helab/io_ops/folder_info.py`, admin `folder_info`; landed `03f801e`): one folder's rows in one read transaction (raw totals and only copies, layers with `layer_group`, views, seed, store-v4's own results, flags, choices, constants, history, summary, listing) and the converted-TXY indexes read only; event `folder_info` (bounded: no per-shot data, 200 results, 32 layers and views). Make room's per-layer rule is `cache_store.layer_group`, shared by `_txy_groups` ([app-runtime-and-ui](app-runtime-and-ui.md)).
-- **One folder's Clears** (Folder info, Q67.6 and Q64.6 (b)): `clear_raw paths=[path]` (`remove_raw(paths)`, the folder's `raw:` epoch), `clear_results paths=[path]` (`remove_results(paths)`, its results epoch) and `clear_converted_txy path=path` (`helab_txy.clear_converted_folder`: `clear_converted`'s rules for one of HeLab's folders, `_clear_folders`; the index's one fence token, so other folders' conversions into that base wait for their next check, A67.5). Each sends `removed` with the folder's path and trusts only verified volume hints. A converted TXY counts as an only copy when its shot's raw row has `gone_at` (`folder_contents`' raw `gone_shots`).
+- **One folder's Clears** (Folder info, Q67.6 and Q64.6 (b)): `clear_raw paths=[path]` (`cache_clear`, the folder's `raw:` epoch), `clear_results paths=[path]` (`remove_results(paths)`, its results epoch) and `clear_converted_txy path=path` (`helab_txy.clear_converted_folder`: `clear_converted`'s rules for one of HeLab's folders, `_clear_folders`; the index's one fence token, so other folders' conversions into that base wait for their next check, A67.5). Each sends `removed` with the folder's path and trusts only verified volume hints. A converted TXY counts as an only copy when its shot's raw row has `gone_at` (`folder_contents`' raw `gone_shots`).
 
 ### Convert on read (stage 3)
 

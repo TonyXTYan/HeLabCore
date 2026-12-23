@@ -33,7 +33,7 @@ import os
 import time
 from typing import Any, Mapping, Sequence
 
-from helab.io_ops import fingerprints, stores
+from helab.io_ops import archives, fingerprints, stores
 from helab.io_ops.events import RawFillDoneEvent
 from helab.io_ops.infra import Emit, Heartbeat, Pause, _entry_stat, _guard, _scandir, _trace, _traced_error, emit
 from helab.utils import file_kinds
@@ -80,8 +80,8 @@ def _read_settled(item: _Listed, beat: Heartbeat) -> bytes | None:
     """The raw file's bytes, or None when it changed since the listing (before or during the read)."""
     _guard(item.path)
     try:
-        with open(item.path, "rb") as stream:
-            before = os.fstat(stream.fileno())
+        with archives.SourceFile(item.path) as stream:
+            before = stream.stat()
             if (before.st_size, before.st_mtime_ns) != (item.size, item.mtime_ns):
                 _trace("read", item.path, "raw fill: raw", bytes=0, changed=True)
                 return None
@@ -89,7 +89,7 @@ def _read_settled(item: _Listed, beat: Heartbeat) -> bytes | None:
             while block := stream.read(READ_BLOCK):
                 blocks.append(block)
                 beat(0)
-            after = os.fstat(stream.fileno())
+            after = stream.stat()
     except OSError as exc:
         _traced_error("read", item.path, "raw fill: raw", exc)
         raise

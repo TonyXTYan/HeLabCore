@@ -40,7 +40,8 @@ HANDLERS = ("list_folder", "folder_icons", "scan", "save_scan_history", "save_su
             "save_held", "load", "read_cached", "cache_move_job", "cache_admin", "result_find", "result_save",
             "verify_known_roots",
             "verify_volumes", "trace_check", "create_root", "reassign_root", "remove_root", "save_marker_copy",
-            "saved_list_folder", "newest_root_folder", "convert_folder", "raw_fill", "cache_purge")
+            "saved_list_folder", "newest_root_folder", "convert_folder", "raw_fill", "cache_purge",
+            "cache_clear", "cache_repoint", "archive_check", "archive_copy", "zip_benchmark")
 
 
 @pytest.fixture(autouse=True)
@@ -109,6 +110,9 @@ LOAD = {"memory": [["d_1.txt", 10, 5]], "base_signature": "base", "signature": "
         "memory_origins": {"1": "helab:h"}}
 
 # The converter's request goes to its handler whole (``io_ops.convert.ConvertRequest``).
+BENCHMARK: dict[str, Any] = {"operation": "zip_benchmark", "path": PATH, "action": "run", "place": OTHER, "id": "0" * 32,
+                             "choices": ["store"], "sample_bytes": 1}
+COPY: dict[str, Any] = {"operation": "archive_copy", "path": PATH, "action": "run", "app_dir": FOLDER, "record": {}}
 CONVERT = {"operation": "convert", "path": PATH, "profile": {"name": "p"}, "temps": FOLDER, "cache": CACHE,
            "destination": "cache", "beside": True, "seen": [["d1.txt", 1, 2]], "workers": 3}
 
@@ -169,6 +173,10 @@ ROUTES: list[tuple[dict[str, Any], str, tuple[Any, ...], dict[str, Any]]] = [
     ({"operation": "cache_move", "move": {"to": OTHER}}, "cache_move_job", ({"to": OTHER},), {}),
     (CONVERT, "convert_folder", (PATH, CONVERT), {}),
     ({"operation": "raw_fill", "path": PATH, "cache": CACHE}, "raw_fill", (PATH, CACHE), {}),
+    ({"operation": "archive_check", "path": PATH, "target": OTHER, "compression": "store", "kinds": ["raw"]},
+     "archive_check", (PATH, OTHER), {"compression": "store", "kinds": ["raw"]}),
+    (COPY, "archive_copy", (COPY,), {}),
+    (BENCHMARK, "zip_benchmark", (BENCHMARK,), {}),
     # Work Offline's listing and start folder (cache-only browsing): the disk cache only.
     ({"operation": "saved_list", "path": PATH, "cache": CACHE, "verified_volumes": [["/v", "dev"]]},
      "saved_list_folder", (PATH,), {"cache_options": CACHE, "verified_volumes": [["/v", "dev"]]}),
@@ -186,7 +194,13 @@ ROUTES: list[tuple[dict[str, Any], str, tuple[Any, ...], dict[str, Any]]] = [
      "cache_admin", (CACHE, "purge"), {"days": 30, "kinds": ["x"]}),
     ({"operation": "cache_admin", "cache": CACHE, "action": "inventory"}, "cache_admin", (CACHE, "inventory"), {}),
     ({"operation": "cache_purge", "cache": CACHE, "what": "raw", "cutoff": 5}, "cache_purge", (CACHE, "raw", 5.0),
-     {"include_failures": False}),
+     {"include_failures": False, "temps": ""}),
+    ({"operation": "cache_clear", "cache": CACHE, "action": "clear_raw", "params": {"paths": [PATH]}, "temps": "/t"},
+     "cache_clear", (CACHE, "clear_raw"), {"paths": [PATH], "temps": "/t"}),
+    ({"operation": "cache_repoint", "cache": CACHE, "old": "root://u/run", "new": PATH, "only": None, "original": True,
+      "temps": "/t"}, "cache_repoint", (CACHE, "root://u/run", PATH), {"only": None, "original": True, "temps": "/t"}),
+    ({"operation": "invalidate", "path": PATH, "cache": CACHE}, "cache_clear", (CACHE, "clear_folder"),
+     {"path": PATH, "temps": ""}),
     ({"operation": "roots_verify", "cache": CACHE, "volume_ids": [["/v", "dev", "id"]]}, "verify_known_roots",
      (CACHE,), {"volume_ids": [["/v", "dev", "id"]]}),
     ({"operation": "volumes_verify", "cache": CACHE}, "verify_volumes", (CACHE,), {}),
@@ -217,47 +231,9 @@ def test_each_operation_reaches_its_handler_alone_with_the_requests_fields(
 
 
 def test_the_routing_table_covers_every_handler_and_named_operation() -> None:
-    routed = {route[0]["operation"] for route in ROUTES} | {"invalidate", "resolve", "drives"}
+    routed = {route[0]["operation"] for route in ROUTES} | {"resolve", "drives"}
     assert {route[1] for route in ROUTES} == set(HANDLERS)
     assert set(io_helper.CACHE_ONLY) | io_helper.SOURCE_OPERATIONS <= routed
-
-
-def test_invalidate_removes_the_folders_datasets_on_the_local_lane(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], calls: list[Call],
-) -> None:
-    opened: list[Call] = []
-
-    class Store:
-        def __enter__(self) -> Store:
-            return self
-
-        def __exit__(self, *_: object) -> None:
-            pass
-
-        def clear_folder_data(self, path: str) -> SimpleNamespace:  # (In store-v4 its layers too, S3-1.)
-            opened.append(("clear_folder_data", (path,), {}))
-            return SimpleNamespace(kinds=("datasets",), paths=[path], datasets=1, dataset_bytes=2048)
-
-        def next_deadline(self) -> float:
-            return 1234.5
-
-        def measure_usage(self) -> SimpleNamespace:
-            return SimpleNamespace(event=lambda: {"usage": 4096, "usage_seq": ["store", 3]})
-
-    def open_store(*args: Any, **kwargs: Any) -> Store:
-        opened.append(("open", args, kwargs))
-        return Store()
-
-    monkeypatch.setattr(stores, "_cache_store", open_store)
-    events = send(monkeypatch, capsys, {"operation": "invalidate", "path": PATH, "cache": CACHE})
-    assert opened == [("open", (CACHE["directory"], [PATH]), {"local_lane": True, "offline": False}),
-                      ("clear_folder_data", (PATH,), {})]
-    assert events == [
-        {"kind": "removed", "kinds": ["datasets"], "paths": [PATH], "datasets": 1, "bytes": 2048},
-        {"kind": "admin_result", "action": "invalidate", "next_deadline": 1234.5, "usage": 4096,
-         "usage_seq": ["store", 3]},
-        {"kind": "done"}]
-    assert not calls
 
 
 @pytest.mark.parametrize("operation", io_helper.CACHE_ONLY)

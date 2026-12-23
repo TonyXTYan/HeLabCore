@@ -371,7 +371,7 @@ def test_settings_data_roots_selects_the_folders_root(qtbot: QtBot, monkeypatch:
 
 
 def clears(service: IOService) -> list[IORequest]:
-    return [request for request in service.pending if request.operation == "cache_admin"
+    return [request for request in service.pending if request.operation in ("cache_admin", "cache_clear")
             and request.payload["action"] in ("clear_raw", "clear_results", "clear_converted_txy")]
 
 

@@ -17,6 +17,7 @@ import sys
 import time
 from typing import Any, Callable, Iterator, TYPE_CHECKING
 
+from helab.io_ops import archives
 from helab.io_ops.events import HelperEvent
 
 if TYPE_CHECKING:
@@ -181,13 +182,13 @@ def _traced_error(op: str, path: str, reason: str, exc: BaseException) -> None:
 
 
 def _stat(path: str, reason: str, *, follow_symlinks: bool = True) -> os.stat_result:
-    """``os.stat`` of a source path, traced."""
+    """``os.stat`` of a source path (or a file in an archive: ``io_ops.archives``), traced."""
     _guard(path)
     if TRACE is None:
-        return os.stat(path) if follow_symlinks else os.stat(path, follow_symlinks=False)
+        return archives.stat_path(path, follow_symlinks)
     op = "stat" if follow_symlinks else "lstat"
     try:
-        info = os.stat(path) if follow_symlinks else os.stat(path, follow_symlinks=False)
+        info = archives.stat_path(path, follow_symlinks)
     except OSError as exc:
         _traced_error(op, path, reason, exc)
         raise
@@ -199,9 +200,9 @@ def _lstat(path: str, reason: str) -> os.stat_result:
     """``os.lstat`` of a source path, traced."""
     _guard(path)
     if TRACE is None:
-        return os.lstat(path)
+        return archives.lstat_path(path)
     try:
-        info = os.lstat(path)
+        info = archives.lstat_path(path)
     except OSError as exc:
         _traced_error("lstat", path, reason, exc)
         raise
@@ -212,7 +213,7 @@ def _lstat(path: str, reason: str) -> os.stat_result:
 def _isdir(path: str, reason: str) -> bool:
     """``os.path.isdir`` of a source path (one stat), traced."""
     _guard(path)
-    found = os.path.isdir(path)
+    found = archives.is_dir(path)
     if TRACE is not None:
         _trace("stat", path, reason, isdir=found)
     return found
@@ -246,7 +247,7 @@ class _TracedListing:
         self.path, self.reason, self.count, self.dir_checks = path, reason, 0, 0
         self.started = time.monotonic()
         try:
-            self.directory = os.scandir(path)
+            self.directory = archives.scandir(path)
         except OSError as exc:
             _traced_error("scandir", path, reason, exc)
             raise
@@ -269,18 +270,21 @@ class _TracedListing:
 
 
 def _scandir(path: str, reason: str) -> contextlib.AbstractContextManager[Iterator[os.DirEntry[str]]]:
-    """``os.scandir`` of a source folder, traced."""
+    """``os.scandir`` of a source folder (or an archive, or a folder in one), traced."""
     _guard(path)
-    return os.scandir(path) if TRACE is None else _TracedListing(path, reason)
+    if TRACE is not None:
+        return _TracedListing(path, reason)
+    listing: contextlib.AbstractContextManager[Iterator[os.DirEntry[str]]] = archives.scandir(path)
+    return listing
 
 
 def _is_dir(entry: os.DirEntry[str]) -> bool:
-    """A listed entry's ``is_dir(follow_symlinks=False)``, counted on its listing's trace line. The
-    listing's file type answers it (macOS, Linux, Windows); a call only where the file system
-    doesn't report types."""
+    """Whether a listed entry opens as a folder: ``is_dir(follow_symlinks=False)``, or an archive's file by its
+    name (``.zip``). Counted on its listing's trace line. The listing's file type answers it (macOS, Linux,
+    Windows); a call only where the file system doesn't report types."""
     if TRACE is not None and _TracedListing.current is not None:
         _TracedListing.current.dir_checks += 1
-    return entry.is_dir(follow_symlinks=False)
+    return archives.entry_is_dir(entry)
 
 
 def _read_marker(folder: str, reason: str) -> Marker:
@@ -289,6 +293,8 @@ def _read_marker(folder: str, reason: str) -> Marker:
     ``marker_error`` (``after`` it), and a failed open is ``marker_open`` with its error."""
     from helab.utils import data_roots
     _guard(folder)
+    if archives.find(folder) is not None:  # (An archive is in a data root, never one: see HIDDEN there.)
+        raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), os.path.join(folder, data_roots.MARKER_NAME))
     if TRACE is None:
         return data_roots.read_marker(folder)
     path = os.path.join(folder, data_roots.MARKER_NAME)
@@ -313,7 +319,7 @@ def _read_txy_file(filename: str, reason: str) -> Any:
     age, it's read as it is, by Tony's decision; see ``SETTLE_SECONDS``.)"""
     _guard(filename)
     try:
-        with open(filename, "rb") as stream:
+        with archives.SourceFile(filename) as stream:
             raw = stream.read()
     except OSError as exc:
         _traced_error("read", filename, reason, exc)
