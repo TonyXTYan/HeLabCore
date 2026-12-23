@@ -24,7 +24,7 @@ JSON line, changing nothing else. Without it, the updater:
    Windows: each program's path, and the modules each Python loaded): **no file changes before**, and the same
    is checked again before the code moves and before the venv is swapped;
 4. checks every refusal again, records the previous state (``previous.json``), stashes if asked (never drops or
-   pops a stash), moves the code (``git checkout --detach <tag>`` or ``git merge --ff-only``), runs
+   pops a stash), moves the code (``git checkout --detach`` of the tag's checked commit, or ``git merge --ff-only``), runs
    ``git submodule update``, and only when ``requirements.lock`` or ``setup.py`` changed builds a new venv beside
    the old one (``uv venv --relocatable``), checks it imports HeLab, and swaps it in (the old one kept for
    Restore; a ``venv`` symlink stays a symlink). The swap's renames are one step: one that fails undoes those
@@ -36,8 +36,8 @@ JSON line, changing nothing else. Without it, the updater:
 **A pip install** (``install: pip``: ``helab`` installed into a venv from a known repo's tag, as the lab pack does)
 has no checkout: steps 1 to 3 and 5 are the same, and step 4 fetches the tag into a bare repo of its own in the
 updates folder (``source-<token>.git``), checks it is on the repo's ``main`` and is the commit the check found,
-builds a new venv beside the old one (``uv venv``, then ``uv pip install "helab @ git+https://github.com/<repo>@<tag>"``
-constrained by that tag's ``requirements.lock``, with the other packages the old venv had that HeLab didn't need),
+builds a new venv beside the old one (``uv venv``, then ``uv pip install "helab @ git+https://github.com/<repo>@<commit>"``
+constrained by that commit's ``requirements.lock``, with the other packages the old venv had that HeLab didn't need),
 checks the new venv holds that very commit and imports HeLab from itself, and swaps it in, the old one kept for
 Restore. Nothing outside the venv changes: the lab pack's ``requirements.txt`` pin stays as it is (what a new PC
 installs); this PC's venv records what it runs (``direct_url.json``).
@@ -1268,8 +1268,11 @@ def requirement_name(line: str) -> str:
 
 
 def build_pip_venv(job: Job, found: Plan, log: Log) -> Path:
-    """``<venv>.new`` with HeLab from the release tag (``pip_source``'s commit) and the old venv's other packages,
-    checked to hold that very commit and to import HeLab from itself. Its own leftover first goes."""
+    """``<venv>.new`` with HeLab from the release's checked commit (``found.target``) and the old venv's other
+    packages, checked to hold that very commit and to import HeLab from itself. Its own leftover first goes.
+
+    By the commit, never the tag's name, which uv would look up again: what is built is what ``fetch_pip`` checked. So
+    ``direct_url.json`` has the commit as what was asked for too; ``previous.json`` and the log name the tag."""
     real = venv_real(job)
     new = Path(str(real) + ".new")
     if new.exists():
@@ -1283,7 +1286,7 @@ def build_pip_venv(job: Job, found: Plan, log: Log) -> Path:
               for line in before.get("others") or [] if requirement_name(line) not in ("helab", *SEEDS)]
     requirements = job.updates / f"requirements-{job.token}.txt"
     constraints = job.updates / f"constraints-{job.token}.txt"
-    requirements.write_text("\n".join([f"helab @ git+{source_url(job)}@{job.tag}", *others]) + "\n", encoding="utf-8")
+    requirements.write_text("\n".join([f"helab @ git+{source_url(job)}@{found.target}", *others]) + "\n", encoding="utf-8")
     if lock.returncode == 0:
         constraints.write_text(lock.stdout, encoding="utf-8")
     try:
@@ -1536,10 +1539,11 @@ def move_code(job: Job, found: Plan, log: Log) -> None:
         else:
             git(job, "checkout", "--detach", found.target)
     elif job.mode == RELEASES:
-        git(job, "checkout", "--detach", f"refs/tags/{job.tag}")
+        git(job, "checkout", "--detach", found.target)  # (The commit ``plan`` checked, not the tag looked up again.)
     else:
         git(job, "merge", "--ff-only", found.target)
-    log(f"Checked out {out(job, 'rev-parse', 'HEAD')[:7]}")
+    log(f"Checked out {out(job, 'rev-parse', 'HEAD')[:7]}"
+        + (f" ({job.tag})" if job.action != RESTORE and job.mode == RELEASES else ""))
     submodules = git(job, "submodule", "update", check=False)
     if submodules.returncode != 0:
         log(f"Warning: git submodule update failed (not HeLab's code): {submodules.stderr.strip()[:300]}")

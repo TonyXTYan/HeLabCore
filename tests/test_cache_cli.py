@@ -179,7 +179,7 @@ def test_a_store_that_cant_be_opened_is_an_error_not_a_traceback(tmp_path: Path,
     source.mkdir(parents=True)
     store = tmp_path / "caches" / "store-v4"
     store.mkdir(parents=True)
-    (store / "records.sqlite").write_bytes(b"")
+    (store / "records.sqlite").write_bytes(b"x")
 
     def refused(*args: Any, **kwargs: Any) -> sqlite3.Connection:
         raise sqlite3.OperationalError("unable to open database file")

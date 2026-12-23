@@ -84,12 +84,12 @@ def test_other_errors_are_not_tried_again(
     assert len(calls) == 1 and sleeps == []
 
 
-def test_a_file_that_isnt_a_database_fails_at_once(tmp_path: Path, sleeps: list[float]) -> None:
-    root = tmp_path / "store"
+def test_a_file_that_isnt_a_database_is_set_aside_at_once(tmp_path: Path, sleeps: list[float]) -> None:
+    root = tmp_path / "store-v4"
     root.mkdir()
     (root / "records.sqlite").write_bytes(b"not a database" * 100)
-    with pytest.raises(StoreError, match="Disk cache could not be opened"):
-        CacheStore(str(root))
+    with CacheStore(str(root)) as store:
+        assert Path(store.set_aside, "records.sqlite").read_bytes() == b"not a database" * 100
     assert sleeps == []
 
 
