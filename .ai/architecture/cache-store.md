@@ -256,7 +256,8 @@ raw file is listed; the two priority modes share one view; whole rows in Make ro
       `FolderCache.clearAsked` → `ClearQuestions` (`helab/views/LastCopiesDialog.py`) → `answer_clear(owner, tokens or None)`;
       for who asked for the Clear it is one job, `cacheAdminDone` coming once, `CLEAR_DECLINED` on a no (or with nobody to
       ask). The second pass gets `delete` (tokens ticked) and `keep` (keys listed, not ticked: left alone even if their files
-      are back). A `token` is a hash of the run's items and which of them were found, so a tick holds for nothing cached since,
+      are back). A `token` (`Looker.token`) is a hash of the run's items and, for each, which of its
+      files weren't found or had changed, so a tick holds for nothing cached since,
       nor once more of its files are gone. What went missing meanwhile stays, counted in `kept_gone`/`kept_away`
       (`FolderCache.clear_kept`).
     - **The removal** is in batches (`clearing.Batches`), each looked at again if its look is old (a pause can last hours),
@@ -271,7 +272,8 @@ raw file is listed; the two priority modes share one view; whole rows in Make ro
       nothing from a folder not looked at.
     - **Converted TXY** (`clear_converted_txy`): each of HeLab's folders goes whole once every shot's raw file is there as
       its record says, else (a shot without a record too) it is a run of the question. **store-v3** (`clear_legacy`): all or nothing, asked with its runs.
-    - **Don't cache** with "remove cached data" saves the flag, then runs `clear_folder`.
+    - **Don't cache** with "remove cached data" saves the flag, then runs `clear_folder` with `chosen_at` (that choice's
+      `set_at`): nothing goes once the folder's saved flags are another choice, checked in each removal's transaction.
   **The purge by age** is per kind (A47.4, `5cbf1d4`, landed `1d91897`; Q47.1, Q50.12, Q50.13; the
   purge note (`sessions/2026-10-31-claude-caching-v2/design-purge.md`)): over
   `PURGE_KINDS` (`datasets`, `txy`: TXY layers with their segments, `raw`: raw layers), `held(key, kinds, cutoff)` names what

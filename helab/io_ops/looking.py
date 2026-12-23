@@ -13,7 +13,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import os
 import time
-from typing import Any, Collection, Iterable, Literal, Mapping, TYPE_CHECKING
+from typing import Any, Iterable, Literal, Mapping, TYPE_CHECKING
 
 from helab.io_ops import helab_txy
 from helab.io_ops.infra import Emit, Heartbeat, _entry_stat, _isdir, _read_marker, _scandir
@@ -92,6 +92,18 @@ class Looker:
             return False
         steady, wall = self._at[key]
         return time.monotonic() - steady > FRESH or abs(time.time() - wall) > FRESH
+
+    def token(self, held: Held) -> str:
+        """``Held.token`` of what a folder holds, with each file its last look didn't find as it was read."""
+        found = self.found.get(held.key) or Found("away")
+        if found.state == "away":
+            return held.token(dict.fromkeys((item.id for item in held.items), "not looked at"))
+        lost = {}
+        for item in held.items:
+            missing, changed = files(item, found)
+            if missing or changed or item.id not in self.there.get(held.key, ()):
+                lost[item.id] = f"missing {sorted(missing)} changed {sorted(changed)}"
+        return held.token(lost)
 
     def look_path(self, path: str) -> Found:
         """List a folder that has no data root (HeLab's converted TXY of it are found by its path): it is ``gone`` only
@@ -204,38 +216,41 @@ def _unreadable(exc: Exception) -> str:
     return f"HeLab couldn't read its folder ({getattr(exc, 'strerror', None) or exc})"
 
 
-def files(item: HeldItem, found: Found) -> tuple[int, int]:
-    """How many of the files one cached thing was read from aren't there, and how many are but changed."""
+def files(item: HeldItem, found: Found) -> tuple[list[int], list[int]]:
+    """The shots whose files one cached thing was read from aren't there, and those whose are but changed."""
     if item.dataset is not None:
         return dataset_files(item.dataset, found)
-    now = [(found.source(*source), (source.size, source.mtime_ns)) for source in item.sources]
-    return sum(print_ is None for print_, _ in now), sum(print_ not in (None, before) for print_, before in now)
+    now = [(source.shot, found.source(*source), (source.size, source.mtime_ns)) for source in item.sources]
+    return ([shot for shot, print_, _ in now if print_ is None],
+            [shot for shot, print_, before in now if print_ not in (None, before)])
 
 
-def dataset_files(row: Mapping[str, Any], found: Found) -> tuple[int, int]:
-    """How many of a cached dataset's files (its fingerprint's) aren't there, and how many are but changed. A shot read
+def dataset_files(row: Mapping[str, Any], found: Found) -> tuple[list[int], list[int]]:
+    """The shots whose files a cached dataset was read from (its fingerprint's) aren't there, and are but changed. A shot read
     from HeLab's TXY is there while that TXY is, or the raw file it was made from."""
     info = row.get("info")
     txy = info.get("txy") if isinstance(info, Mapping) else None
     origins = helab_txy.origins_from(txy.get("origins") if isinstance(txy, Mapping) else None)
     times = file_kinds.raw_times(row.get("raw_times"))
-    missing = changed = 0
+    missing: list[int] = []
+    changed: list[int] = []
     for shot, size, mtime_ns, *_ in row["fingerprint"]:
         shot, print_ = int(shot), (int(size), int(mtime_ns))
         if shot in origins:
             raw = found.raw.get(shot)
             if print_ in found.helab.get(shot, ()) or raw is not None and times.get(shot) == raw[1]:
                 continue
-            missing, changed = missing + (raw is None), changed + (raw is not None)
-        else:
-            now = found.matlab.get(shot)
-            missing, changed = missing + (now is None), changed + (now is not None and now != print_)
+            (missing if raw is None else changed).append(shot)
+        elif (now := found.matlab.get(shot)) != print_:
+            (missing if now is None else changed).append(shot)
     return missing, changed
 
 
-def run_of(store: CacheStore, key: str, found: Found, held: Held, there: Collection[str] = ()) -> UnfoundRun:
+def run_of(store: CacheStore, looker: Looker, held: Held) -> UnfoundRun:
     """One run of the list the user is shown (``events.UnfoundRun``): where it was, why HeLab can't tell its cached data is
-    still in its files, and what the cache holds of it. ``there``: what of it the look found the files of."""
+    still in its files, by its last look, and what the cache holds of it."""
+    key = held.key
+    found = looker.found.get(key) or Found("away", NOT_CONNECTED)
     counted: set[tuple[str, int]] = set()  # (A raw file read into several layers counts once.)
     shots: set[int] = set()
     missing = changed = 0
@@ -243,7 +258,7 @@ def run_of(store: CacheStore, key: str, found: Found, held: Held, there: Collect
         if item.dataset is not None:
             shots.update(int(entry[0]) for entry in item.dataset["fingerprint"])
             data = dataset_files(item.dataset, found)
-            missing, changed = missing + data[0], changed + data[1]
+            missing, changed = missing + len(data[0]), changed + len(data[1])
             continue
         for source in item.sources:
             if item.kind != "raw":
@@ -258,7 +273,7 @@ def run_of(store: CacheStore, key: str, found: Found, held: Held, there: Collect
         found.state if found.state != "there" else "missing" if missing else "changed")
     if why == "away":
         missing = changed = 0
-    return {"token": held.token(there), "key": key, "path": shown_path(store, key), "why": why, "detail": found.detail,
+    return {"token": looker.token(held), "key": key, "path": shown_path(store, key), "why": why, "detail": found.detail,
             "missing": missing, "changed": changed, "raw_shots": sum(item.kind == "raw" for item in held.items),
             "txy_shots": len(shots), "converted_shots": 0, "bytes": held.bytes, "seen_at": held.seen_at}
 
