@@ -94,6 +94,10 @@ Renames `Record.source` to `<name> (deletable)` (`deletable_suffix`), at the use
   back whole, and `copies_before_deletable` distinct places in all do (records with the same `content_id`, `Record.counts`, and a manifest with
   the same dates, since `content_id` leaves dates out); every file of the source is read again and hashed (`_original_unread`), with its size,
   date and change time the same before and after; the source is listed once more; the rename.
+- **One place, two paths** (a share mounted twice): `realpath` can't tell, so `_same_files` compares inode numbers and change times of up to 20
+  files, and after the rename a file of every counted copy is opened (`_opens`): one that went away was the original itself, and the rename is undone.
+- **Coarse dates:** a folder copy more than `DATE_CLOSE_NS` (0.1 s) off in any date (`Record.dates_coarse`: FAT32, HFS+) doesn't count; exFAT's
+  10 ms and NTFS's 0.1 µs do.
 - The source is hashed because a correction in place can keep a file's size and date: then only the source has it.
 - `Record.original` says where the original is now. The mark is the folder's, so `_note_original` writes it in the record of every copy of that
   source, whatever its step, and `unmark` works from any of them.

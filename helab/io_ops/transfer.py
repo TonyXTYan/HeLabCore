@@ -44,6 +44,8 @@ PROGRESS_SECONDS = 0.25
 # A drive that keeps dates more coarsely (FAT and exFAT keep 2 s) is fine and said; one that doesn't keep them
 # isn't, since a raw file's date is its shot's time.
 DATE_TOLERANCE_NS = 2_000_000_000
+# How far off a copy's dates may be for it to stand in for the original: NTFS keeps 0.1 µs and exFAT 10 ms, FAT32 2 s.
+DATE_CLOSE_NS = 100_000_000
 Crash = Callable[[str], None]
 
 
@@ -627,7 +629,7 @@ def _run(record: Record, app_dir: str, send: Emit, crash: Crash) -> Record:
         if list_run(source, beat, "copy: listing again").contents() != listing.contents():
             raise TransferError("The folder changed while it was copied. Resume copies what changed.")
         entries = tuple(mark.copied[file.name].entry for file in listing.files)
-        dates_exact = all(mark.copied[file.name].kept_ns == file.mtime_ns for file in listing.files)
+        off = max((abs(mark.copied[file.name].kept_ns - file.mtime_ns) for file in listing.files), default=0)
     finally:
         mark.close()
     manifest = Manifest(record.id, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), __version__,
@@ -635,7 +637,7 @@ def _run(record: Record, app_dir: str, send: Emit, crash: Crash) -> Record:
                         tuple(name for name, _ in listing.folders))
     records.save_manifest(app_dir, record.id, manifest)
     step(step="verified", content_id=manifest.content_id, verified_at=time.time(), from_disk=from_disk,
-         dates_exact=dates_exact)
+         dates_exact=not off, dates_coarse=off > DATE_CLOSE_NS)
     crash("verified")
     for name, mtime_ns in reversed(listing.folders):
         _set_folder_date(_join(staging, name), mtime_ns)
@@ -734,13 +736,14 @@ def recheck(record: Record, app_dir: str, send: Emit = emit) -> Record:
         if not matches:
             bad.append(entry.name)
         progress.finished()
-    drift, dated, shots = _drift(record, manifest, progress.beat)
+    drift, dated, shots, coarse = _drift(record, manifest, progress.beat)
     if bad:
         error = (f"{len(bad):,} of {len(manifest.files):,} files no longer match what was copied: "
                  + ", ".join(bad[:5]) + (" …" if len(bad) > 5 else ""))
-        record = records.save(app_dir, record, error=error, drift=drift, dates_changed=dated, shots_added=shots)
+        record = records.save(app_dir, record, error=error, drift=drift, dates_changed=dated, dates_coarse=coarse,
+                              shots_added=shots)
     else:
-        record = records.save(app_dir, record, error="", drift=drift, dates_changed=dated, shots_added=shots, verified_at=time.time(),
+        record = records.save(app_dir, record, error="", drift=drift, dates_changed=dated, dates_coarse=coarse, shots_added=shots, verified_at=time.time(),
                               from_disk=from_disk)
     _send_state(record, send)
     return record
@@ -856,7 +859,7 @@ def mark(record: Record, app_dir: str, suffix: str, needed: int, send: Emit = em
         raise TransferError(problem)
     if not renamed and os.path.lexists(target):
         raise TransferError(f"“{os.path.basename(target)}” already exists beside the original. Rename or remove it first.")
-    _copies_checked(record, app_dir, original, manifest, needed, send)
+    counted = _copies_checked(record, app_dir, original, manifest, needed, send)
     # (Last, so that as little time as can be passes between reading the original and renaming it.)
     if problem := _original_unread(original, manifest, progress) or _original_problem(original, manifest, beat):
         raise TransferError(problem)
@@ -864,6 +867,10 @@ def mark(record: Record, app_dir: str, suffix: str, needed: int, send: Emit = em
         noted = _note_original(record, app_dir, target, send)
         if not renamed:
             _rename_original(original, target)
+            if gone := next((copy.target for copy in counted if not _opens(copy, manifest)), ""):
+                _rename_original(target, original)
+                raise TransferError(f"{gone} went away as the original was renamed: it may be the original itself by another path, "
+                                    "or its drive was unplugged. So the original has its own name again.")
     except (OSError, TransferError) as exc:
         if os.path.lexists(record.source):  # (With its drive away, nobody knows which name it has: ``unmark`` looks.)
             try:
@@ -877,37 +884,76 @@ def mark(record: Record, app_dir: str, suffix: str, needed: int, send: Emit = em
     return noted
 
 
-def _copies_checked(record: Record, app_dir: str, original: str, manifest: Manifest, needed: int, send: Emit) -> None:
-    """Read the copies back, this one first, until ``needed`` places hold the whole run; raises when they don't."""
-    good: set[str] = set()
+def _copies_checked(record: Record, app_dir: str, original: str, manifest: Manifest, needed: int, send: Emit) -> list[Record]:
+    """Read the copies back, this one first, until ``needed`` places hold the whole run: those; raises when they don't."""
+    good: list[Record] = []
     others = [other for other in records.load_all(app_dir) if other.id != record.id and other.step == "placed"
               and other.content_id == record.content_id and not other.left_out]
     failed: list[str] = []
     for copy in (record, *others):
-        place = os.path.normcase(os.path.realpath(copy.target))
-        if place in good or place == os.path.normcase(os.path.realpath(original)):
+        if any(os.path.normcase(os.path.realpath(copy.target)) == os.path.normcase(os.path.realpath(place))
+               for place in (original, *(one.target for one in good))):
             continue
+        problem = "can't be read back whole now"  # (Or it isn't there now, or its index is lost.)
         try:
             checked = recheck(copy, app_dir, send)
-            dated = checked.dates_changed or copy is not record and not _same_dates(
-                records.load_manifest(app_dir, copy.id), manifest)
+            if checked.error:
+                pass
+            elif checked.dates_changed or copy is not record and not _same_dates(records.load_manifest(app_dir, copy.id), manifest):
+                problem = "has other dates than the original, and a raw file's date is its shot's time"
+            elif checked.dates_coarse:
+                problem = ("is on a drive that rounds files' dates, so only the original has its shots' exact times (a zip there "
+                           "would keep them)")
+            elif checked.shots_added:
+                problem = "has shots the original doesn't have"
+            elif checked.counts:
+                problem = next((f"seems to be {place}, by another path" for place in (original, *(one.target for one in good))
+                                if _same_files(copy.target, place, manifest)), "")
         except (TransferError, OSError, ValueError):
-            checked, dated = None, False  # (Not there now, or its index is lost: it doesn't count.)
-        if checked is not None and checked.counts and not dated:
-            good.add(place)
+            pass
+        if not problem:
+            good.append(copy)
+        elif copy is record:
+            raise TransferError(f"{copy.target} {problem}, so the original stays as it is.")
         else:
-            failed.append(copy.target)
-            if copy is record:
-                raise TransferError(f"{copy.target} " + (
-                    "can't be read back whole now" if checked is None or checked.error else
-                    "has other dates than the original, and a raw file's date is its shot's time" if dated else
-                    "has shots the original doesn't have") + ", so the original stays as it is.")
+            failed.append(f"{copy.target} {problem}")
         if len(good) >= needed:
-            break
-    if len(good) < needed:
-        raise TransferError(f"{needed} checked copies are needed and {len(good)} "
-                            f"{'was' if len(good) == 1 else 'were'} found, so the original stays as it is."
-                            + (f" Not whole, not readable now, or with other dates or shots: {', '.join(failed)}." if failed else ""))
+            return good
+    raise TransferError(f"{needed} checked copies are needed and {len(good)} {'was' if len(good) == 1 else 'were'} found, so the "
+                        "original stays as it is." + "".join(f" {one}." for one in failed))
+
+
+def _same_files(one: str, other: str, manifest: Manifest) -> bool:
+    """Whether two paths seem to lead to the same files on a disk, as a share that is connected twice does. Every file made has
+    a number and a moment of its own (its last change; on Windows its making), which no program sets."""
+    if os.path.isdir(one) != os.path.isdir(other):
+        return False  # (A zip and a folder.)
+    names = [""]
+    if os.path.isdir(one):
+        files = [file.name for file in manifest.files]
+        names = files[::max(1, len(files) // 20)] or [""]
+    pairs = [(os.stat(_join(one, name) if name else one), os.stat(_join(other, name) if name else other)) for name in names]
+    if any(first.st_ctime_ns != second.st_ctime_ns for first, second in pairs):
+        return False
+    # (FAT has no such moment, and some systems give a file's date for it: then only the numbers can tell.)
+    return (all(first.st_ino == second.st_ino for first, second in pairs)
+            or any(first.st_ctime_ns != first.st_mtime_ns for first, _ in pairs))
+
+
+def _opens(copy: Record, manifest: Manifest) -> bool:
+    """Whether a copy is there this moment: a file of it opened, which asks the drive and not what is remembered of it."""
+    path = copy.target
+    if copy.kind != "pack":
+        if not manifest.files:
+            return os.path.isdir(path)
+        path = _join(path, manifest.files[0].name)
+    try:
+        _guard(path)
+        with open(path, "rb") as stream:
+            stream.read(1)
+    except OSError:
+        return False
+    return True
 
 
 def unmark(record: Record, app_dir: str, send: Emit = emit) -> Record:
@@ -945,26 +991,29 @@ def _rename_original(path: str, target: str) -> None:
     _trace("rename", path, "mark: original", to=target)
 
 
-def _drift(record: Record, manifest: Manifest, beat: Heartbeat) -> tuple[str, bool, bool]:
+def _drift(record: Record, manifest: Manifest, beat: Heartbeat) -> tuple[str, bool, bool, bool]:
     """How a finished copy's folder differs from its index in dates and added files, in words ("" if it doesn't), whether
-    it does in dates, and whether an added file is a shot's (raw or TXY)."""
+    it does in dates, whether an added file is a shot's (raw or TXY), and whether its drive rounds dates coarsely."""
     allowed = 0 if record.dates_exact else DATE_TOLERANCE_NS  # (A coarse drive's dates were off from the start.)
     then = {same_name(entry.name): entry.mtime_ns for entry in manifest.files}
     dated: list[str] = []
     added: list[str] = []
+    coarse = False
     for file in list_run(record.target, beat, "copy: checking again").files:
         if (mtime_ns := then.get(same_name(file.name))) is None:
             if file.name != mark_name(record.id):
                 added.append(file.name)
         elif abs(file.mtime_ns - mtime_ns) > allowed:
             dated.append(file.name)
+        elif abs(file.mtime_ns - mtime_ns) > DATE_CLOSE_NS:
+            coarse = True
     said = []
     if dated:
         said.append(f"{_count(len(dated))} changed {'its' if len(dated) == 1 else 'their'} date since ({_some(dated)}), "
                     "and a raw file's date is its shot's time")
     if added:
         said.append(f"{_count(len(added))} {'was' if len(added) == 1 else 'were'} added since ({_some(added)})")
-    return "; ".join(said), bool(dated), any(kind_of(name) != "other" for name in added)
+    return "; ".join(said), bool(dated), any(kind_of(name) != "other" for name in added), coarse
 
 
 def _count(files: int) -> str:

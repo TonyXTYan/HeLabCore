@@ -31,6 +31,9 @@ macOS may not open them.
 
 A file that compression wouldn't make smaller is stored as it is.
 
+Names stay as they are. Windows can't use some that macOS and Linux allow, such as a folder called `14:30` or `aux`: HeLab opens a zip with such a
+shot folder on macOS and Linux, and refuses it on Windows.
+
 ## Compare the settings on your own run
 
 How small and how fast each method is depends on the files, the computer and the drive. **Compare…**, beside the presets, measures

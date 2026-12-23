@@ -20,7 +20,7 @@ folder or follow one live, and only one copy runs at a time.
   might: **Check again** later reads the copy once more.
 - The original is listed again at the end. If a file was added, removed or changed meanwhile, the copy stops.
 - Each file keeps its modified date, since a raw file's date is when its shot was taken. A drive that keeps no
-  dates is refused. One that rounds them to 2 s (FAT, exFAT) is accepted, and Window › Copies says so.
+  dates is refused. One that rounds them to 2 s (FAT32) is accepted, and Window › Copies says so.
 
 The original is only read. Nothing at the destination is replaced or merged: if the name is taken, choose
 another. Until every check has passed, the copy has a name of HeLab's own, `.run_042.helab-moving`, so a part of a
@@ -83,7 +83,9 @@ through marking too: the folder is always whole, under one of the two names. Del
 HeLab asks for **two** checked copies besides the original, and the window you type the name in says how many there are and where. Copies and
 zips of the whole folder both count, if their drives are connected: each is read back whole at that moment, with its files' dates. Put them on
 different drives, since HeLab counts places and copies on one drive are lost together. The setting `copies_before_deletable` changes how many are
-needed, never fewer than one. A zip that leaves out a kind of file never counts, nor does a copy whose files' dates changed or that has shots added.
+needed, never fewer than one. A zip that leaves out a kind of file never counts, nor does a copy whose files' dates changed or that has shots added. A copied
+folder on a drive that rounds dates to 1 or 2 s (FAT32, HFS+) doesn't count either, since only the original has its shots' exact times; a zip there
+keeps them. One place reached by two paths, such as a share connected twice, counts once.
 
 ## When it isn't offered
 
