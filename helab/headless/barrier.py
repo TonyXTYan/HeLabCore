@@ -85,6 +85,10 @@ def private_environment(temp: str) -> None:
         folder = os.path.join(temp, "own", name.lower())
         os.makedirs(folder, mode=0o700, exist_ok=True)
         os.environ[name] = folder
+    if sys.platform == "win32":
+        # (Python 3.11 asks ``cmd /c ver`` once for what ``platform`` says, which it can't once it may start no program.)
+        import platform
+        platform.uname()
     os.environ["HELAB_TEST_SETTINGS_FILE"] = os.path.join(temp, "own", "settings.ini")
     os.environ["HELAB_NO_CONSOLE_FILE"] = "1"
     os.environ["QT_QPA_PLATFORM"] = "offscreen"
@@ -243,7 +247,9 @@ def sandbox_profile(writable: Sequence[str], readable: Sequence[str] | None) -> 
     rules = ["(version 1)", "(allow default)", "(deny network*)", "(deny process-fork)", "(deny file-write*)"]
     if readable is not None:
         rules.append(f"(deny file-read-data {' '.join(f'(subpath {_quoted(path)})' for path in _MAC_PRIVATE)})")
-        rules.append(f"(allow file-read-data {under(readable)})")
+        # (The writable folders too, by the same name: a rule for ``file-read-data`` is asked before one for
+        # ``file-read*``, wherever it stands.)
+        rules.append(f"(allow file-read-data {under([*readable, *writable])})")
     rules.append(f'(allow file-read* file-write* {under(writable)} (literal "/dev/null") (literal "/dev/dtracehelper"))')
     return "\n".join(rules)
 
