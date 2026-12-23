@@ -5,7 +5,7 @@ import os
 import time
 from typing import Any
 
-from helab.io_ops import fingerprints, helab_txy, infra, txy_cache
+from helab.io_ops import archives, fingerprints, helab_txy, infra, txy_cache
 from helab.io_ops.events import LiveState, ProgressEvent, RawMtimeField
 from helab.io_ops.fingerprints import (DEFAULT_CHECK_LEVEL, _clock_ahead, _fingerprint_signature, _raw_list,
                                        _sample_indices, _settled)
@@ -86,6 +86,8 @@ def live_check(path: str, output: str, send: Emit = emit, memory: list[list[int]
     no longer current (cleared, converted again) is read again from the TXY the source takes now, like a
     new file, or dropped when there is none.
     """
+    if archives.find(path) is not None:  # (The app doesn't offer it either.)
+        raise ValueError("Live watches folders: a zip file doesn't get new shots")
     started = time.monotonic()
     if memory is None:
         raise ValueError("Live needs the folder's loaded data — Retry")

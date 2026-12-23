@@ -62,7 +62,10 @@ from helab.views.FolderExplorer import (
 from helab.views.explorer_live import ARM_AUTO_CONVERT
 from helab.views.FolderTabWidget import FolderTabWidget
 from helab.views import live_launch, state_dump
+from helab.views.CopiesWindow import CopiesWindow, CopyFolderDialog, MoveFolderDialog, PackFolderDialog
+from helab.views.folder_copies import folder_copies
 from helab.views.ActivityWindow import ActivityActions, ActivitySources, ActivityWindow, ClickOpens
+from helab.views.LastCopiesDialog import ClearQuestions
 from helab.views.MemoryUsageWindow import MemoryUsageWindow
 from helab.views.MissingShotsWindow import MissingShotsWindow
 from helab.views.QuitSaveDialog import QuitSaveDialog
@@ -79,6 +82,9 @@ from PyQt6.QtWebEngineWidgets import QWebEngineView  # noqa: F401
 
 PLACE_ROOT_MENU = " Place .helab-root…"
 CONVERT_FOLDER_MENU = " Convert This Folder…"
+COPY_FOLDER_MENU = " Copy This Folder to…"
+MOVE_FOLDER_MENU = " Move This Folder to…"
+PACK_FOLDER_MENU = " Pack This Folder into Zip…"
 
 # Work Offline (cache-only browsing; Tony named it, 2026-10-26: D2).
 WORK_OFFLINE_TOOLTIP = ("Browse and analyse cached data only: HeLab reads no source folder and no server until you "
@@ -182,6 +188,8 @@ class HelabMainWindow(QMainWindow):
         self._offline_changed(cache.offline)
         self.cache_dialogs = CacheDialogs(cache, self, lambda: self.show_settings_dialog(purge=True),
                                           self.show_status_notice)
+        # A Clear that may take the only copy of some runs: their list, before anything goes.
+        self.clear_questions = ClearQuestions(cache, self)
         # A folder's files dated ahead of this computer's clock: once per share or volume per session.
         self.clock_skew_warning = ClockSkewWarning(cache, self)
         # Old log files: tidied once at startup (``main`` calls its ``start``), off the GUI thread.
@@ -210,6 +218,14 @@ class HelabMainWindow(QMainWindow):
         self.folder_info_window = FolderInfoWindow(FolderInfoSources(
             cache, self._activity_tabs, self.current_explorer, self._folder_info_plots, self._folder_info_scripts,
             self._folder_info_settings, self.review_root), self)
+        # Folder copies (roadmaps/archives.md): what they are is kept across restarts, so unfinished ones are said.
+        self.folder_copies = folder_copies(cache)
+        self.folder_copies.tabs = self._activity_tabs
+        self.folder_copies.placed.connect(self._folder_copied)
+        self.copies_window = CopiesWindow(self.folder_copies, self)
+        if unfinished := len(self.folder_copies.unfinished()):
+            self.show_status_notice(f"{unfinished:,} unfinished folder cop{'y' if unfinished == 1 else 'ies'}: "
+                                    "Window › Copies", 60.0)
         self.status_bar_message_left.installEventFilter(self._activity_click)
         # The plots open last time reopen at start (Settings → General), after the first tab
         # opens; recorded as plots open and close, and at quit. Presets of a folder and its plots.
@@ -372,6 +388,64 @@ class HelabMainWindow(QMainWindow):
         self.action_convert_folder.setEnabled(not why)
         self.action_convert_folder.setToolTip(f"{path}\n" + (f"Not now: {why}" if why else
                                               "Its raw files to HeLab's TXY, with a profile you pick (this folder only)"))
+
+    def update_copy_folder_action(self) -> None:
+        """File › Copy This Folder to…, Move This Folder to… and Pack This Folder into Zip…: named for the tab's selected folder, enabled as
+        its right-click items."""
+        target = self._place_root_target()
+        path = target[1] if target is not None else ""
+        name = os.path.basename(path.rstrip("/\\")) or path
+        if len(name) > 40:
+            name = f"{name[:24]}…{name[-15:]}"
+        why = self.folder_copies.in_use(path) if path else ""
+        for action, empty, text, tip in (
+                (self.action_copy_folder, COPY_FOLDER_MENU, f" Copy “{name}” to…",
+                 "To another drive or folder, every file read back and compared"),
+                (self.action_move_folder, MOVE_FOLDER_MENU, f" Move “{name}” to…",
+                 "Copied and checked, then HeLab's cached data follows; the original stays until you delete it"),
+                (self.action_pack_folder, PACK_FOLDER_MENU, f" Pack “{name}” into Zip…",
+                 "Into one zip, which HeLab opens like a folder; every file read back and compared")):
+            action.setText(text if path else empty)
+            action.setEnabled(bool(path) and not why)
+            action.setToolTip("Open a folder tab first" if not path else
+                              f"{path}\n" + (f"Not now: {why}" if why else tip))
+
+    def copy_folder(self, path: str) -> bool:
+        """Right-click › Copy to…: ask where ``path`` goes. Whether it was asked."""
+        return self._ask_copy(path, CopyFolderDialog)
+
+    def move_folder(self, path: str) -> bool:
+        """Right-click › Move to…: ask where ``path`` goes. Whether it was asked."""
+        return self._ask_copy(path, MoveFolderDialog)
+
+    def pack_folder(self, path: str) -> bool:
+        """Right-click › Pack into zip…: ask where and how. Whether it was asked."""
+        return self._ask_copy(path, PackFolderDialog)
+
+    def _ask_copy(self, path: str, dialog: type[CopyFolderDialog]) -> bool:
+        if self._closing or self.folder_copies.in_use(path):
+            return False
+        dialog(self.folder_copies, path, self, self.copies_window.show_window).open()
+        return True
+
+    def copy_folder_in_current_tab(self) -> bool:
+        target = self._place_root_target()
+        return target is not None and self.copy_folder(target[1])
+
+    def move_folder_in_current_tab(self) -> bool:
+        target = self._place_root_target()
+        return target is not None and self.move_folder(target[1])
+
+    def pack_folder_in_current_tab(self) -> bool:
+        target = self._place_root_target()
+        return target is not None and self.pack_folder(target[1])
+
+    def _folder_copied(self, path: str) -> None:
+        """A copy took its name: tabs showing the folder it went into list that again."""
+        parent = os.path.dirname(path)
+        for _, explorer in self._explorers():
+            if parent in explorer.model.nodes:
+                explorer.refresh_folder(parent)
 
     def update_folder_info_action(self, *_: object) -> None:
         """File › Folder info…: for the current tab's selected folder, disabled with none (memory only). Also on
@@ -553,6 +627,18 @@ class HelabMainWindow(QMainWindow):
             self.action_convert_folder.setEnabled(False)  # Until the menu shows (aboutToShow).
             self.action_convert_folder.triggered.connect(self.convert_folder_in_current_tab)
             menu_file.addAction(self.action_convert_folder)
+            self.action_copy_folder = QAction(COPY_FOLDER_MENU, self)
+            self.action_copy_folder.setEnabled(False)  # Until the menu shows (aboutToShow).
+            self.action_copy_folder.triggered.connect(self.copy_folder_in_current_tab)
+            menu_file.addAction(self.action_copy_folder)
+            self.action_move_folder = QAction(MOVE_FOLDER_MENU, self)
+            self.action_move_folder.setEnabled(False)  # Until the menu shows (aboutToShow).
+            self.action_move_folder.triggered.connect(self.move_folder_in_current_tab)
+            menu_file.addAction(self.action_move_folder)
+            self.action_pack_folder = QAction(PACK_FOLDER_MENU, self)
+            self.action_pack_folder.setEnabled(False)  # Until the menu shows (aboutToShow).
+            self.action_pack_folder.triggered.connect(self.pack_folder_in_current_tab)
+            menu_file.addAction(self.action_pack_folder)
             # Q64.2: Folder info… for the tab's selected folder, also with the explorer hidden; ⌘I / Ctrl+I.
             self.action_folder_info = QAction(" Folder info…", self)
             self.action_folder_info.setShortcut(QKeySequence(FOLDER_INFO_SHORTCUT))
@@ -562,6 +648,7 @@ class HelabMainWindow(QMainWindow):
             menu_file.setToolTipsVisible(True)
             menu_file.aboutToShow.connect(self.update_place_root_action)
             menu_file.aboutToShow.connect(self.update_convert_folder_action)
+            menu_file.aboutToShow.connect(self.update_copy_folder_action)
             menu_file.aboutToShow.connect(self.update_folder_info_action)
 
             # Cache-only browsing (D2): no source folder or server is read while it is on.
@@ -709,6 +796,11 @@ class HelabMainWindow(QMainWindow):
             self.action_activity.setToolTip("Every task HeLab runs, its state and this session's history")
             self.action_activity.triggered.connect(self.show_activity_window)
             menu_window.addAction(self.action_activity)
+            self.action_copies = QAction("Copies", self)
+            self.action_copies.setObjectName("window_copies")
+            self.action_copies.setToolTip("Every folder copy, finished or not: resume, discard or check one again")
+            self.action_copies.triggered.connect(lambda: self.copies_window.show_window())
+            menu_window.addAction(self.action_copies)
 
         menu_help = self.menu_bar.addMenu("Help")
         if menu_help is not None:
@@ -2320,6 +2412,9 @@ class HelabMainWindow(QMainWindow):
             current_folder_explorer.reviewRootRequested.connect(self.review_root)
             current_folder_explorer.folderInfoRequested.connect(
                 lambda path, fe=current_folder_explorer: self.show_folder_info(path, fe))
+            current_folder_explorer.copyRequested.connect(self.copy_folder)
+            current_folder_explorer.packRequested.connect(self.pack_folder)
+            current_folder_explorer.moveRequested.connect(self.move_folder)
             current_folder_explorer.selectionPathChanged.connect(self.update_folder_info_action)
             current_folder_explorer.loadStateChanged.connect(self._update_folder_details)
             current_folder_explorer.loadStateChanged.connect(self._update_cancel_loading_action)
@@ -2561,6 +2656,7 @@ class HelabMainWindow(QMainWindow):
         self.plots.detach()  # The RAM budget, then the Settings panel.
         if not self._cache_dialogs_detached:
             self.cache_dialogs.detach()
+        self.clear_questions.detach()
         self.clock_skew_warning.detach()
         self.watchdog.stop()
         for timer in self.findChildren(QTimer):
@@ -2568,6 +2664,7 @@ class HelabMainWindow(QMainWindow):
         self.tab_widget.closeEvent(None)
         self.activity_window.close()
         self.folder_info_window.close()
+        self.copies_window.close()
         activity.remove_log_lines()
         get_io_service().shutdown()
         if a0 is not None:
@@ -2588,6 +2685,7 @@ class HelabMainWindow(QMainWindow):
         # Save update) wait for the next session.
         cache.cancel_for_quit()
         self.cache_dialogs.detach()
+        self.clear_questions.detach()
         self._cache_dialogs_detached = True
         self._quit_dialog = QuitSaveDialog(cache, self)
         self._quit_dialog.finished.connect(self._quit_after_saves)

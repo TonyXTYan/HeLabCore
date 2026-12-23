@@ -40,6 +40,7 @@ setup(
         "PyQt6>=6.7.1",
         "Pympler>=1.1",
         "packaging",
+        "zstandard",  # Zips packed with Zstandard (helab/archive/methods.py).
         # What helab imports at runtime; requirements.lock pins the tested versions, and
         # requirements.txt adds the development and build tools.
         "PyQt6-WebEngine",

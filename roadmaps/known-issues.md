@@ -203,18 +203,10 @@ How to use it:
   about 4 times its TXY (356 MB peaked at 1,434 MB), so a load allowed at 25 % of the RAM could need about all of it
   (extrapolated). Workaround: a lower **Folder never loads above**, or Don't cache for very large folders. Fix: compress in
   chunks.
-- [ ] **Moving the cache to another disk deletes the old copy before the new one is flushed** (2026-12-22, any OS; by
-  reading and a trace, no power cut tried). A power cut in the seconds after a move could lose the cache, presets
-  included. Workaround: don't switch off or unplug the drive just after a move. Fix: `fsync` the copy before the
-  deletion.
-- [ ] **Clear all, Make room and a data root's Clear cached data… know only the only copies a listing has marked**
-  (2026-12-22, any OS). A run folder archived whole since HeLab last listed it isn't marked, so the question doesn't count
-  its raw pulses and TXY. The purges of TXY data and raw pulses by age look for the files first (`cache_purge`);
-  these, and the purge of store-v4's older datasets, don't. Workaround:
-  don't clear a data root whose archived runs you may still want from the cache. Fix: the same check.
-- [ ] **A share that hangs stops a purge by age** (2026-12-22, inferred): `cache_purge` lists the folders one after
-  another, so a server that stops answering ends the purge at the no-progress timeout before anything is removed. Workaround:
-  disconnect that share and run it again. Fix: skip a folder that times out.
+- [ ] **A share that hangs stops a Clear or a purge by age** (2026-12-22, inferred): `cache_clear` and `cache_purge` list
+  the folders one after another, so a server that stops answering ends either at the no-progress timeout, before
+  everything it found has been removed. Workaround: disconnect that share and run it again (its runs are then listed as not connected). Fix: skip a
+  folder that times out.
 - [ ] **One raw or TXY file too big for memory stops its whole folder** (2026-12-22, `helab convert` and Convert this
   folder): with a 3 GB `d5.txt` among four good shots, none is converted. Workaround: move that file out. Fix: a size
   limit, and fail only its shot.
