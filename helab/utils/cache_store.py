@@ -48,6 +48,7 @@ BUSY_TIMEOUT = 30.0
 OPEN_ATTEMPTS = 5
 OPEN_RETRY_SECONDS = 0.1
 _sleep = time.sleep  # (Tests replace it.)
+UNMARK_ATTEMPTS = 5
 OPEN_FAILED = "Disk cache could not be opened"
 # Retired dataset files outlive any reader that looked up their row.
 RETIRE_GRACE = 600.0
@@ -1670,6 +1671,7 @@ class CacheStore:
         except sqlite3.Error as exc:
             raise StoreError(f"Disk cache is busy or unavailable: {exc}") from exc
         self._depth, self._writing = 1, write
+        saved: list[str] = []
         try:
             if write:
                 self._check_in_place()
@@ -1683,17 +1685,20 @@ class CacheStore:
                     raise StoreError("Cached data file is gone")
             if write:
                 self._check_in_place()
+            self._unmark(saved)
             self._conn.execute("COMMIT")
         except BaseException:
             with contextlib.suppress(sqlite3.Error):
                 self._conn.execute("ROLLBACK")
+                for file in saved:
+                    if not self._named(file):  # (So it wasn't committed. If that can't be told, it is kept.)
+                        with contextlib.suppress(OSError), open(self._mark(file), "wb"):
+                            pass
             raise
         finally:
             self._depth, self._writing = 0, False
         for file in saved:
             self._unsaved.remove(file)
-            with contextlib.suppress(OSError):  # (The sweep removes it then.)
-                os.remove(self._mark(file))
 
     # Folder preferences (S10): set by the user, never removed to make room or by Clear all.
 
@@ -2109,10 +2114,29 @@ class CacheStore:
         folder, name = os.path.split(self._store_file(file))
         return os.path.join(folder, store_aside.UNSAVED + name)
 
+    def _unmark(self, files: Sequence[str]) -> None:
+        """Take the marks off, just before the commit that names ``files``: a writer killed after it would leave a
+        saved file marked, which the sweep would delete were its row then lost. (One killed in between leaves a file
+        that is kept for nothing.) No commit without it."""
+        for file in files:
+            for attempt in range(UNMARK_ATTEMPTS):
+                try:
+                    os.remove(self._mark(file))
+                except FileNotFoundError:
+                    pass
+                except OSError as exc:  # (Windows: a virus scanner has it open for a moment.)
+                    if attempt + 1 == UNMARK_ATTEMPTS:
+                        raise StoreError(f"Cached data file could not be marked as saved: {exc}") from exc
+                    _sleep(0.05)
+                    continue
+                break
+        for folder in {os.path.dirname(self._mark(file)) for file in files}:
+            _fsync_dir(folder)
+
     def _publish(self, temporary: str, file: str) -> None:
-        """Give a written file its final name, marked as unsaved first: the mark goes once a transaction that names
-        the file has committed (``transaction``), so the sweep can tell a killed writer's leftover from a file whose
-        row was lost."""
+        """Give a written file its final name, marked as unsaved first: the mark goes as a transaction that names
+        the file commits (``_unmark``), so the sweep can tell a killed writer's leftover from a file whose row was
+        lost."""
         with open(self._mark(file), "wb"):
             pass
         try:
@@ -5099,7 +5123,7 @@ class CacheStore:
             return True
         listed = self._listed_files()
         with self.transaction(write=False):
-            # (A mark whose removal failed goes at once: with it, the file would count as never saved were its row lost.)
+            # (A saved file has none, unless the disk lost its removal. It goes at once: with it, the file would count as never saved were its row lost.)
             saved = {name for name in listed if (mark := name.rpartition("/"))[2].startswith(store_aside.UNSAVED)
                      and self._named(f"{mark[0]}/{mark[2][len(store_aside.UNSAVED):]}".lstrip("/"))}
         for name in listed:

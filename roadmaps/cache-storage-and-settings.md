@@ -124,7 +124,7 @@ So no removal deletes a dataset file directly:
   it is an error, never "missing".
 
 A killed writer leaves at most a `tmp-` file or one with its `unsaved-` mark, an empty file put beside it before it gets
-its final name and removed once a commit names it. The sweep deletes these once they are more than an hour old, looking
+its final name and removed just before the commit that names it, so no saved file has one. The sweep deletes these once they are more than an hour old, looking
 again under the write lock, and a commit checks that its files are still there. A file no row names without a mark is
 kept: its row was lost. (Until v0.0.13a1 every unnamed file over an hour old was deleted.)
 

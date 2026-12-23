@@ -342,8 +342,105 @@ def test_only_an_unfinished_save_has_the_mark(archived: Path) -> None:
         assert not os.path.exists(store._store_file(killed)) and marks() == []
 
 
+STOPPED = """
+import os, sys
+from helab.utils.cache_store import CacheStore
+from test_raw_layers_store import X, entry
+store, stop = CacheStore(sys.argv[1]), sys.argv[2]
+remove = os.remove
+
+def stopping(path):
+    if "unsaved-" in str(path):
+        if stop == "before the mark goes":
+            os._exit(7)
+        remove(path)
+        if stop == "before the commit":
+            os._exit(7)
+    else:
+        remove(path)
+
+os.remove = stopping
+store.save_raw_batch(X, [entry(store, 3)], store.start_raw_job(X))
+os._exit(7)
+"""
+
+
+@pytest.mark.parametrize("stop", ["before the mark goes", "before the commit", "after the commit"])
+def test_a_committed_file_survives_a_kill_and_then_the_loss_of_its_row(archived: Path, stop: str) -> None:
+    """Wherever its writer was killed: a file once committed has no mark, so a database put back to an earlier state
+    doesn't make it a leftover."""
+    earlier, files = (archived / "records.sqlite").read_bytes(), {path.name for path in (archived / "raw").iterdir()}
+    path = os.pathsep.join([str(Path(__file__).parent), str(Path(__file__).parents[1]), os.environ.get("PYTHONPATH", "")])
+    done = subprocess.run([sys.executable, "-c", STOPPED, str(archived), stop], timeout=120, capture_output=True,
+                          env={**os.environ, "PYTHONPATH": path})
+    assert done.returncode == 7, done.stderr.decode()
+    left = {path.name for path in (archived / "raw").iterdir()} - files
+    [saved] = [name for name in left if not name.startswith("unsaved-")]
+    with CacheStore(str(archived)) as store:
+        committed = store.read_raw(X, 3).found
+        assert committed == (stop == "after the commit")
+    assert (f"unsaved-{saved}" in left) == (stop == "before the mark goes")
+    for name in ("records.sqlite-wal", "records.sqlite-shm"):
+        (archived / name).unlink(missing_ok=True)
+    (archived / "records.sqlite").write_bytes(earlier)
+    age(archived)
+    with CacheStore(str(archived)) as store:
+        store.sweep()
+        assert store.read_raw(X, 3).missing and store.read_raw(RUN, 1).found
+        assert (archived / "raw" / saved).exists() == (stop != "before the mark goes")
+
+
+class FullAtCommit:
+    """A connection whose disk fills up at the commit."""
+
+    def __init__(self, conn: sqlite3.Connection) -> None:
+        self.conn = conn
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.conn, name)
+
+    def execute(self, sql: str, *values: Any) -> sqlite3.Cursor:
+        if sql == "COMMIT":
+            raise sqlite3.OperationalError("database or disk is full")
+        return self.conn.execute(sql, *values)
+
+
+def test_a_save_whose_commit_fails_is_unfinished_again(archived: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    with CacheStore(str(archived)) as store:
+        tried, conn = entry(store, 3), store._conn
+        monkeypatch.setattr(store, "_conn", FullAtCommit(conn))
+        with pytest.raises((StoreError, sqlite3.Error), match="full"):
+            with store.transaction():
+                conn.execute("INSERT INTO retired_files (file, retired_at) VALUES (?, 0)", (tried.file,))
+        monkeypatch.setattr(store, "_conn", conn)
+        assert os.path.exists(store._mark(tried.file)) and not store._named(tried.file)
+        assert store.sweep(time.time() + ORPHAN_MIN_AGE + 1).deleted_files == 1
+        assert not os.path.exists(store._store_file(tried.file)) and store.read_raw(RUN, 1).found
+
+
+def test_nothing_is_committed_while_its_mark_cant_go(archived: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    with CacheStore(str(archived)) as store:
+        remove, refused = os.remove, [0]
+
+        def busy(path: Any) -> None:
+            if "unsaved-" in str(path) and refused[0]:
+                refused[0] -= 1
+                raise PermissionError(13, "open elsewhere")
+            remove(path)
+
+        monkeypatch.setattr(os, "remove", busy)
+        monkeypatch.setattr(cache_store, "_sleep", lambda seconds: None)
+        refused[0] = 99
+        with pytest.raises(StoreError, match="open elsewhere"):
+            store.save_raw_batch(X, [entry(store, 3)], store.start_raw_job(X))
+        assert store.read_raw(X, 3).missing
+        refused[0] = 2  # (As a virus scanner on Windows.)
+        store.save_raw_batch(X, [entry(store, 4)], store.start_raw_job(X))
+        assert store.read_raw(X, 4).found
+
+
 def test_a_mark_left_beside_a_saved_file_goes_alone(archived: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The writer stopped between its commit and removing the mark."""
+    """The disk lost the removal of the mark."""
     with CacheStore(str(archived)) as store:
         remove = os.remove
         monkeypatch.setattr(os, "remove", lambda path: None if "unsaved-" in str(path) else remove(path))
