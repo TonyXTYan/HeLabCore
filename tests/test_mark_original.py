@@ -73,6 +73,20 @@ def changed(job: Job) -> None:
     (job.source / "d3.txt").write_text("new")
 
 
+def corrected(job: Job) -> None:
+    """One byte changed in place, with the file's size and date as they were: only reading it shows it."""
+    file = job.source / "d3.txt"
+    was, content = file.stat(), bytearray(file.read_bytes())
+    content[0] ^= 1
+    file.write_bytes(content)
+    os.utime(file, ns=(was.st_atime_ns, was.st_mtime_ns))
+    assert (file.stat().st_size, file.stat().st_mtime_ns) == (was.st_size, was.st_mtime_ns)
+
+
+def shot_added_to_the_copy(job: Job) -> None:
+    (job.target / "d98.txt").write_text("another shot")
+
+
 def added(job: Job) -> None:
     (job.source / "d99.txt").write_text("new")
 
@@ -92,7 +106,8 @@ def name_taken(job: Job) -> None:
 @pytest.mark.parametrize("damage, words", [
     (gone_bad, "can't be read back whole"), (gone, "can't be read back whole"), (changed, "isn't what was copied any more"),
     (added, "such as d99.txt"), (folder_added, "a folder that wasn't copied"), (removed, "such as d3.txt"),
-    (name_taken, "already exists")])
+    (name_taken, "already exists"), (corrected, "d3.txt no longer holds what was copied"),
+    (shot_added_to_the_copy, "shots the original doesn't have")])
 def test_anything_amiss_leaves_the_original_as_it_is(job: Job, damage: Callable[[Job], None], words: str) -> None:
     damage(job)
     before, names = contents(job.source), everything(job.source)
@@ -106,7 +121,7 @@ def test_as_many_copies_as_asked_for_each_read_now(job: Job) -> None:
         mark(job, needed=2)
     second = another(job)
     shutil.rmtree(second.target)  # (Its record says it was checked: it is read now, and isn't there.)
-    with pytest.raises(TransferError, match="not readable now: .*second"):
+    with pytest.raises(TransferError, match="not readable now, .*second"):
         mark(job, needed=2)
     third = another(job, "pack", "third.zip")
     assert Path(third.target).exists()
@@ -119,10 +134,51 @@ def test_a_copy_whose_shot_times_changed_never_counts(job: Job) -> None:
     """Its bytes are the run's, but a raw file's date is its shot's time, which only the original would still have."""
     second = another(job)
     os.utime(Path(second.target) / "d2.txt", ns=(10**18, 10**18))
-    with pytest.raises(TransferError, match="1 was found.*Not whole or not readable now: .*second"):
+    with pytest.raises(TransferError, match="1 was found.*with other dates or shots: .*second"):
         mark(job, needed=2)
     os.utime(job.target / "d2.txt", ns=(10**18, 10**18))
     with pytest.raises(TransferError, match="has other dates than the original"):
+        mark(job)
+    job.check_source()
+
+
+def test_a_copy_made_when_the_run_had_other_dates_never_counts(job: Job) -> None:
+    """The same bytes, and the copy is as it was made; but it was made from a folder with other shot times."""
+    file = job.source / "d2.txt"
+    was = file.stat()
+    os.utime(file, ns=(was.st_atime_ns, was.st_mtime_ns - 3600 * 10**9))
+    second = another(job)
+    os.utime(file, ns=(was.st_atime_ns, was.st_mtime_ns))
+    assert second.content_id == job.saved().content_id and second.counts
+    with pytest.raises(TransferError, match="1 was found.*with other dates or shots: .*second"):
+        mark(job, needed=2)
+    assert not job.saved().original
+    job.check_source()
+
+
+def test_an_original_changed_while_it_is_read_stays(job: Job, monkeypatch: pytest.MonkeyPatch) -> None:
+    read = transfer.read_back
+
+    def write_behind(folder: str, entry: Any, progress: Any) -> tuple[bool, bool]:
+        found = read(folder, entry, progress)
+        if folder == str(job.source) and entry.name == "d3.txt":
+            (job.source / "d3.txt").write_text("written behind the check")
+        return found
+    monkeypatch.setattr(transfer, "read_back", write_behind)
+    with pytest.raises(TransferError, match="changed while they were read"):
+        mark(job)
+    assert job.source.exists() and not marked(job).exists()
+
+
+def test_an_original_that_cant_be_read_stays(job: Job, monkeypatch: pytest.MonkeyPatch) -> None:
+    read = transfer.read_back
+
+    def refuse(folder: str, entry: Any, progress: Any) -> tuple[bool, bool]:
+        if folder == str(job.source):
+            raise PermissionError(13, "Permission denied")
+        return read(folder, entry, progress)
+    monkeypatch.setattr(transfer, "read_back", refuse)
+    with pytest.raises(TransferError, match="can't be read whole now"):
         mark(job)
     job.check_source()
 

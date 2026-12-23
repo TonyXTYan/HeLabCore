@@ -87,14 +87,17 @@ the files itself, moves each run in one transaction or not at all, and never tou
 
 Renames `Record.source` to `<name> (deletable)` (`deletable_suffix`), at the user's typed word. Nothing in HeLab deletes a source folder.
 
-- Checked at that moment, never from the record: the source lists as its manifest says (names, sizes, dates), this copy reads back whole,
-  and `copies_before_deletable` distinct places in all do (records with the same `content_id`, `left_out` 0). The source is listed once more
-  just before the rename.
+- Checked at that moment, never from the record, in this order: the source lists as its manifest says (names, sizes, dates); this copy reads
+  back whole, and `copies_before_deletable` distinct places in all do (records with the same `content_id`, `Record.counts`, and a manifest with
+  the same dates, since `content_id` leaves dates out); every file of the source is read again and hashed (`_original_unread`), with its size,
+  date and change time the same before and after; the source is listed once more; the rename.
+- The source is hashed because a correction in place can keep a file's size and date: then only the source has it.
 - `Record.original` says where the original is now; `unmark` renames it back. A stop between the rename and the record is noted the next
   time `mark` runs.
 - A refusal is kept in `FolderCopies.said`, not in the record's `error`: the copy itself is fine.
 - **Default 2** copies besides the original (Tony, 2026-12-21: two verified copies before deletion). Places are counted, not drives; the dialog says
-  so. A copy with changed dates (`Record.dates_changed`) doesn't count; one with files added does.
+  so. A copy with changed dates (`Record.dates_changed`) or with raw or TXY files added (`shots_added`) doesn't count; one with other files added
+  (notes, results) does.
 - The other copies are checked in the same job, so the app keeps each `transfer_state` by its record's own id, never by the job's.
 
 ## Packing (`packing.pack`)
