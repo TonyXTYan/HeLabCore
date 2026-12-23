@@ -46,27 +46,32 @@ class BuildInfo:
                 f"Source state: {state}")
 
 
-def _git(root: Path, *arguments: str) -> str:
+# How long the running app waits for git (every start asks), and a build, whose stamp without an answer is worth nothing.
+ASK_SECONDS = 2
+BUILD_SECONDS = 120
+
+
+def _git(root: Path, *arguments: str, timeout: float = ASK_SECONDS) -> str:
     """``git -C root …``'s output. Read only: ``GIT_OPTIONAL_LOCKS=0`` keeps ``status`` from refreshing the index
     under its lock, which a timeout's kill would leave behind (every process importing ``helab.utils.constants``
     asks, and a stale ``index.lock`` stops the user's next commit)."""
     return subprocess.check_output(
         ["git", "-C", str(root), *arguments], stderr=subprocess.DEVNULL,
-        timeout=2, text=True, env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"},
+        timeout=timeout, text=True, env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"},
     ).strip()
 
 
-def checkout_build_info(root: Path) -> BuildInfo:
+def checkout_build_info(root: Path, timeout: float = ASK_SECONDS) -> BuildInfo:
     """Only query the package's own checkout, never an enclosing/unrelated repository."""
     root = root.resolve()
     try:
-        if not (root / ".git").exists() or Path(_git(root, "rev-parse", "--show-toplevel")).resolve() != root:
+        if not (root / ".git").exists() or Path(_git(root, "rev-parse", "--show-toplevel", timeout=timeout)).resolve() != root:
             return BuildInfo()
-        commit = _git(root, "rev-parse", "HEAD")
-        branch = _git(root, "rev-parse", "--abbrev-ref", "HEAD")
+        commit = _git(root, "rev-parse", "HEAD", timeout=timeout)
+        branch = _git(root, "rev-parse", "--abbrev-ref", "HEAD", timeout=timeout)
         if branch == "HEAD":
             branch = "detached"
-        dirty = bool(_git(root, "status", "--porcelain", "--untracked-files=normal"))
+        dirty = bool(_git(root, "status", "--porcelain", "--untracked-files=normal", timeout=timeout))
         ref = f"refs/heads/{branch}" if branch != "detached" else "unknown"
         return BuildInfo(commit=commit, branch=branch, dirty=dirty, build_ref=ref)
     except (OSError, subprocess.SubprocessError):
@@ -151,7 +156,7 @@ def upstream_repository(root: Path, branch: str) -> str:
 
 def write_build_info(root: Path, destination: Path) -> BuildInfo:
     """Write into build output, leaving the source package untouched."""
-    info = replace(checkout_build_info(root), built_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
+    info = replace(checkout_build_info(root, BUILD_SECONDS), built_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
     # These labels describe the CI source/build ref; commit always comes from Git HEAD.
     branch = os.environ.get("HELAB_BUILD_BRANCH")
     ref = os.environ.get("HELAB_BUILD_REF")
