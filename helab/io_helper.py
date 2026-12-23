@@ -11,9 +11,10 @@ import json
 import sys
 import time
 
-from helab.io_ops import fingerprints, stores
+from helab.io_ops import fingerprints
 from helab.io_ops.admin import cache_admin, cache_move_job
 from helab.io_ops.browse import list_folder
+from helab.io_ops.clearing import cache_clear
 from helab.io_ops.convert import convert_folder
 from helab.io_ops.events import UnverifiedField
 from helab.io_ops.fingerprints import DEFAULT_CHECK_LEVEL
@@ -29,7 +30,6 @@ from helab.io_ops.purge import cache_purge
 from helab.io_ops.raw_fill import raw_fill
 from helab.io_ops.save_held import save_held
 from helab.io_ops.scanning import save_scan_history, save_subtrees, scan
-from helab.io_ops.stores import _deadline, _removal_events, _usage
 from helab.io_ops.trace_check import trace_check
 from helab.utils import crash_file
 
@@ -37,7 +37,8 @@ from helab.utils import crash_file
 # Operations that need the disk cache on: the app's ``IOService.CACHE_OPERATIONS`` and the two marker
 # writes that update its ``roots`` (tests/test_helper_dispatch.py checks they agree).
 CACHE_ONLY = ("cached", "saved_list", "invalidate", "subtree_save", "scan_history", "cache_admin", "roots_verify",
-              "volumes_verify", "root_reassign", "root_remove", "result_find", "result_save", "raw_fill", "cache_purge")
+              "volumes_verify", "root_reassign", "root_remove", "result_find", "result_save", "raw_fill", "cache_purge",
+              "cache_clear")
 
 
 # Requests acting on the source folder they name (``path``, or an icon batch's ``paths``), which
@@ -48,7 +49,7 @@ SOURCE_OPERATIONS = frozenset({"list", "icons", "scan", "details", "load", "root
 
 # Work Offline (cache-only browsing): requests whose cache options say ``offline`` never run these;
 # the app doesn't send them then (``IOService.OFFLINE_OPERATIONS``), and this refuses them anyway.
-OFFLINE_REFUSED = SOURCE_OPERATIONS | {"resolve", "roots_verify", "cache_purge"}
+OFFLINE_REFUSED = SOURCE_OPERATIONS | {"resolve", "roots_verify", "cache_purge", "cache_clear", "invalidate"}
 
 
 def main() -> None:
@@ -146,19 +147,17 @@ def main() -> None:
                         computed_at=float(request["computed_at"]), guard=request["guard"],
                         verified_volumes=request.get("verified_volumes"), label=str(request.get("label") or ""))
         elif operation == "invalidate":
-            with stores._cache_store(request["cache"]["directory"], [request["path"]], local_lane=True,
-                                     offline=bool(request["cache"].get("offline"))) as store:
-                # Bumps the folder's epoch: a load started before cannot save it back. In store-v4 its TXY layers,
-                # views and seen raw layers go too (S3-1).
-                for event in _removal_events(store.clear_folder_data(request["path"])):
-                    emit(event)
-                emit({"kind": "admin_result", "action": "invalidate", "next_deadline": _deadline(store),
-                      **_usage(store)})
+            # Clear loaded data cache: what the folder still has the files of goes (its layers and views too, S3-1);
+            # its epochs are bumped, so a load started before can't save it back. The rest is asked about.
+            cache_clear(request["cache"], "clear_folder", path=request["path"], temps=str(request.get("temps") or ""))
         elif operation == "cache_move":
             cache_move_job(request["move"])
         elif operation == "cache_purge":  # (Purge by age of what the folders, which it lists, still hold.)
             cache_purge(request["cache"], str(request["what"]), float(request["cutoff"]),
-                        include_failures=bool(request.get("include_failures")))
+                        include_failures=bool(request.get("include_failures")), temps=str(request.get("temps") or ""))
+        elif operation == "cache_clear":  # (A Clear of cached data, Make room or a lowered budget: it looks first.)
+            cache_clear(request["cache"], str(request["action"]), temps=str(request.get("temps") or ""),
+                        **request.get("params", {}))
         elif operation == "cache_admin":
             cache_admin(request["cache"], request["action"], **request.get("params", {}))
         elif operation == "roots_verify":

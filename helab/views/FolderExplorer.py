@@ -30,6 +30,7 @@ from helab.utils import folder_cache
 from helab.utils.folder_cache import (NEEDS_ROOT_TOOLTIP, OFFLINE_TOOLTIP, PENDING_ROOT_TOOLTIP, PENDING_SUMMARY,
                                       PLACE_ROOT_ACTION, PLACE_ROOT_TOOLTIP, REVIEW_ROOT_TOOLTIP, Dataset,
                                       pending_root_text, marker_path)
+from helab.utils.folder_info import LOOKS_FIRST
 from helab.utils.number_format import byte_size
 from helab.utils.constants import DEFAULT_LOAD_MODE, bundled_example_folder
 from helab.utils.load_clock import LoadClock
@@ -90,7 +91,7 @@ def remove_raw_text(path: str, size: int, only_copy: int) -> str:
     """S4~1's question (Tony's wording, 2026-11-02): a folder now keeps no raw pulses; remove those it has?"""
     name = os.path.basename(path.rstrip(os.sep)) or path
     only = (f"\n\n{only_copy:,} of them are the only copy: their raw files are gone from the folder, so they can't "
-            "be read again." if only_copy else "")
+            "be read again." if only_copy else "") + f"\n\n{LOOKS_FIRST}"
     return (f"{name} keeps no raw pulses from now on. Also remove HeLab's cached copy of this folder's raw pulses "
             f"({byte_size(size, 'disk')})? Your d files aren't touched.{only}")
 
@@ -2457,9 +2458,9 @@ class FolderExplorer(QWidget):
                     action.setToolTip(NEEDS_ROOT_TOOLTIP if ram_only else tip)
                     action.setEnabled(not ram_only)
         clear = menu.addAction("Clear loaded data cache", lambda: self.clear_data_cache(path))
-        if clear and ram_only:
+        if clear and (ram_only or self.model.cache.clear_refused):
             clear.setEnabled(False)
-            clear.setToolTip(NEEDS_ROOT_TOOLTIP)
+            clear.setToolTip(NEEDS_ROOT_TOOLTIP if ram_only else self.model.cache.clear_refused)
         menu.addSeparator()
         place = menu.addAction(PLACE_ROOT_ACTION, lambda: self.place_root(path))
         if place:
@@ -2588,8 +2589,8 @@ class FolderExplorer(QWidget):
         QTimer.singleShot(0, functools.partial(self._ask_raw_removal, path, size, only_copy))
 
     def _ask_raw_removal(self, path: str, size: int, only_copy: int) -> None:
-        if self.closed:
-            return
+        if self.closed or self.model.cache.clear_refused:
+            return  # (Work Offline: its files can't be looked for; Folder info's Clear raw pulses does it later.)
         if (self.ask_remove_raw or self._ask_remove_raw)(path, size, only_copy):
             self.model.cache.cache_admin("clear_raw", paths=[path])
 
@@ -2604,11 +2605,12 @@ class FolderExplorer(QWidget):
 
     def set_folder_flag(self, path: str, key: str, on: bool) -> None:
         """Right-click › Don't cache / Don't auto-load this folder (this folder only). Ticking
-        Don't cache offers to remove the folder's cached data."""
+        Don't cache offers to remove the folder's cached data (not while working offline: a Clear looks
+        for its files in the folder first)."""
         cache = self.model.cache
         prefs = {**cache.folder_prefs(path), key: on}
         remove = False
-        if key == "no_cache" and on and cache.disk_cached(path):
+        if key == "no_cache" and on and cache.disk_cached(path) and not cache.clear_refused:
             size = cache.cache_status(path).info.get("disk_bytes")
             remove = (self.ask_remove_cached or self._ask_remove_cached)(
                 path, size if isinstance(size, int) else None)
@@ -2639,7 +2641,8 @@ class FolderExplorer(QWidget):
         name = os.path.basename(path.rstrip(os.sep)) or path
         cached = f" ({byte_size(size, 'disk')})" if size else ""
         box = QMessageBox(QMessageBox.Icon.Question, "Don't cache this folder",
-                          f"{name} won't be cached from now on. Remove its cached data{cached}?", parent=self)
+                          f"{name} won't be cached from now on. Remove its cached data{cached}?\n\n{LOOKS_FIRST}",
+                          parent=self)
         remove = box.addButton("Remove cached data", QMessageBox.ButtonRole.AcceptRole)
         box.addButton("Keep it", QMessageBox.ButtonRole.RejectRole)
         identify_buttons(box, "no_cache_confirm")
@@ -2722,6 +2725,10 @@ class FolderExplorer(QWidget):
             self.open_to_path(path)
 
     def clear_data_cache(self, path: str) -> None:
+        if refused := self.model.cache.clear_refused:
+            self.load_error = refused
+            self.loadStateChanged.emit()
+            return
         self.model.cache.cancel(self.model.owner, "load")
         self.load_error = ""
         if not self.model.cache.submit(self.model.owner, self.model.generation, path, "invalidate",
