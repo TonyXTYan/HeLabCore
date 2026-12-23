@@ -2745,7 +2745,9 @@ class FolderCache(QObject):
                 payload["memory_check"] = {key: base.metadata.get(key) for key in (
                     "listed_at", "names", "identity", "fingerprint", "problematic", "data_root",
                     "folder_mtime_ns", txy_sources.TXY_FIELD)} | {
-                    "signature": base.signature, "unsettled": base.metadata.get("unsettled_files", 0)}
+                    "signature": base.signature,
+                    # (Files that couldn't be opened count: the load tries them again.)
+                    "unsettled": base.metadata.get("unsettled_files", 0) or base.metadata.get("unread_files", 0)}
         arrays: dict[int, npt.NDArray[np.float64]] | None = None
         if operation == "load" and payload.get("save_memory"):
             if base is not None and base.data:
@@ -4378,7 +4380,15 @@ class FolderCache(QObject):
         # Every helper event passes here: a delivery (``gui_delivery``), whether ``IOService._tick`` or a test
         # emitted it, so guard 2 sees a box opened from any of FolderCache's result signals (GT-25).
         with gui_delivery.delivering("io"):
-            self._event(producer, event)
+            job = self._producers.get(producer.owner)
+            try:
+                self._event(producer, event)
+            except Exception:
+                # A bug here must not leave the job without an end: its folder would say "Checking…" for good, and
+                # every later Refresh would join it.
+                if job is not None:
+                    self._fail_job(job, "Couldn't use the folder's data (the log has the details) — Retry")
+                raise
 
     def _event(self, producer: IORequest, event: dict[str, Any]) -> None:
         if event["kind"] == "txy_unmarked":
@@ -4759,6 +4769,11 @@ class FolderCache(QObject):
                         return
                 if memory_shots:
                     assert job.base is not None
+                    if not job.base.data.keys() >= set(memory_shots):
+                        # The helper counted shots as held that the cached read has no data for (the cache changed
+                        # between the two): another load tells them apart, from the data this tab then holds.
+                        self._fail_job(job, "The folder's cached data changed — Retry")
+                        return
                     for shot in memory_shots:
                         job.data[shot] = job.base.data[shot]
                     job.data = dict(sorted(job.data.items()))
@@ -4773,6 +4788,9 @@ class FolderCache(QObject):
                 if job.operation == "load":
                     # Accepted (its epoch, signature and base hold): the folder matches its data again.
                     self._matched(job.path)
+                if event.get("unread_reason"):
+                    logging.warning("%s: %d files couldn't be opened, tried again at the next load (%s)", job.path,
+                                    int(event.get("unread_files", 0)), event["unread_reason"])
                 self._forget_job(job)
                 self._finishing[job.owner] = job.path
                 self._finishing_epochs[job.owner] = job.epoch

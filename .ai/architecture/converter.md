@@ -180,7 +180,8 @@ backend only in its "Converter backends" job, whose files are listed by hand in 
 backend must be added to that list, or it runs only without backends. `test_typing` and
 `test_headless_imports` run in CI only without numba and mlx installed; with them, only locally.
 `helab/main.py` calls `multiprocessing.freeze_support()` first when frozen, so the worker pool can
-spawn there (its order: [release-and-ci](release-and-ci.md)).
+spawn there (its order: [release-and-ci](release-and-ci.md)); the installed `helab` script goes through
+`helab/entry.py` for the same pool (same page).
 
 ## Writing TXY
 

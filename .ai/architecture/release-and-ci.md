@@ -21,6 +21,13 @@ pointing at its own `--help`) and exits 0, before Qt, settings, caches, Dash and
 `convert`/`cache` dispatch, so `helab convert --help` is still convert's own (`tests/test_versioning.py` runs it
 in a subprocess: no PyQt6, `helab.utils.constants`, `dash_server` or `cache_locks` loaded, no `running.lock`).
 
+The installed `helab` script runs `helab/entry.py`'s `main` (`setup.py`), which imports `helab.main` only when
+called. The script is imported again as `__mp_main__` by every process `spawn` starts for it, so a script that
+imports `helab.main` at its top dispatches `convert` again inside each converter worker, and nothing is converted
+once two shots wait (fixed after v0.0.12a1). An editable install made before that keeps its old script until
+`uv pip install -e .` (the updater's rebuilt venv has the new one). `python -m helab` and the frozen app never
+had it. `tests/test_convert_helab.py` runs the script as pip writes it, with two workers.
+
 **The bundled manual** (Q54.3; Docs floor, landed `b0e3aac`): the Python 3.13 Build jobs build the user
 manual offline (`HELAB_DOCS_OFFLINE=true`, Material's offline plugin) into `build/manual`, in their own
 `build/docs-venv` (both ignored by Git, so the build stamp stays clean; never the app's venv). `HeLab.spec`'s

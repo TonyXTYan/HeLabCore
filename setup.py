@@ -60,7 +60,7 @@ setup(
     ],
     entry_points={
         "console_scripts": [
-            "helab=helab.main:main",
+            "helab=helab.entry:main",
         ],
     },
     classifiers=[

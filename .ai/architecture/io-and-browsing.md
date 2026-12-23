@@ -47,6 +47,21 @@ Rules for the shared I/O queue (decisions, timings and the stopping-helper displ
 
 **Loads under a TXY list** (Q53.2, Q55.1, Q55.2; `agent/txy-priority`, landed `9bf99ff`; [converter](converter.md#txy-priority-lists)): loads, Live checks and saves compose with `helab_txy.find_list` and `compose_list` over the chain (`chain_of`: the own entries, the payload's `fallback`, External, then the any-HeLab stage `_find_any`), each stage's `find` narrowed to shots no earlier stage has a file of (the generalisation of `could_take`; `find` gains `look_in_folders`, `on_read` gains `over_matlab`). Beside TXY are kept by tag (`Beside`); a list of several entries keeps every tag. **The held-shot rule** is exactly `choose(held=…)` for the four modes; a held shot keeps a fallback stage only while no entry of its own list has it. Loads and Live reclaim it for that entry (Live reads it again, External feeding the mismatch rule meanwhile, as A39.2's switch); Live's save never does (`save_held` composes with `reclaim=False`; TP-3, `8f250df`). Under store-v4 the helper's folder-row step resolves tags from what the app resolved and sent (`helab_txy.tag_lookup`: the mode's profile, the entries, `known`, `conversion`, then the built-ins), so a user-profile row stays that profile (TP-1). FolderCache's profile lookups are memory only (`_profile_for_tag`, `profile_by_tag`): user profiles are read once on a request's path (`with_txy` → `read_user_profiles`) or handed over by Settings' Save (`set_user_profiles`), never from a tooltip (TP-2).
 
+**Files a load can't use** (after v0.0.12a1; `tests/test_unopened_files.py`). Two kinds, both counted in
+`failed_files`:
+- *Bad content* (`ValueError`, `ParserError`, a damaged raw file): the shot is `problematic`, stays in the saved
+  fingerprint and is trusted as unreadable while its file is unchanged. A full check (`full_check`: Refresh,
+  Retry) reads it again all the same, which also repairs caches older versions saved.
+- *Not opened* (`OSError`: a lock, a share's error; a raw file converted on read too): `unread_files` on
+  `loaded` (`unread_reason`: the first error, logged). The shot is left out of the fingerprint and of
+  `problematic`; the saved `info["unread"]` rules out the quick check, so the next load reads it. A cached read
+  counts it as failed. Live's save keeps such a shot as held, or unsettled.
+
+**A check beside a cached read** (`cache_base`) counts as held only the cached shots that have data
+(`txy_cache.Access.data_shots`): never an unreadable one, nor one whose layer went (a policy that keeps no HeLab
+layer, Make room), which it reads. `FolderCache` fails a job whose `memory_shots` its base lacks, and one whose
+event raises, with Retry, so no job stays filed without an end.
+
 ## Folder icons
 
 **Folder icons:** The name column starts with a generic folder icon. Visible rows get native folder/volume icons (including macOS custom icons) from a separate `icons` helper in the shared background I/O lane, in batches of at most 64 with a 5-second no-progress timeout and cooperative pausing. `FolderCache` holds up to 4096 icons in session memory, shared across tabs; failed lookups retain the generic icon until Refresh. Icon lookup never runs during listing or model rendering. Refresh clears visible icons for another lookup. Keep the native Qt platform plugin in the helper; offscreen Qt cannot supply macOS custom icons.

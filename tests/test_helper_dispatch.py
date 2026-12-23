@@ -99,7 +99,7 @@ TXY = {"source": "helab", "profile_hash": "h", "cache_base": "/c", "temps": "/t"
 LIVE = {"memory": [["d_1.txt", 10, 5]], "known": {"d_1.txt": 1}, "live_since": 12.5, "identity": "root://u/run",
         "seen": {"d_2.txt": [3, 4]}, "check_level": "full", "listed_mtime": 99, "seen_names": ["d_1.txt"],
         "identity_root": {"uuid": "u"}, "recent": {"d_1.txt": 1.0}, "txy": TXY, "memory_origins": {"1": "helab:h"},
-        "helab_since": [["/c/f", 7]]}
+        "helab_since": [["/c/f", 7]], "unread": [["d_3.txt", 1, 2]]}
 HELD = {"held": [["d_1.txt", 10, 5]], "held_problematic": ["d_3.txt"], "identity": "root://u/run",
         "identity_root": {"uuid": "u"}, "no_cache": 1, "recent": {"d_1.txt": 2.0},
         "held_raw_times": [[1, 123]], "txy": TXY, "held_txy": {"origins": {"1": "helab:h"}}}
@@ -131,11 +131,11 @@ ROUTES: list[tuple[dict[str, Any], str, tuple[Any, ...], dict[str, Any]]] = [
      {"memory": LIVE["memory"], "known": LIVE["known"], "since": 12.5, "identity": "root://u/run",
       "seen": LIVE["seen"], "check_level": "full", "listed_mtime": 99, "seen_names": ["d_1.txt"],
       "identity_root": {"uuid": "u"}, "recent": LIVE["recent"], "txy": TXY, "memory_origins": {"1": "helab:h"},
-      "helab_since": [["/c/f", 7]]}),
+      "helab_since": [["/c/f", 7]], "unread": [["d_3.txt", 1, 2]]}),
     ({"operation": "load", "live": True, "path": PATH, "output": OUTPUT}, "live_check", (PATH, OUTPUT),
      {"memory": None, "known": None, "since": None, "identity": "", "seen": None,
       "check_level": DEFAULT_CHECK_LEVEL, "listed_mtime": None, "seen_names": None, "identity_root": None,
-      "recent": None, "txy": None, "memory_origins": None, "helab_since": None}),
+      "recent": None, "txy": None, "memory_origins": None, "helab_since": None, "unread": None}),
     ({"operation": "load", "save_memory": True, "held_dir": OTHER, "path": PATH, "cache": CACHE,
       "output": OUTPUT, **HELD}, "save_held",
      (PATH, infra.emit, CACHE, HELD["held"], ["d_3.txt"], OTHER),

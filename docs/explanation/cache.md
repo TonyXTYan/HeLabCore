@@ -34,6 +34,11 @@ The time is **Settings › General › Read files unmodified for**: 5 s by defau
 Files dated in the future count as still being written too. The summary line shows
 "N still being written" while any are waiting.
 
+A file that can't be opened, because another program has it locked or the drive had an error, costs
+only its own shot. The summary line counts it as "unreadable", and HeLab tries it again each time the
+folder is loaded or checked. A file that opens but holds no usable data is also "unreadable", and is
+read again once it changes, or when you press **Refresh**.
+
 ## The disk budget
 
 The disk cache has a budget: by default 8 GB on macOS and Linux, 8 GiB on Windows (at least

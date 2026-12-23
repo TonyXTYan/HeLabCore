@@ -109,7 +109,7 @@ def main() -> None:
                        listed_mtime=request.get("listed_mtime"), seen_names=request.get("seen_names"),
                        identity_root=request.get("identity_root"), recent=request.get("recent"),
                        txy=request.get("txy"), memory_origins=request.get("memory_origins"),
-                       helab_since=request.get("helab_since"))
+                       helab_since=request.get("helab_since"), unread=request.get("unread"))
         elif operation == "load" and request.get("save_memory") and request.get("held_dir"):
             save_held(request["path"], emit, request.get("cache"), request.get("held") or [],
                       request.get("held_problematic") or [], request["held_dir"],

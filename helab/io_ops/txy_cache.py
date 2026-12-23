@@ -188,6 +188,7 @@ class Access:
         self.items: dict[int, list[Any]] = {}
         self.entry_keys: dict[int, tuple[int, int, str] | None] = {}
         self.info: dict[str, Any] = {}
+        self.kept: set[int] = set()  # (And the shots whose data a layer still holds, as ``_read_data`` finds them.)
         # Where the row came from when the folder has no view yet (store-v4): "datasets" (its own, from stage
         # 1, Q45.4) or "legacy" (store-v3's under Keep, Q45.5). A load then copies its shots into the layers.
         self.seed = ""
@@ -254,11 +255,29 @@ class Access:
         rows = sum(held[layer].entries[shot].rows for shot, layer in self.layers.items()
                    if layer in held and shot in held[layer].entries)
         self.info = dict(view.info)
+        self.kept = {shot for shot, layer in self.layers.items() if (key := self.entry_keys[shot]) is not None
+                     and (entry := held[layer].entries.get(shot) if layer in held else None) is not None
+                     and (entry.size, entry.mtime_ns, entry.kind) == key}
         return _found({"path": view.path, "file": "", "fingerprint": [list(entry[:3]) for entry in view.fingerprint],
                        "problematic": view.problematic, "raw_times": view.raw_times, "info": view.info,
                        "rows": rows, "shots": len(view.fingerprint), "ram_bytes": rows * TXY_ROW_BYTES,
                        "bytes": sum(held[layer].bytes for layer in set(self.layers.values()) if layer in held),
                        "last_used": view.last_used, "job_seq": view.job_seq})
+
+    def data_shots(self, row: Mapping[str, Any]) -> tuple[set[int], set[int]]:
+        """Of the cached shots of ``row`` (just read by ``row``): those a cached read gives data for, and those
+        known to have none because their file couldn't be read. A view or dataset names every shot of its folder,
+        so a shot in neither lost its data since (a policy that keeps no such layer, Make room), or, in a dataset
+        (its ``problematic`` doesn't tell a damaged file from one that lost some lines), can't be told apart
+        without unpacking it: a load reads those again."""
+        named = {int(entry[0]) for entry in row["fingerprint"]}
+        flagged = {value for value in row["problematic"] if isinstance(value, int)} & named
+        if self.layered and not self.seed:
+            return self.kept & named, flagged - self.kept
+        without = len(named) - int(row["shots"])
+        if without <= 0:
+            return named, set()
+        return named - flagged, flagged if without == len(flagged) else set()
 
     def _seed_row(self, path: str) -> Read[Any]:
         """No view yet: store-v4's own ``datasets`` row of the folder (stage 1's, Q45.4), else store-v3's under
@@ -351,7 +370,8 @@ class Access:
             return
         if txy_guard is None:
             return
-        info = {**self.info, "names": names, "snapshot_at": listed_at, "unsettled": 0, "signature": signature,
+        info = {**self.info, "names": names, "snapshot_at": listed_at, "unsettled": 0, "unread": 0,
+                "signature": signature,
                 txy_sources.TXY_FIELD: dict(txy_record)}
         if folder_mtime_ns is not None or "folder_mtime_ns" not in info:
             info["folder_mtime_ns"] = folder_mtime_ns

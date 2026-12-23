@@ -38,6 +38,9 @@ Live reads only the folder's own files, never its subfolders'.
   unmodified for the settle time (Settings › General › **Read files unmodified for**, 5 s by
   default) and looks the same at two checks in a row. The line counts the others as
   `still being written`.
+- **A new file that can't be opened** (locked by another program, or the drive had an error) is tried
+  again at the next check, then each time Live lists the folder, at least once a minute. Meanwhile the
+  line says `1 couldn't be opened`.
 - **New shots stay in RAM** and are shown at once. Every 10 new shots (by default), and when Live
   stops, HeLab saves the folder to the disk cache in the background. Change the number with
   Settings › Cache › **Live: save to the disk cache every** (1 to 100,000 new shots). A folder that HeLab can't cache

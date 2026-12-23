@@ -190,6 +190,8 @@ class LiveSession:
     seen_names: list[str] = field(default_factory=list)
     # Held HeLab shots whose new TXY couldn't be read (A40.2): their held data stays; sent back with ``known``.
     held_failed: list[list[int]] = field(default_factory=list)
+    # Files that couldn't be opened (a lock, a share's error): sent back as ``unread``, tried again.
+    unread: list[list[int]] = field(default_factory=list)
     # The folder's mtime as of the last listing: while it stays, a check stats only the files in
     # ``seen`` instead of listing the folder.
     listed_mtime: int | None = None
@@ -218,6 +220,10 @@ class LiveSession:
     # ``latest_shot``'s answer and the data it is of, so the status bar's refresh doesn't search the
     # metadata each time.
     latest: tuple[Dataset, tuple[int, float | None, bool] | None] | None = None
+
+    def not_opened(self) -> int:
+        """New files that couldn't be opened, those about to be tried a second time (``seen``) left out."""
+        return sum(entry not in self.seen and int(entry[0]) not in self.shots for entry in self.unread)
 
 
 def latest_shot(session: LiveSession) -> tuple[int, float | None, bool] | None:
@@ -511,7 +517,7 @@ class LiveController:
                    "prefer_base": dataset.signature, "identity": session.identity,
                    "identity_root": session.identity_root, "seen": session.seen, "seen_names": session.seen_names,
                    "listed_mtime": session.listed_mtime if recent else None, "check_level": cache.check_level,
-                   "recent": self._live_recent(session)}
+                   "recent": self._live_recent(session), "unread": session.unread}
         if not cache.submit(explorer.live_owner, 0, session.path, "load", payload, priority=True):
             self._live_halt(session, "Live check couldn't be queued — Retry")
             return
@@ -616,11 +622,13 @@ class LiveController:
         return True
 
     def _live_recent(self, session: LiveSession) -> list[int]:
-        """The shots Live itself read within ``LIVE_REREAD_SECONDS``: read again if they change."""
+        """The shots Live itself read within ``LIVE_REREAD_SECONDS``: read again if they change. And those that
+        changed then but couldn't be opened since (``unread``)."""
         oldest = time.time() - self.LIVE_REREAD_SECONDS
         for shot in [shot for shot, at in session.read_at.items() if at < oldest]:
             del session.read_at[shot]
-        return sorted(session.read_at)
+        return sorted(set(session.read_at) | {int(entry[0]) for entry in session.unread
+                                              if int(entry[0]) in session.shots})
 
     def _live_reread(self, session: LiveSession, entries: list[dict[str, Any]]) -> None:
         """Shots Live read recently that changed since and were read again: one WARNING each (for
@@ -820,6 +828,12 @@ class LiveController:
             session.seen_names = [str(name) for name in event.get("live_seen_names") or ()]
         if "live_failed" in event:
             session.held_failed = [list(entry) for entry in event["live_failed"]]
+        if "live_unread" in event:
+            unread = [list(entry) for entry in event["live_unread"]]
+            if new := [entry for entry in unread if entry not in session.unread]:
+                logging.warning("Live: %s of %s couldn't be opened, tried again: %s", plural(len(new), "new file"),
+                                session.path, event.get("live_unread_reason", ""))
+            session.unread = unread
         if "live_listed_mtime" in event:
             session.listed_mtime = event["live_listed_mtime"]
         if not session.identity and event.get("live_identity"):
@@ -1322,6 +1336,8 @@ class LiveController:
                      plural(session.new, "new shot") if session.shots else "waiting for the first shot"]
             if session.unsettled:
                 parts.append(f"{session.unsettled:,} still being written")
+            if unread := session.not_opened():
+                parts.append(f"{unread:,} couldn't be opened")
             if not session.request:
                 parts.append(f"next check in {max(0, math.ceil(session.next_at - time.monotonic()))} s")
         else:
@@ -1346,6 +1362,9 @@ class LiveController:
                          + (" (listed the folder)" if session.listed else " (one folder stat: nothing changed)"))
         lines.append(f"New shots: {session.new:,}" + (f"; {session.unsettled:,} still being written, read once "
                                                        "written" if session.unsettled else ""))
+        if session.on and (unread := session.not_opened()):
+            lines.append(f"{plural(unread, 'new file')} couldn't be opened (locked by another program, or the drive "
+                         "had an error): tried again each time Live lists the folder, at least once a minute")
         lines.append(f"Not yet in the disk cache: {len(session.unsaved) + len(session.saving):,}; saved every "
                      f"{cache.live_autosave_shots:,} new shots (Settings → Cache) and when Live stops")
         if blocked:
