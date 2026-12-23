@@ -870,6 +870,32 @@ def test_a_folders_level_is_read_past_what_is_audited() -> None:
     assert all(barrier.level_in(whole[:end]) in (None, 0x1000) for end in range(len(whole))) and barrier.level_in(b"") is None
 
 
+# (In a process of its own, which alone gets the privilege. The folder's audit entries and label, as Windows writes them.)
+AUDITED = """
+import ctypes, sys
+from ctypes import byref, c_void_p, wintypes
+advapi32, kernel32 = ctypes.WinDLL("advapi32", use_last_error=True), ctypes.WinDLL("kernel32", use_last_error=True)
+path, entries = sys.argv[1:]
+kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+token, held = wintypes.HANDLE(), (wintypes.DWORD * 4)(1, 0, 0, 2)
+assert advapi32.OpenProcessToken(wintypes.HANDLE(kernel32.GetCurrentProcess()), 0x28, byref(token))
+assert advapi32.LookupPrivilegeValueW(None, "SeSecurityPrivilege", byref(held, 4))
+assert advapi32.AdjustTokenPrivileges(token, False, held, 0, None, None)
+if ctypes.get_last_error():
+    sys.exit(3)
+descriptor, sacl, flag, text = c_void_p(), c_void_p(), wintypes.DWORD(), ctypes.c_wchar_p()
+if entries:
+    assert advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW(entries, 1, byref(descriptor), None)
+    assert advapi32.GetSecurityDescriptorSacl(descriptor, byref(flag), byref(sacl), byref(flag))
+    code = advapi32.SetNamedSecurityInfoW(path, 1, 0x8, None, None, None, sacl)
+    assert not code, code
+code = advapi32.GetNamedSecurityInfoW(path, 1, 0x18, None, None, None, byref(sacl), byref(descriptor))
+assert not code, code
+assert advapi32.ConvertSecurityDescriptorToStringSecurityDescriptorW(descriptor, 1, 0x18, byref(text), None)
+print(text.value)
+"""
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="only Windows has these labels")
 def test_what_a_folder_audits_stays_when_its_level_is_put_right(tmp_path: Path) -> None:
     import subprocess
@@ -877,23 +903,21 @@ def test_what_a_folder_audits_stays_when_its_level_is_put_right(tmp_path: Path) 
     (folder / "inside").mkdir(parents=True)
     (folder / "inside" / "records.sqlite").write_text("a")
 
-    def shell(command: str) -> str:
-        made = subprocess.run(["powershell", "-NoProfile", "-Command", "$ErrorActionPreference='Stop'; " + command], capture_output=True,
-                              text=True, timeout=120)
-        if made.returncode:
-            pytest.skip(f"changing what is audited needs an administrator: {made.stderr[-200:]}")
+    def audited(entries: str = "") -> str:
+        made = subprocess.run([sys.executable, "-c", AUDITED, str(folder), entries], capture_output=True, text=True, timeout=60)
+        if made.returncode == 3:
+            pytest.skip("changing what is audited needs an administrator")
+        assert made.returncode == 0, made.stderr
         return made.stdout.strip()
-    # (Set through .NET: ``Get-Acl -Audit`` and ``Set-Acl`` ask for the privilege themselves.)
-    rule = ("New-Object System.Security.AccessControl.FileSystemAuditRule('Everyone','Write','ContainerInherit,ObjectInherit',"
-            "'None','Success,Failure')")
-    count = f"@((Get-Acl -Audit -LiteralPath '{folder}').Audit).Count"
-    assert shell(f"$acl = Get-Acl -Audit -LiteralPath '{folder}'; $acl.AddAuditRule(({rule})); Set-Acl -LiteralPath '{folder}' "
-                 f"-AclObject $acl; {count}") == "1"
+    audit = "(AU;OICISAFA;WD;;;WD)"
+    assert audit in audited("S:" + audit)
     assert not barrier.is_low(str(folder)) and barrier.usual_label(str(folder)) == 0
     barrier._label([str(folder)], "LW")
-    assert barrier.is_low(str(folder)) and barrier.is_low(str(folder / "inside" / "records.sqlite")) and shell(count) == "1"
+    assert barrier.is_low(str(folder)) and barrier.is_low(str(folder / "inside" / "records.sqlite"))
+    assert audit in (now := audited()) and ";LW)" in now, now
     assert barrier.usual_label(str(folder)) >= 1
-    assert not any(barrier.is_low(str(path)) for path in (folder, *folder.rglob("*"))) and shell(count) == "1"
+    assert not any(barrier.is_low(str(path)) for path in (folder, *folder.rglob("*")))
+    assert audit in (now := audited()) and ";ME)" in now, now
 
 
 def test_a_macs_profile_closes_its_private_places_first() -> None:
