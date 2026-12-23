@@ -2,7 +2,7 @@
 
 **Dates.** A raw file's date is its shot's time and part of every fingerprint, and a zip's own dates are 2 s
 apart in the packing computer's local time. So a file's date is, first found first: the zip's HeLab index's
-(``helab-manifest.json``, exact), the NTFS field Windows tools and 7-Zip add (100 ns), the Unix field macOS and
+(``helab-manifest.json``, exact; also a run's inside it), the NTFS field Windows tools and 7-Zip add (100 ns), the Unix field macOS and
 Linux tools add (1 s), and only then the zip's own, read in this computer's time zone.
 
 **Bytes.** Store, Deflate, bzip2 and LZMA by ``zipfile``; Zstandard by it from Python 3.14, else by the
@@ -26,6 +26,8 @@ import zipfile
 import zlib
 
 from helab.archive.manifest import MANIFEST_NAME, Manifest, ManifestError
+from helab.archive.names import usable_part
+from helab.utils import file_kinds
 
 ZSTANDARD = 93  # zip's number for it.
 BUFFER = 256 * 1024  # Read ahead, so small files next to each other take one read of a share, not one each.
@@ -91,10 +93,12 @@ def _own_mtime_ns(info: zipfile.ZipInfo) -> int:
         return 0
 
 
-def _name(info: zipfile.ZipInfo) -> str:
-    """The entry's path with ``/`` between names ("" for one that names nothing inside the archive)."""
-    parts = [part for part in info.filename.replace("\\", "/").split("/") if part not in ("", ".")]
-    return "" if ".." in parts else "/".join(parts)
+def _name(info: zipfile.ZipInfo) -> tuple[str, bool]:
+    """The entry's path with ``/`` between names ("" for the archive itself), and whether every name in it stays inside the
+    archive on this computer (``names.usable_part``)."""
+    whole = info.orig_filename if "\0" in info.orig_filename else info.filename  # (zipfile cuts a name at a zero byte.)
+    parts = [part for part in whole.replace("\\", "/").split("/") if part not in ("", ".")]
+    return "/".join(parts), all(map(usable_part, parts))
 
 
 class _Packed:
@@ -166,7 +170,7 @@ class MemberFile(io.RawIOBase):
         except NotImplementedError:
             raise ArchiveError(f"It is compressed by a method HeLab can't read (zip method {info.compress_type})",
                                self.path) from None
-        except (zipfile.BadZipFile, EOFError, RuntimeError) as exc:
+        except (zipfile.BadZipFile, EOFError, RuntimeError, ValueError) as exc:  # (ValueError: a name not in its encoding.)
             raise ArchiveError(f"Damaged in the archive: {exc}", self.path) from exc
 
     def readable(self) -> bool:
@@ -224,7 +228,13 @@ class ZipArchive:
     def _index(self) -> None:
         infos: dict[str, zipfile.ZipInfo] = {}
         for info in self.zip.infolist():
-            name = _name(info)
+            name, usable = _name(info)
+            if not usable:
+                # Never joined to a path. A shot isn't left out unsaid, whatever its folder is called.
+                if not info.is_dir() and file_kinds.match(name.rpartition("/")[2]):
+                    raise ArchiveError(f"It holds {name!r}, a path this computer can't use as one inside the zip, so that shot "
+                                       "would be missing. Pack the run again without that name", self.path)
+                continue
             if not name or name == "__MACOSX" or name.startswith("__MACOSX/"):
                 continue  # (macOS's companion files, which its own zips hold beside the real ones.)
             if info.is_dir() or info.filename.endswith("\\"):
@@ -254,18 +264,31 @@ class ZipArchive:
         return self.folders[name]
 
     def _dates(self, infos: dict[str, zipfile.ZipInfo]) -> dict[str, int]:
-        """The index's dates, for the files whose size it gives too; none without a readable index."""
-        info = infos.get(MANIFEST_NAME)
-        if info is None or info.file_size > MANIFEST_MAX:
-            return {}
+        """The indexes' dates, for the files whose size they give too: the zip's own, and those of runs inside it (a zip of the
+        run's folder, ``run_042/helab-manifest.json``, or of a day of them). An outer index goes before an inner one."""
+        dates: dict[str, int] = {}
+        for index in sorted((name for name in infos if name.rpartition("/")[2] == MANIFEST_NAME),
+                            key=lambda name: (name.count("/"), name)):
+            folder = index[:-len(MANIFEST_NAME)]
+            manifest = self._read_index(index, infos[index])
+            if not folder:
+                self.manifest = manifest
+            for file in manifest.files if manifest is not None else ():
+                info = infos.get(folder + file.name)
+                if info is not None and info.file_size == file.size:
+                    dates.setdefault(folder + file.name, file.mtime_ns)
+        return dates
+
+    def _read_index(self, name: str, info: zipfile.ZipInfo) -> Manifest | None:
+        if info.file_size > MANIFEST_MAX:
+            return None
         try:
-            with MemberFile(self, MANIFEST_NAME, Member(info, info.file_size, 0)) as stream:
-                self.manifest = Manifest.from_json(stream.read())
+            with MemberFile(self, name, Member(info, info.file_size, 0)) as stream:
+                return Manifest.from_json(stream.read())
         except (ArchiveError, ManifestError) as exc:
-            self.manifest_problem = str(exc)
-            return {}
-        return {file.name: file.mtime_ns for file in self.manifest.files
-                if file.name in infos and infos[file.name].file_size == file.size}
+            if name == MANIFEST_NAME:
+                self.manifest_problem = str(exc)
+            return None
 
     def packed(self, info: zipfile.ZipInfo) -> _Packed:
         """An entry's bytes as stored, still compressed."""

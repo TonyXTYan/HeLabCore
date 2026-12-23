@@ -23,6 +23,17 @@ def test_each_os_opens_with_its_own_program(monkeypatch: pytest.MonkeyPatch, pla
     assert file_manager.open_command("/Volumes/share/run") == command
 
 
+def test_a_zip_is_shown_where_it_lies_and_never_opened(monkeypatch: pytest.MonkeyPatch) -> None:
+    """macOS would unpack it beside itself; a folder in one is no place for a file manager."""
+    for path in ("/data/run_042.zip", "/data/run_042.zip/run_042/logs"):
+        for platform, command in (("darwin", ("open", ["-R", "/data/run_042.zip"])), ("linux", ("xdg-open", ["/data"]))):
+            monkeypatch.setattr(file_manager, "sys", SimpleNamespace(platform=platform))
+            assert file_manager.open_command(path) == command
+        monkeypatch.setattr(file_manager, "sys", SimpleNamespace(platform="win32"))
+        program, arguments = file_manager.open_command(path)
+        assert program == "explorer" and arguments[0] == "/select," and arguments[1].endswith("run_042.zip")
+
+
 def test_windows_opens_with_explorer(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(file_manager, "sys", SimpleNamespace(platform="win32"))
     program, arguments = file_manager.open_command("O:/data/run")

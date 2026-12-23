@@ -16,6 +16,7 @@ import os
 from typing import Any, Collection, Mapping, Sequence
 
 from helab.analysis.physics import CONSTANTS
+from helab.archive import names as archive_names
 from helab.utils.number_format import byte_size
 from helab.utils.time_format import relative_age
 
@@ -468,6 +469,7 @@ def _results(event: Mapping[str, Any] | None, memory: Memory, now: float, error:
 
 def _flags(event: Mapping[str, Any] | None, memory: Memory) -> Section:
     rooted = memory.root is not None and not memory.pending_root
+    zipped = bool(archive_names.within(memory.path))
     saved = (event or {}).get("prefs") or {}
     beside = (event or {}).get("convert_prefs") or {}
     rows = []
@@ -485,8 +487,9 @@ def _flags(event: Mapping[str, Any] | None, memory: Memory) -> Section:
     actions = (Action("flag_no_cache", "Don't cache", tip, rooted, bool(memory.flags.get("no_cache"))),
                Action("flag_no_auto_load", "Don't auto-load", tip, rooted, bool(memory.flags.get("no_auto_load"))),
                Action("flag_write_beside", "Write TXY beside",
+                      "HeLab never writes into a zip file" if zipped else
                       "Write HeLab's TXY beside the raw files in this folder (asked first)" if rooted else NEEDS_ROOT,
-                      rooted, memory.write_beside))
+                      rooted and not zipped, memory.write_beside))
     return Section("flags", "Flags", tuple(rows), actions)
 
 

@@ -305,6 +305,159 @@ def test_what_a_zip_may_hold_besides_a_run(tmp_path: Path) -> None:
         infra._read_marker(str(target), "test")
 
 
+# Every kind of name Windows takes for another place, or for another file, than the one in the zip.
+ESCAPES = [
+    "C:", "C:/", "C:/Windows/win.ini", "c:evil.txt", "sub/C:/x.txt", "sub/D:x.txt", r"\\server\share\x.txt",
+    "//server/share/x.txt", r"\\?\C:\x.txt", "//?/C:/x.txt", r"\\.\C:\x.txt", r"\\.\PhysicalDrive0", "//./COM1",
+    r"\\?\UNC\server\share\x.txt", r"\??\C:\x.txt", "/etc/passwd", r"\Windows\win.ini", "../x.txt", r"..\x.txt",
+    "a/../../x.txt", r"a\..\..\x.txt", "..", "../..", "... /x.txt", ".. /x.txt", ".../x.txt", " /x.txt", "a/ ", "a/...",
+    "NUL", "nul.txt", "CON", "con.log.txt", "aux/x.txt", "PRN ", "COM1", "com9.txt", "COM¹", "LPT1.txt", "lpt³",
+    "CONIN$", "CONOUT$", "nul .txt", "x.txt.", "x.txt ", "x.txt:stream", "x.txt::$DATA", "a|b.txt", "a?b", "a*b", "a<b>",
+    'a"b', "tab\tname.txt", "new\nline.txt", "zero\0byte.txt", "sub/", "./x.txt", "a//b.txt", "plain é.txt", "console.txt",
+    "com10.txt", "nullify.txt", "3 V run.txt"]
+
+
+@pytest.mark.parametrize("name", ESCAPES)
+def test_no_name_in_a_zip_leads_outside_it_on_windows(name: str) -> None:
+    """By Windows' own path rules, on any computer: joined to the zip's path, each name kept is a place inside it, and
+    still the same place once Windows has tidied the path."""
+    import ntpath
+    parts = [part for part in name.replace("\\", "/").split("/") if part not in ("", ".")]
+    if not all(names.usable_part(part, True) for part in parts):
+        return  # (Left out, or the zip refused: below.)
+    for archive in (r"D:\data\x.zip", r"\\server\share\x.zip"):
+        path = archive
+        for part in parts:
+            path = ntpath.join(path, part)
+        assert path == "\\".join([archive, *parts]) and ntpath.normpath(path) == path
+        devices = ("con", "prn", "aux", "nul", "conin$", "conout$", "com1", "com9", "com¹", "lpt1", "lpt³")
+        assert all(part == part.rstrip(" .") and part.split(".")[0].rstrip().lower() not in devices for part in parts)
+
+
+def test_names_that_only_look_special_are_kept() -> None:
+    for name in ("console.txt", "com10.txt", "nullify.txt", "auxiliary", "3 V run.txt", ".hidden", "plain é.txt", "a.b.c"):
+        assert names.usable_part(name, True) and names.usable_part(name, False)
+    for name in ("3:45 notes.txt", "why?.txt", "aux.txt", "x.", "C:", "x\\y"):  # (Fine on macOS and Linux, which made them.)
+        assert names.usable_part(name, False) and not names.usable_part(name, True)
+
+
+@pytest.mark.parametrize("name", ESCAPES)
+def test_nothing_outside_a_zip_is_listed_or_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    """By this computer's own rules, whichever it is: every path a listing gives lies in the zip, also as the system tidies
+    it, and listing, stat'ing and reading them all asks the system for no file but the zip."""
+    target = tmp_path / "x.zip"
+    with zipfile.ZipFile(target, "w") as made:
+        made.writestr("d1.txt", "inside")
+        info = zipfile.ZipInfo("placeholder")
+        info.filename = name  # (As stored: ``ZipInfo`` would cut it at a zero byte.)
+        made.writestr(info, b"inside")
+    (tmp_path / "x.txt").write_text("outside")
+    infra._stat(str(tmp_path), "test")  # (What each process asks once, such as where its temp folder is, isn't counted.)
+    touched: list[str] = []
+
+    def noted(real: Callable[..., Any]) -> Callable[..., Any]:
+        def call(path: Any, *args: Any, **kwargs: Any) -> Any:
+            touched.append(str(path))
+            return real(path, *args, **kwargs)
+        return call
+    seen, folders = [], [str(target)]
+    with monkeypatch.context() as patch:
+        for call in ("stat", "scandir", "lstat"):
+            patch.setattr(os, call, noted(getattr(os, call)))
+        while folders:
+            with infra._scandir(folders.pop(), "test") as entries:
+                listed = [(entry.path, entry.is_dir()) for entry in entries]
+            for path, folder in listed:
+                assert path.startswith(str(target) + os.sep) and ".." not in path.split(os.sep)
+                infra._stat(path, "test")
+                if folder:
+                    folders.append(path)
+                    continue
+                with archives.SourceFile(path) as stream:
+                    assert stream.read() == b"inside"
+                seen.append(path)
+        for asked in (name, "../x.txt", "sub/../../x.txt", "C:/x.txt"):  # (Nor does asking for one.)
+            path = f"{target}{os.sep}{asked}"
+            if "\0" not in asked and path not in seen and os.path.normpath(path) not in seen:
+                with pytest.raises(OSError):
+                    archives.SourceFile(path)
+    assert str(target / "d1.txt") in seen and set(touched) <= {str(target)}
+    assert all(os.path.abspath(path) == path for path in seen)
+
+
+@pytest.mark.parametrize("name", ["../d5.txt", "a/../../d_txy_forc5.txt"])
+def test_a_shot_under_such_a_name_is_said_never_left_out(tmp_path: Path, name: str) -> None:
+    target = tmp_path / "x.zip"
+    with zipfile.ZipFile(target, "w") as made:
+        made.writestr("d1.txt", "5,1\n")
+        made.writestr(name, "5,2\n")
+    with pytest.raises(ArchiveError, match="that shot would be missing"):
+        ZipArchive(str(target))
+
+
+def test_a_zip_of_the_run_folder_keeps_its_exact_dates_and_hides_its_marker(tmp_path: Path) -> None:
+    """As Finder and Explorer make it: the run's folder, its index and marker included, inside the zip."""
+    source = make_run(tmp_path)
+    target = tmp_path / "data" / "day.zip"
+    with zipfile.ZipFile(target, "w") as made:
+        made.writestr("run/helab-manifest.json", manifest_of(source))
+        made.writestr("run/.helab-root", "{}")
+        for path in sorted(source.glob("*.txt")):
+            made.write(path, f"run/{path.name}")
+    for shot in SHOTS:
+        assert infra._stat(str(target / "run" / f"d{shot}.txt"), "test").st_mtime_ns == EXACT + shot * 10**9
+    with infra._scandir(str(target / "run"), "test") as entries:
+        assert ".helab-root" not in [entry.name for entry in entries]
+    marker = str(target / "run" / ".helab-root")
+    with pytest.raises(FileNotFoundError):
+        infra._stat(marker, "test")
+    with pytest.raises(FileNotFoundError):
+        archives.SourceFile(marker)
+
+
+def test_a_zip_still_being_copied_is_left_for_later(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from helab.io_ops import fingerprints
+    whole = pack(make_run(tmp_path), tmp_path / "whole.zip").read_bytes()
+    target = tmp_path / "data" / "run.zip"
+    target.write_bytes(whole[:len(whole) // 2])
+    monkeypatch.setattr(fingerprints, "SETTLE_SECONDS", 60.0)
+    events: list[Any] = []
+    scan(str(target), events.append, manual=False)
+    assert [event["mode"] for event in events if event["kind"] == "scan_mode"] == ["metadata", "skipped"]
+    with pytest.raises(ArchiveError, match="may still be being written: try again"):
+        scan(str(target), events.append)
+    old = time.time() - 600
+    os.utime(target, (old, old))
+    with pytest.raises(ArchiveError, match="cut short"):  # (Old enough, and still not whole.)
+        scan(str(target), events.append, manual=False)
+    target.write_bytes(whole)
+    os.utime(target, (old, old))
+    events.clear()
+    scan(str(target), events.append, manual=False)
+    [report] = [event for event in events if "files" in event]
+    assert report["files"]["txy"]["count"] == len(SHOTS)
+
+
+def test_a_file_whose_name_isnt_in_its_encoding_is_said(tmp_path: Path) -> None:
+    target = tmp_path / "x.zip"
+    with zipfile.ZipFile(target, "w") as made:
+        made.writestr("dé.txt", "5,1\n")
+    data = bytearray(target.read_bytes())
+    data[data.index("dé.txt".encode()) + 1] = 0xFF  # (The name before the file itself; the zip's list stays whole.)
+    target.write_bytes(data)
+    archive = ZipArchive(str(target))
+    with pytest.raises(ArchiveError, match="Damaged"):
+        archive.open("dé.txt")
+    archive.close()
+
+
+def test_a_live_check_of_a_zip_is_refused_in_the_helper_too(tmp_path: Path) -> None:
+    from helab.io_ops.live import live_check
+    target = pack(make_run(tmp_path), tmp_path / "run.zip")
+    with pytest.raises(ValueError, match="Live watches folders"):
+        live_check(str(target), str(tmp_path / "out"))
+
+
 def test_two_files_of_one_name_and_encrypted_ones_are_refused(tmp_path: Path) -> None:
     target = tmp_path / "run.zip"
     with warnings.catch_warnings(), zipfile.ZipFile(target, "w") as made:

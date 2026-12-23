@@ -390,7 +390,8 @@ def details_text(copies: FolderCopies, record: Record) -> str:
             lines.append("That drive keeps files' dates more coarsely, so HeLab reads the copy afresh rather than "
                          "using data cached for the original, and shot times may be up to 2 s off.")
         if record.drift:
-            lines.append(f"The files' contents are what was copied, but {record.drift}.")
+            lines.append(f"Besides, {record.drift}." if record.error else
+                         f"The files' contents are what was copied, but {record.drift}.")
         if record.skipped:
             lines.append(f"{record.skipped:,} system files (.DS_Store, Thumbs.db…) stayed behind.")
     return "\n".join(lines)
