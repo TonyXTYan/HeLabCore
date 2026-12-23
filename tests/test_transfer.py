@@ -355,6 +355,45 @@ def test_names_the_destination_takes_for_the_same_are_noticed(job: Job, monkeypa
     assert not job.target.exists()
 
 
+@pytest.mark.skipif(sys.platform in ("win32", "darwin"), reason="needs a file system that tells capitals apart")
+def test_names_that_differ_in_capitals_are_never_taken_for_a_bad_drive(job: Job, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The destination ignores capitals: the second of the two stops the copy, and the first one's copy stays."""
+    (job.source / "Run.txt").write_text("one")
+    (job.source / "run.txt").write_text("two")
+    there = os.path.lexists
+
+    def ignores_capitals(path: Any) -> bool:
+        folder, name = os.path.split(str(path))
+        return there(path) or folder == str(job.staging) and any(
+            name.lower() == other.lower() for other in os.listdir(folder))
+    monkeypatch.setattr(os.path, "lexists", ignores_capitals)
+    for _ in range(2):  # (Resume says it again, not something else.)
+        with pytest.raises(TransferError, match="can't hold run.txt beside another name"):
+            job.run()
+        assert (job.staging / "Run.txt").read_text() == "one" and not (job.staging / "run.txt").exists()
+    monkeypatch.undo()
+    job.run()  # (On a drive that tells them apart.)
+    assert (job.target / "Run.txt").read_text() == "one" and (job.target / "run.txt").read_text() == "two"
+
+
+def test_a_drive_that_spells_accents_its_own_way_keeps_what_is_copied(job: Job, monkeypatch: pytest.MonkeyPatch) -> None:
+    """HFS+ lists "é" as two characters: Resume takes it for the same file, and deletes nothing it counts as copied."""
+    import unicodedata
+    with pytest.raises(Crash):
+        job.run(crash_at("copied"))
+    walk = os.walk
+
+    def apart(top: Any, *args: Any, **kwargs: Any) -> Any:
+        for folder, folders, names in walk(top, *args, **kwargs):
+            yield folder, folders, [unicodedata.normalize("NFD", name) for name in names]
+    removed: list[str] = []
+    monkeypatch.setattr(os, "walk", apart)
+    monkeypatch.setattr(os, "remove", lambda path: removed.append(str(path)))
+    job.run(lambda point: monkeypatch.undo() if point == "copied" else None)
+    assert not removed
+    job.check_copied()
+
+
 def test_dates_a_drive_rounds_are_said_and_ones_it_drops_refused(job: Job, monkeypatch: pytest.MonkeyPatch) -> None:
     real = os.utime
 
@@ -396,6 +435,8 @@ def test_places_a_copy_cant_go(job: Job, tmp_path: Path) -> None:
     assert "full folder path" in transfer.place_problem(source, "run")
     for name in ("a:b", "run ", "run.", "what?"):
         assert "isn't a folder name" in transfer.place_problem(source, f"{job.drive}{os.sep}{name}")
+    for name in (f"..{os.sep}x", f"x{os.sep}", f".{os.sep}x", f"x{os.sep}..{os.sep}y"):
+        assert "without / or .." in transfer.place_problem(source, f"{job.drive}{os.sep}{name}")
     assert transfer.place_problem(source, str(job.drive / "run 42 é")) == ""
 
 

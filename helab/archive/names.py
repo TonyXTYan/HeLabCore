@@ -13,6 +13,22 @@ _PART = re.compile(r"[^/\\]" + r"(?:" + "|".join(re.escape(suffix) for suffix in
                    re.IGNORECASE)
 
 
+# Names Windows gives to devices in every folder, with any ending ("NUL", "com1.txt").
+_DEVICE = re.compile(r"(?:con|prn|aux|nul|conin\$|conout\$|clock\$|(?:com|lpt)[0-9¹²³])\s*(?:\..*)?", re.IGNORECASE | re.DOTALL)
+
+
+def usable_part(part: str, windows: bool | None = None) -> bool:
+    """Whether one name of a path inside an archive stays inside it when it is joined to the archive's own path. An archive
+    can hold any text as a name, and an operating system reads some of them as another place: ``..`` everywhere, and on
+    Windows (``windows``: this computer, unless given) a drive (``C:`` takes the place of all before it), a device
+    (``NUL``), and what it changes or can't have as a name (``x.``, which it takes for ``x``)."""
+    if part in ("", ".", "..") or "\0" in part:
+        return False
+    if not (os.name == "nt" if windows is None else windows):
+        return True
+    return not (part[-1] in " ." or any(char in '<>:"|?*/\\' or ord(char) < 32 for char in part) or _DEVICE.fullmatch(part))
+
+
 def is_archive_name(name: str) -> bool:
     """Whether a file of this name is read as a folder. (Not ``._run.zip``, macOS's companion file.)"""
     return name.lower().endswith(SUFFIXES) and not name.startswith("._") and name.lower() not in SUFFIXES
