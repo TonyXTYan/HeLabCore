@@ -278,6 +278,21 @@ def test_a_zip_cut_short_or_not_one_fails_and_says_so(tmp_path: Path) -> None:
         scan(str(target), lambda event: None)
 
 
+@pytest.mark.parametrize("name, linked", [("d_txy_forc4.txt", True), ("run/d4.txt", True), ("d4.txt\0x", False)])
+def test_a_shot_that_is_only_named_in_the_zip_is_never_left_out_unsaid(tmp_path: Path, name: str, linked: bool) -> None:
+    """A link to its file elsewhere, which a folder would show; a name that other programs read up to its zero byte."""
+    target = tmp_path / "run.zip"
+    with zipfile.ZipFile(target, "w") as made:
+        made.writestr("d1.txt", "5,1\n")
+        info = zipfile.ZipInfo("placeholder")
+        info.filename = name
+        if linked:
+            info.create_system, info.external_attr = 3, 0o120777 << 16
+        made.writestr(info, "../elsewhere/d4.txt")
+    with pytest.raises(ArchiveError, match="that shot would be missing"):
+        ZipArchive(str(target))
+
+
 def test_what_a_zip_may_hold_besides_a_run(tmp_path: Path) -> None:
     target = tmp_path / "run.zip"
     with zipfile.ZipFile(target, "w") as made:
