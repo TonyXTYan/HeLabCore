@@ -1,0 +1,1638 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="User manual for HeLab, the Helium Experiment Lab Analysis Board.">
+      
+      
+      
+      
+        <link rel="prev" href="../data-root/">
+      
+      
+        <link rel="next" href="../live/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.0">
+    
+    
+      
+        <title>Plot a folder with Basic Plots - HeLab manual</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+        <script src="../../js/iframe-worker-shim.js"></script>
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/_mkdocstrings.css">
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#plot-a-folder-with-basic-plots" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="HeLab manual" class="md-header__button md-logo" aria-label="HeLab manual" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            HeLab manual
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Plot a folder with Basic Plots
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/TonyXTYan/HeLabCore" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    HeLab
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="HeLab manual" class="md-nav__button md-logo" aria-label="HeLab manual" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    HeLab manual
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/TonyXTYan/HeLabCore" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    HeLab
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting started
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Getting started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install and open your first folder
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How-to guides
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    How-to guides
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../data-root/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mark a data root (.helab-root)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plot a folder with Basic Plots
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plot a folder with Basic Plots
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#open-a-plot" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Open a plot
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-v2-plots" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The v2 plots
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#shot-id-or-shot-time" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Shot ID or shot time
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#plane-projections" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Plane projections
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#xy-xt-yt-histograms" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        XY, XT, YT histograms
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#plot-info" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Plot info
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../live/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Follow a folder live
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../activity/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    See and manage what HeLab is doing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../folder-info/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    See everything HeLab knows about a folder
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../convert-txy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Convert raw files to TXY
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../write-a-script/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Write an analysis script
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../update/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Keep HeLab up to date
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/command-line/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Command line
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/settings/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Settings
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../hlb-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The .hlb file format
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4_4" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../reference/api/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API for script writers
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_4_4" id="__nav_4_4_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    API for script writers
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/api/script/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Script contract
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/api/dataset-view/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Dataset view
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/api/results/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run context and results
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/api/parameters/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Parameters
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/api/selection/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Shot selection and view range
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/api/fits/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Explanations
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Explanations
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../explanation/cache/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How HeLab caches data
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#open-a-plot" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Open a plot
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-v2-plots" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The v2 plots
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#shot-id-or-shot-time" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Shot ID or shot time
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#plane-projections" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Plane projections
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#xy-xt-yt-histograms" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        XY, XT, YT histograms
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#plot-info" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Plot info
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+
+<h1 id="plot-a-folder-with-basic-plots">Plot a folder with Basic Plots<a class="headerlink" href="#plot-a-folder-with-basic-plots" title="Permanent link">&para;</a></h1>
+<p><strong>Basic Plots</strong> are HeLab's own quick-look plots of a folder's events. They're in the Scripts panel on the
+right: choose <strong>Basic Plots</strong> in its group menu. The tree lists each version as a node, newest first:</p>
+<ul>
+<li><strong>v2</strong>, the current set, open in the tree;</li>
+<li><strong>v1</strong>, the first set, kept exactly as it was, so the results, presets and plot arrangements saved with it
+  still open.</li>
+</ul>
+<p>Each version keeps its own presets: a preset saved for a v1 plot isn't offered to its v2 plot.</p>
+<h2 id="open-a-plot">Open a plot<a class="headerlink" href="#open-a-plot" title="Permanent link">&para;</a></h2>
+<ol>
+<li>Load a folder's data in a tab.</li>
+<li>Click <strong>Plot</strong> beside a script, for example "Counts per shot".</li>
+</ol>
+<p>The plot opens in the middle, on the data the tab shows; its settings show in the panel above the Scripts
+panel. While a plot of a script is open, its button reads <strong>New</strong>, and its tooltip says how many are open,
+for example "Open another Counts per shot plot (1 open)". <strong>New</strong> opens another plot of the same script,
+with its own settings, so that you can compare settings side by side.</p>
+<h2 id="the-v2-plots">The v2 plots<a class="headerlink" href="#the-v2-plots" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Plot</th>
+<th>What it shows</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>3D scatter</td>
+<td>The events in T, X and Y, cropped to the region holding most of them</td>
+</tr>
+<tr>
+<td>Counts per shot</td>
+<td>The events in each shot, against its shot ID or its time</td>
+</tr>
+<tr>
+<td>T, X, Y histograms</td>
+<td>The distributions of T, X and Y</td>
+</tr>
+<tr>
+<td>XY, XT, YT histograms</td>
+<td>The events binned in the XY, XT and YT planes side by side, each plane's third axis summed</td>
+</tr>
+<tr>
+<td>Plane projections</td>
+<td>The events' velocities in 3D with up to four planes at any angle, and each plane's histogram of the events flattened onto it</td>
+</tr>
+<tr>
+<td>Transfer fractions</td>
+<td>Each shot's share of atoms in each diffraction order, against its shot ID or its time</td>
+</tr>
+</tbody>
+</table>
+<p>Every Basic plot can be drawn with PyQtGraph (the default for 2D plots), Plotly (the default for the 3D
+scatter, with <strong>Open in browser</strong>) or Matplotlib: <strong>Drawing › Library</strong> in its settings. Switching library
+redraws the plot without running it again. Times are in seconds and lengths in metres, with SI prefixes
+(ms, mm, µm).</p>
+<h2 id="shot-id-or-shot-time">Shot ID or shot time<a class="headerlink" href="#shot-id-or-shot-time" title="Permanent link">&para;</a></h2>
+<p><strong>Counts per shot</strong> and <strong>Transfer fractions</strong> have an <strong>X axis</strong> setting:</p>
+<ul>
+<li><strong>Shot ID</strong> (the default): the shot number of each <code>d&lt;N&gt;.txt</code>.</li>
+<li><strong>Shot time</strong>: when each shot was taken, on your computer's clock. The axis shows the time of day and,
+  zoomed out, the date.</li>
+</ul>
+<p>A shot's time is its raw <code>d&lt;N&gt;.txt</code> file's modification time. A shot without a raw file takes its TXY file's
+time instead, which is when it was converted, so several shots converted together share one time. Those shots
+are drawn as <strong>amber triangles</strong>, and the plot's title counts them (<code>⚠ 3 TXY times (no raw file)</code>). A shot
+with no time at all is left out of a Shot time axis, and the title counts it too. A copied or rewritten file
+has a new modification time.</p>
+<p>Between runs, or after a stall, the line breaks instead of joining the gap: it stops where the time to the
+next shot is over ten times the shots' usual interval.</p>
+<p>While Live is on, new shots join either axis in place, and a zoom or pan you made stays.</p>
+<h2 id="plane-projections">Plane projections<a class="headerlink" href="#plane-projections" title="Permanent link">&para;</a></h2>
+<p>This plot turns the chosen shots' events into velocities at release (v_z up, v_x, v_y), as <strong>Velocity
+distributions</strong> does: the release time and the trap's origin come from the folder (the Release time plot's
+<strong>Use for this folder…</strong>), the lab or this plot's constants, else they are found from the events. The velocities
+are drawn in 3D with up to four planes in them, each in its own colour, and below it each plane's histogram of
+the events flattened onto it. Every axis is a velocity at the same scale, so a plane can lean at any angle.</p>
+<ul>
+<li><strong>Planes › Plane 1–4</strong>: <strong>Show</strong> turns a plane on. <strong>Orientation</strong> is <strong>XY</strong> (v_x across, v_y up), <strong>XT</strong>
+  (v_x across, v_z up), <strong>YT</strong> (v_y across, v_z up), the XY, XT and YT histograms' planes in velocity, or
+  <strong>custom</strong>, set by three angles:<ul>
+<li><strong>Across axis direction α</strong>: where the plane's across axis points in the horizontal plane, from v_x
+  (0°) towards v_y (90°).</li>
+<li><strong>Tilt θ</strong>: how far the plane leans up about that axis, 0° flat (like XY) to 90° upright (like XT, YT).</li>
+<li><strong>In-plane rotation ψ</strong> (any orientation): turns the histogram's axes, then called u and v.</li>
+</ul>
+</li>
+<li><strong>Centre</strong> (v_x, v_y, v_z, in mm/s): a point the plane passes through; the histogram's axes start there.</li>
+<li><strong>Thickness</strong>: 0 flattens every event onto the plane; above 0 only the events within half of it, either side,
+  are kept: a slice (a thin slice through a halo's centre shows its ring).</li>
+<li><strong>Images</strong>: <strong>Range: keep</strong> (each histogram spans the shortest range holding this share), or a <strong>Half-width</strong>
+  that gives every histogram the same span; <strong>Bins per axis</strong>; the colour scale (sqrt, log, power γ). A
+  histogram of more than 1,000 bins a side is drawn from the mean of blocks of bins, at most 1,000 a side (its
+  title says so); the counts keep every bin. Many bins on several planes take a lot of memory: the settings
+  page warns when the plot would take half of HeLab's RAM budget, as it does for the XY, XT, YT histograms.</li>
+<li><strong>3D view</strong>: point size, opacity, the display cap and how solid the planes are drawn.</li>
+</ul>
+<p>It is drawn with Plotly (turn the 3D view with the mouse; it keeps its camera as Live adds shots) or Matplotlib.</p>
+<h2 id="xy-xt-yt-histograms">XY, XT, YT histograms<a class="headerlink" href="#xy-xt-yt-histograms" title="Permanent link">&para;</a></h2>
+<p>This plot bins the chosen shots' events in up to three planes, side by side, and sums each plane's third axis
+over them: XY sums T, XT and YT sum Y or X. XY has X across and Y up; XT and YT have X or Y across and T up. Every space axis
+shown has the same scale, so a cloud is as wide in XT as in XY, and zooming or panning one plane moves the others
+with it (X shared by XY and XT, Y by XY and YT, T by XT and YT).
+The planes share one set of settings. With counts per bin they share one colour bar, right of the last plane,
+over the same range: from 0 to the highest bin of the planes shown. A rate per shot is per mm² in XY but per mm·ms
+in XT and YT, so then XY has its own colour bar, left of the planes, and XT and YT share one on the right, each
+from 0 to the highest bin of its own planes. (Dots coloured by the summed axis have one bar for it; dots without
+colour have none.) The settings:</p>
+<ul>
+<li><strong>Planes</strong>: turn XY, XT and YT on or off. Only the planes that are on are computed.</li>
+<li><strong>View range.</strong> With <strong>auto-crop</strong>, each shown axis covers the shortest range holding the share of events
+  you keep (99 % by default), and the summed axis isn't cut. With <strong>manual</strong>, the bounds you set cut the
+  events: a T range on the XY histogram images one cloud. An axis left unset (min = max), or with its min
+  above its max, covers all its events. Turn on <strong>Sum the whole summed axis</strong> to leave the
+  summed axis's bounds out, so that they cut only the two shown axes.</li>
+<li><strong>Draw</strong>: <strong>histogram</strong> (the events in bins) or <strong>dots</strong> (each event as a dot, no bins drawn, over the same
+  view range). With dots:<ul>
+<li><strong>Dot colour</strong>: <strong>none</strong> (one colour; overlaps look darker), <strong>summed axis</strong> (each dot's own third
+  coordinate: T on XY, Y on XT, X on YT, over its range in that plane, which the plane's title gives) or
+  <strong>local density</strong> (the value of the dot's bin in the image, after any blur, on the colour scale below;
+  the densest dots are drawn on top).</li>
+<li><strong>Max dots</strong>: at most this many dots in each plane (200,000 by default). Beyond it a fixed random sample
+  is drawn, and the plane's title says so. The bins and the local density still count every event.</li>
+<li><strong>Background</strong>: white or black behind the dots (the titles, axes and colour bar stay on white). Black
+  brings out faint dots; uncoloured dots are then white.</li>
+</ul>
+</li>
+<li><strong>T bins</strong>, <strong>X bins</strong> and <strong>Y bins</strong>: each axis's bins wherever it is shown, up to 20,000; 0 picks the
+  count from the data (at most 1,000). Fine bins take a lot of memory (20,000 × 20,000 is about 6 GB a
+  plane). When the memory the settings would take reaches half of HeLab's RAM budget (Settings › Cache), a
+  line above <strong>Rerun with these settings</strong> says so as you change them, with <strong>Undo</strong> (puts back the
+  settings as they were before it) and <strong>Cancel</strong> (stops the run in flight). If you press neither, the plot
+  still runs, and its title says so too.</li>
+<li><strong>Blur</strong>: six filters, each in its own section with an <strong>On</strong> switch; its settings show once it's on. They
+  run one after another, in increasing <strong>Order</strong> (filters with the same number run in the order listed), and
+  each plane's title lists the ones that ran:<ul>
+<li><strong>Median</strong>: each bin becomes the median of the square of bins around it (<strong>Size</strong>), which takes out lone
+  hot bins and keeps edges sharp. It's the only one that doesn't keep the total.</li>
+<li><strong>Denoise (counts)</strong>: made for counts. It evens out the counting noise (the Anscombe transform), blurs by
+  <strong>σ</strong> bins and transforms back. Best first, on the counts themselves.</li>
+<li><strong>Adaptive KDE</strong>: an adaptive kernel density estimate. Faint regions are smoothed more and bright cores
+  less: each bin's own σ is between ¼ and 4 times <strong>σ</strong>, set by how bright it is (<strong>α</strong>: 0 is a plain
+  Gaussian, ½ the usual choice).</li>
+<li><strong>Gaussian (σ in bins)</strong>: a Gaussian blur, <strong>σ</strong> in bins.</li>
+<li><strong>Gaussian (σ in m, s)</strong>: a Gaussian blur with <strong>σ on X, Y</strong> in metres and <strong>σ on T</strong> in seconds, so
+  it's the same size in every plane whatever their bins.</li>
+<li><strong>Box</strong>: the mean over the square of bins around each bin (<strong>Size</strong>).</li>
+</ul>
+</li>
+</ul>
+<p>The two Gaussians and the box commute: their order among themselves changes nothing. The median, denoise
+  and the adaptive KDE don't, so where they sit in the order matters. A σ is at most a quarter of the
+  image's side on each axis, and the plot says when it was capped.
+- <strong>Show</strong>: counts per bin, or a rate per shot (counts per shot per bin area: events / mm² / shot for XY,
+  events / (mm·ms) / shot for XT and YT, whatever units the axes show).
+- <strong>Colour scale</strong>: linear, sqrt, log (spanning <strong>Decades</strong> below the maximum) or power γ. Only the colours
+  are compressed: the colour bar still reads the real values.</p>
+<h2 id="plot-info">Plot info<a class="headerlink" href="#plot-info" title="Permanent link">&para;</a></h2>
+<p>The top of each plot's settings is <strong>Plot info</strong>. Closed, it's one line naming the plot's input, its
+revision and whether it follows Live; its tooltip gives the folder's full path. Click <strong>Plot info</strong> to open
+it. It then lists:</p>
+<ul>
+<li>the source line;</li>
+<li>the shots used, the analysis and its version, and whether the result came from the disk cache;</li>
+<li>the settings in short;</li>
+<li>the data's TXY;</li>
+<li>the full record: the data root, the signature, the shots covered, and every parameter.</li>
+</ul>
+<p>Long folder names wrap, and a long record scrolls.</p>
+<p>The line above each plot is kept short: <code>Data source: &lt;folder&gt; · rev N · following Live</code>, or
+<code>Showing previously loaded data: …</code> when the tab now shows other data than the plot ran on. It ends with
+<strong>outdated</strong> while a saved result that no longer matches its data or script shows, and with <strong>⚠ N</strong> when the
+run has N warnings (for example a manual range with its min above its max). Hover over it for the warnings in
+full and the full record; Plot info lists them too.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.sections", "navigation.indexes", "navigation.top", "search.highlight", "content.code.copy"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"provider": "mike"}}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.c21346df.min.js"></script>
+      
+    
+  </body>
+</html>
