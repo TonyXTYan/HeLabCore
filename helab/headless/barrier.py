@@ -25,7 +25,8 @@ Windows    refused on local drives; a     not refused                     not re
 =========  =============================  ==============================  =======================
 
 Landlock doesn't cover a file's dates, mode and attributes, nor local sockets, through which another program can be asked to
-start one: the filter refuses those, and every new process.
+start one: the filter refuses those, and every new process. macOS lets a process lower the priority of the person's other
+programs, which slows them and changes no file: no rule of a profile is known that refuses it.
 
 Standard library only, and nothing of HeLab's: it runs before any other import, since on Linux it holds only
 for threads started later.
