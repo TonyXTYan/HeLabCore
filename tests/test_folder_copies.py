@@ -13,14 +13,16 @@ from PyQt6.QtCore import Qt
 from pytestqt.qtbot import QtBot
 
 from helab.archive import records
+from helab.archive.methods import METHODS, Compression
 from helab.archive.records import Record
 from helab.io_ops import transfer
 from helab.utils import events
 from helab.utils.folder_cache import FolderCache
 from helab.utils.io_service import IORequest, IOService
-from helab.utils.settings_defaults import COPY_DESTINATION_SETTING, COPY_RECENT_MINUTES_SETTING
+from helab.utils.settings_defaults import (COPY_DESTINATION_SETTING, COPY_RECENT_MINUTES_SETTING,
+                                           ZIP_COMPRESSION_SETTING)
 from helab.utils.settings_store import app_settings
-from helab.views.CopiesWindow import CopiesWindow, CopyFolderDialog
+from helab.views.CopiesWindow import CopiesWindow, CopyFolderDialog, PackFolderDialog
 from helab.views.folder_copies import FolderCopies, copying, folder_copies, related
 
 
@@ -346,3 +348,56 @@ def test_activity_lists_a_copy_and_cancels_it(still: App) -> None:
     assert any(line == f"To: {still.drive / 'run_1'}" for line in task.details)
     assert "Window › Copies" in actions.retry_refusal(task.route, "failed")
     assert actions.cancel(task) and not still.copies.jobs
+
+
+# Pack into zip…
+
+def test_a_folder_is_packed_from_the_dialog(app: App, qtbot: QtBot, told: list[tuple[str, str]],
+                                            monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(PackFolderDialog, "CHECK_MS", 0)
+    (app.source / "notes.txt").write_text("trap\n")
+    os.utime(app.source / "notes.txt", ns=(10**18, 10**18))
+    dialog = PackFolderDialog(app.copies, str(app.source))
+    qtbot.addWidget(dialog)
+    dialog.place.setText(str(app.drive))
+    dialog.name.setText("run_1")  # (.zip is added.)
+    dialog.set_compression(Compression("bzip2", 3))
+    qtbot.waitUntil(dialog.ok.isEnabled, timeout=30_000)
+    assert "4 files" in dialog.facts.text() and dialog.kinds["raw"].text() == "Raw files (d<N>.txt): 3 · 9.0 kB"
+    dialog.kinds["other"].setChecked(False)
+    assert "3 files" in dialog.facts.text() and "won't hold the whole folder" in dialog.message.text()
+    dialog.kinds["raw"].setChecked(False)
+    assert not dialog.ok.isEnabled() and "at least one kind" in dialog.message.text()
+    dialog.kinds["raw"].setChecked(True)
+    assert dialog.ok.isEnabled()
+    dialog.buttons.accepted.emit()
+    assert "is being packed" in app.copies.copying(str(app.source))
+    qtbot.waitUntil(lambda: not app.copies.jobs, timeout=30_000)
+    record = app.record()
+    assert record.step == "placed" and record.left_out == 1 and Path(record.target).name == "run_1.zip"
+    assert app_settings().value(ZIP_COMPRESSION_SETTING) == "bzip2:3"
+    [(title, message)] = told
+    assert title == "HeLab: folder packed" and "3 files" in message
+    window = CopiesWindow(app.copies)
+    qtbot.addWidget(window)
+    window.show_window(record.id)
+    assert "Compression: bzip2 3" in window.details.text() and "Not the whole folder: 1 files" in window.details.text()
+    shown: list[str] = []
+    monkeypatch.setattr("helab.utils.file_manager.show", shown.append)
+    window._show()
+    assert shown == [str(app.drive)]  # (Opening the zip itself may unpack it.)
+    assert app.copies.recheck(record.id) == ""
+    qtbot.waitUntil(lambda: not app.copies.jobs, timeout=30_000)
+    assert not app.record().error
+
+
+def test_the_pack_dialogs_methods(still: App, qtbot: QtBot) -> None:
+    app_settings().setValue(ZIP_COMPRESSION_SETTING, "nonsense")
+    dialog = PackFolderDialog(still.copies, str(still.source))
+    qtbot.addWidget(dialog)
+    assert str(dialog.compression()) == "deflate:6" and "Explorer, macOS" in dialog.opens.text()
+    assert dialog.name.text() == "run_1.zip"
+    for key, method in METHODS.items():
+        dialog.set_compression(Compression.parse(key))
+        assert dialog.compression() == Compression.parse(key) and dialog.opens.text() == method.opens
+        assert dialog.level.isHidden() == (method.levels is None)

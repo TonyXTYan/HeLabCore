@@ -1,7 +1,8 @@
-# Copying run folders and reading zips
+# Copying and packing run folders, and reading zips
 
 Reference detail for agents. The plan and Tony's decisions: [roadmap](../../roadmaps/archives.md). User's page:
 [Copy a run](../../docs/how-to/copy-folders.md),
+[Pack a run into a zip](../../docs/how-to/pack-folders.md),
 [Open a zipped run](../../docs/how-to/zip-folders.md).
 
 ## The parts
@@ -12,13 +13,16 @@ Reference detail for agents. The plan and Tony's decisions: [roadmap](../../road
 | `helab/archive/diskio.py` | `DiskFile`: read from the disk, not the OS's file cache (`F_NOCACHE`; `FILE_FLAG_NO_BUFFERING` with aligned blocks; `posix_fadvise(DONTNEED)`), seekable. `written`: fsync |
 | `helab/archive/records.py` | one JSON record per task in `<app folder>/archive/<id>.json`, its index in `<id>.manifest.json`; written atomically by the helper; fields a newer HeLab added are kept |
 | `helab/archive/names.py` | which paths are in an archive, by their text alone (the app may ask) |
+| `helab/archive/methods.py` | the compression methods, their levels, what opens each; `compress`, `Stream` |
+| `helab/archive/zip_write.py` | the zip format, written so that it can be resumed: `Entry`, `header`, `finish` |
 | `helab/archive/zip_read.py` | `ZipArchive`: a zip's files, folders, dates and bytes; `ArchiveError` (an `OSError`) |
 | `helab/io_ops/archives.py` | the source calls of `infra` for paths in archives |
+| `helab/io_ops/packing.py` | a record of kind `pack`: `pack`, `verify`, `recheck` |
 | `helab/io_ops/transfer.py` | the helper's operations: `archive_check` (`check`), `archive_copy` (`run`, `discard`, `recheck`) |
 | `helab/views/folder_copies.py` | `FolderCopies`, one per app (`FolderCache.folder_copies`): records and jobs in memory, the Live block |
-| `helab/views/CopiesWindow.py` | `CopyFolderDialog`, `CopiesWindow` |
+| `helab/views/CopiesWindow.py` | `CopyFolderDialog`, `PackFolderDialog`, `CopiesWindow` |
 
-`helab/archive` is standard library only (but `zstandard`, for Zstandard zips before Python 3.14) and touches no source folder but through `DiskFile` (whose caller guards the path).
+`helab/archive` is standard library only (but `zstandard`, for Zstandard zips) and touches no source folder but through `DiskFile` (whose caller guards the path).
 
 ## The copy (`transfer.run`)
 
@@ -54,6 +58,25 @@ accepted and recorded (`dates_exact` false: cached data won't match the copy); m
 - **The Live block** (Tony, 2026-12-21: refused, not warned): `FolderCopies.in_use` (Live or a conversion on the folder, inside it or
   above it, in any tab) stops a copy; `copying` stops `live_unavailable` and `convert_unavailable`. Paths compare by text.
 - `placed` lists the destination's parent again in tabs showing it. `events.COPY_DONE` and `COPY_STOPPED` notify.
+
+## Packing (`packing.pack`)
+
+The same record, staging folder, mark, lane, Live block and window as a copy (`Record.kind` `pack`, its choices in `Record.options`).
+What differs:
+
+- **Own writer.** `zipfile` can't resume and compresses on one core. The main thread reads in shot order and writes; half the cores compress
+  whole files (`WHOLE`, 64 MB; a larger file goes in blocks and its header is rewritten). At most `WAITING` (256 MB) is read but not yet
+  written.
+- **The mark is the zip's own list so far:** one line per entry (`Entry.values`, SHA-256), written after its bytes. Resume keeps the longest
+  start that the folder still has unchanged and in the same order, cuts the zip there and goes on. A read-back mismatch cuts
+  it at the first bad file.
+- **The index is the last file**, not the first as the roadmap has it: its hashes are known only then, and next to the zip's
+  list both take one read.
+- **`take_name`:** a file's rename replaces one there on macOS and Linux, unlike a folder's, so the zip takes its name by a hard link, or
+  where the disk has none by an empty file made exclusively and then replaced.
+- **What opens a zip** (`Method.opens`, shown in the dialog) is only what `tests/test_zip_tools.py` runs on each system.
+- `left_out` above 0 (kinds not packed) is in the record and the index: such a zip isn't a copy of the run, and must never count as one when
+  originals are marked.
 
 ## Reading a zip as a folder
 

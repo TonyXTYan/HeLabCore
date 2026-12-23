@@ -62,7 +62,7 @@ from helab.views.FolderExplorer import (
 from helab.views.explorer_live import ARM_AUTO_CONVERT
 from helab.views.FolderTabWidget import FolderTabWidget
 from helab.views import live_launch, state_dump
-from helab.views.CopiesWindow import CopiesWindow, CopyFolderDialog
+from helab.views.CopiesWindow import CopiesWindow, CopyFolderDialog, PackFolderDialog
 from helab.views.folder_copies import folder_copies
 from helab.views.ActivityWindow import ActivityActions, ActivitySources, ActivityWindow, ClickOpens
 from helab.views.MemoryUsageWindow import MemoryUsageWindow
@@ -82,6 +82,7 @@ from PyQt6.QtWebEngineWidgets import QWebEngineView  # noqa: F401
 PLACE_ROOT_MENU = " Place .helab-root…"
 CONVERT_FOLDER_MENU = " Convert This Folder…"
 COPY_FOLDER_MENU = " Copy This Folder to…"
+PACK_FOLDER_MENU = " Pack This Folder into Zip…"
 
 # Work Offline (cache-only browsing; Tony named it, 2026-10-26: D2).
 WORK_OFFLINE_TOOLTIP = ("Browse and analyse cached data only: HeLab reads no source folder and no server until you "
@@ -385,33 +386,45 @@ class HelabMainWindow(QMainWindow):
                                               "Its raw files to HeLab's TXY, with a profile you pick (this folder only)"))
 
     def update_copy_folder_action(self) -> None:
-        """File › Copy This Folder to…: named for the tab's selected folder, enabled as its right-click item."""
+        """File › Copy This Folder to… and Pack This Folder into Zip…: named for the tab's selected folder, enabled as
+        its right-click items."""
         target = self._place_root_target()
-        if target is None:
-            self.action_copy_folder.setText(COPY_FOLDER_MENU)
-            self.action_copy_folder.setEnabled(False)
-            self.action_copy_folder.setToolTip("Open a folder tab first")
-            return
-        path = target[1]
+        path = target[1] if target is not None else ""
         name = os.path.basename(path.rstrip("/\\")) or path
         if len(name) > 40:
             name = f"{name[:24]}…{name[-15:]}"
-        why = self.folder_copies.in_use(path)
-        self.action_copy_folder.setText(f" Copy “{name}” to…")
-        self.action_copy_folder.setEnabled(not why)
-        self.action_copy_folder.setToolTip(f"{path}\n" + (f"Not now: {why}" if why else
-                                           "To another drive or folder, every file read back and compared"))
+        why = self.folder_copies.in_use(path) if path else ""
+        for action, empty, text, tip in (
+                (self.action_copy_folder, COPY_FOLDER_MENU, f" Copy “{name}” to…",
+                 "To another drive or folder, every file read back and compared"),
+                (self.action_pack_folder, PACK_FOLDER_MENU, f" Pack “{name}” into Zip…",
+                 "Into one zip, which HeLab opens like a folder; every file read back and compared")):
+            action.setText(text if path else empty)
+            action.setEnabled(bool(path) and not why)
+            action.setToolTip("Open a folder tab first" if not path else
+                              f"{path}\n" + (f"Not now: {why}" if why else tip))
 
     def copy_folder(self, path: str) -> bool:
         """Right-click › Copy to…: ask where ``path`` goes. Whether it was asked."""
+        return self._ask_copy(path, CopyFolderDialog)
+
+    def pack_folder(self, path: str) -> bool:
+        """Right-click › Pack into zip…: ask where and how. Whether it was asked."""
+        return self._ask_copy(path, PackFolderDialog)
+
+    def _ask_copy(self, path: str, dialog: type[CopyFolderDialog]) -> bool:
         if self._closing or self.folder_copies.in_use(path):
             return False
-        CopyFolderDialog(self.folder_copies, path, self, self.copies_window.show_window).open()
+        dialog(self.folder_copies, path, self, self.copies_window.show_window).open()
         return True
 
     def copy_folder_in_current_tab(self) -> bool:
         target = self._place_root_target()
         return target is not None and self.copy_folder(target[1])
+
+    def pack_folder_in_current_tab(self) -> bool:
+        target = self._place_root_target()
+        return target is not None and self.pack_folder(target[1])
 
     def _folder_copied(self, path: str) -> None:
         """A copy took its name: tabs showing the folder it went into list that again."""
@@ -604,6 +617,10 @@ class HelabMainWindow(QMainWindow):
             self.action_copy_folder.setEnabled(False)  # Until the menu shows (aboutToShow).
             self.action_copy_folder.triggered.connect(self.copy_folder_in_current_tab)
             menu_file.addAction(self.action_copy_folder)
+            self.action_pack_folder = QAction(PACK_FOLDER_MENU, self)
+            self.action_pack_folder.setEnabled(False)  # Until the menu shows (aboutToShow).
+            self.action_pack_folder.triggered.connect(self.pack_folder_in_current_tab)
+            menu_file.addAction(self.action_pack_folder)
             # Q64.2: Folder info… for the tab's selected folder, also with the explorer hidden; ⌘I / Ctrl+I.
             self.action_folder_info = QAction(" Folder info…", self)
             self.action_folder_info.setShortcut(QKeySequence(FOLDER_INFO_SHORTCUT))
@@ -2378,6 +2395,7 @@ class HelabMainWindow(QMainWindow):
             current_folder_explorer.folderInfoRequested.connect(
                 lambda path, fe=current_folder_explorer: self.show_folder_info(path, fe))
             current_folder_explorer.copyRequested.connect(self.copy_folder)
+            current_folder_explorer.packRequested.connect(self.pack_folder)
             current_folder_explorer.selectionPathChanged.connect(self.update_folder_info_action)
             current_folder_explorer.loadStateChanged.connect(self._update_folder_details)
             current_folder_explorer.loadStateChanged.connect(self._update_cancel_loading_action)

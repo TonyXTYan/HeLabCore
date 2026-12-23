@@ -16,7 +16,8 @@ number or behaviour estimated, not measured on lab data).
 | **Copy to…** for plain folders, Window › Copies | built (2026-12-23) |
 | **Move to…**, with the cached data following | next |
 | Read a zip as a run folder | built (2026-12-23). Not yet: reusing the original folder's cached data (§6) |
-| Pack into zip; compare zip settings | next, in that order |
+| **Pack into zip…**, five methods, resumable | built (2026-12-23) |
+| Compare zip settings, with presets | next |
 | Per-drive catalogue, pointer files, other formats, cloud | not started |
 
 **Where the built copy differs from the text below:**
@@ -27,6 +28,8 @@ number or behaviour estimated, not measured on lab data).
 - An unfinished copy waits for the user's Resume; nothing goes on by itself at a start.
 - A folder holding a link is refused.
 - `archive.recent_change_warning` is `copy_recent_change_minutes`.
+- A zip's index is its last file, not its first, and there is no sidecar file: HeLab's app folder has the index too.
+- Zstandard zips are written and read on every Python, with the `zstandard` package.
 
 ## Purpose
 
