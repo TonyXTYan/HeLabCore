@@ -613,6 +613,34 @@ def test_a_stop_while_the_unfinished_copys_folder_is_made_leaves_nothing_in_the_
     job.check_copied()
 
 
+def test_two_writers_of_one_record_never_mix_and_leave_nothing(job: Job, monkeypatch: pytest.MonkeyPatch) -> None:
+    record, app_dir = records.save(job.app, job.record), job.app
+    replace_file = os.replace
+    wrote: list[bool] = []
+
+    def slow(old: str, new: str) -> None:
+        if not wrote:  # (Another process writes the same record between this one's file and its rename.)
+            wrote.append(True)
+            records.save(app_dir, record, error="the other's")
+        replace_file(old, new)
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", slow)
+        records.save(app_dir, record, error="this one's")
+    assert records.load(app_dir, record.id).error == "this one's"
+
+    def refuse(old: str, new: str) -> None:
+        raise OSError(28, "No space left on device")
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", refuse)
+        with pytest.raises(OSError):
+            records.save(app_dir, record, error="third")
+    assert records.load(app_dir, record.id).error == "this one's"
+    assert os.listdir(records.folder(app_dir)) == [f"{record.id}.json"]
+    (Path(records.folder(app_dir)) / f"{record.id}.json.half.tmp").write_text("{")
+    records.forget(app_dir, record.id)
+    assert os.listdir(records.folder(app_dir)) == []
+
+
 def test_discard_removes_a_folder_that_never_got_its_mark(job: Job) -> None:
     with pytest.raises(Crash):
         job.run(crash_at("making"))
