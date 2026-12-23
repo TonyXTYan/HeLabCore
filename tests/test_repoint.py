@@ -3,6 +3,7 @@ against the files there; anything else changes nothing and says what differs. Te
 from __future__ import annotations
 
 from dataclasses import replace
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -18,8 +19,10 @@ from helab.io_ops.repoint import cache_repoint, repoint
 from helab.utils.cache_store import PURGE_KINDS, CacheStore
 
 from test_clears_look_first import clear, convert, question, result, txy_in, waiting_save
+from test_convert_helab import write_raw as write_hits
+from test_convert_on_read import HITS, asked
 from test_only_copies import Archive, make_marker
-from test_raw_fill import write_raw
+from test_raw_fill import done, fill, write_raw
 from test_raw_layers_store import entry as raw_entry
 from test_txy_layers_store import part as txy_part, view as txy_view
 from test_txy_loading import first, opened, run_load
@@ -525,6 +528,144 @@ def test_a_days_settings_go_with_its_last_run(tmp_path: Path) -> None:
     with opened(archive.options, archive.drive) as store:
         read = store.read_constants([str(archive.drive / name) for name in ("day", "archived day")])
         assert [bool(item.value) for item in read.values()] == [False, True]
+
+
+def test_after_one_folders_settings_moved_the_next_still_waits_for_its_runs(tmp_path: Path) -> None:
+    archive = Archive(tmp_path, "day/1/a", "day/3/c")
+    day, new = archive.drive / "day", archive.drive / "archived day"
+    (day / "0").mkdir()
+    with opened(archive.options, archive.drive) as store:
+        for name, at in (("0", 40.0), ("3", 50.0)):  # ("0" holds no run: its constants move first.)
+            store.set_constants(str(day / name), {"trap_axial": at}, 5.0)
+    shutil.move(day, new)
+    (new / "3" / "c" / "data" / "run" / "d1.txt").unlink()
+    assert [run["outcome"] for run in move(archive, day, new)] == ["moved", "refused"]
+    with opened(archive.options, archive.drive) as store:
+        read = store.read_constants([str(folder / name) for folder in (day, new) for name in ("0", "3")])
+        assert [bool(item.value) for item in read.values()] == [False, True, True, False]
+
+
+def converted_on_read(tmp_path: Path) -> tuple[Archive, dict[str, Any]]:
+    """A run with raw files alone, converted by its load, and that load's TXY choice."""
+    archive = Archive(tmp_path)
+    source = archive.drive / "run" / "data" / "run"
+    source.mkdir(parents=True)
+    for shot in (1, 2):
+        write_hits(source, shot, HITS[shot])
+    archive.folders["run"] = source
+    choice = asked()
+    assert first(run_load(source, tmp_path, archive.options, txy=choice), "loaded")["load_counts"]["converted"] == 2
+    return archive, choice
+
+
+def test_shots_converted_when_read_arent_converted_again_where_the_times_changed(tmp_path: Path) -> None:
+    archive, choice = converted_on_read(tmp_path)
+    assert done(fill(archive.folders["run"], archive.options))["saved"] == 2  # (Their checksums.)
+    new = run_moved(archive, "run", "archive")
+    at = int(time.time() - 300) * 10**9
+    for file in new.iterdir():
+        os.utime(file, ns=(at, at))
+    assert move(archive, archive.folders["run"], new)[0]["outcome"] == "moved"
+    loaded = first(run_load(new, tmp_path, archive.options, txy=choice), "loaded")
+    assert loaded["load_counts"].get("converted", 0) == 0 and loaded["load_counts"]["reused_disk"] == 2
+    assert [entry[2] for entry in loaded["fingerprint"]] == [at, at]
+
+
+@pytest.mark.parametrize("recorded", [True, False])
+def test_the_checksum_a_conversion_kept_of_its_raw_file_is_enough(tmp_path: Path, recorded: bool) -> None:
+    """Rows converted when read, whose pulses aren't cached, of files the converter wrote TXY of too."""
+    from helab.convert.provenance import open_index
+    archive, _ = converted_on_read(tmp_path)
+    source = archive.folders["run"]
+    index = open_index(os.path.dirname(convert(archive, "run")), write=True)
+    for shot in (1, 2):
+        index.conn.execute("UPDATE shots SET raw_sha256 = ? WHERE shot = ?", (
+            hashlib.sha256((source / f"d{shot}.txt").read_bytes()).hexdigest() if recorded else "", shot))
+    index.close()
+    new = run_moved(archive, "run", "archive")
+    then = time.time() - 300
+    for shot in (1, 2):
+        os.utime(new / f"d{shot}.txt", (then, then))
+    [run] = move(archive, source, new)
+    assert (run["outcome"], run["differ"]) == (("moved", 0) if recorded else ("refused", 2))
+
+
+def beside(archive: Archive) -> str:
+    """The run's cached TXY as read from HeLab's own text of shot 1, beside its raw file; that file's name."""
+    name = "d_txy_helab_m19v1_1.txt"
+    file = archive.folders["run"] / name
+    file.write_text("1.5,2,3\n")
+    then = time.time() - 600
+    os.utime(file, (then, then))
+    with opened(archive.options, archive.drive) as store:
+        entries = [[1, file.stat().st_size, file.stat().st_mtime_ns, "txy", 0, 2, 0, 1]]
+        store._conn.execute("UPDATE txy_layers SET layer = 'helab:x', entries = ?", (json.dumps(entries),))
+        store._conn.execute("UPDATE txy_segments SET layer = 'helab:x'")
+        store._conn.execute("DELETE FROM txy_views")
+    return name
+
+
+def test_helabs_txy_beside_the_raw_files_must_be_settled_too(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from helab.io_ops import fingerprints
+    archive = Archive(tmp_path, "run")
+    name = beside(archive)
+    new = run_moved(archive, "run", "archive")
+    old, now = archive.folders["run"], (new / name).stat().st_mtime
+    monkeypatch.setattr(fingerprints, "SETTLE_SECONDS", 1000.0)
+    for shot in (1, 2):
+        os.utime(new / f"d{shot}.txt", (now - 3600, now - 3600))
+    [run] = move(archive, old, new)
+    assert (run["outcome"], run["reason"]) == ("refused", "unsettled") and "TXY of shot 1" in run["detail"]
+    monkeypatch.setattr(fingerprints, "SETTLE_SECONDS", 100.0)
+    assert move(archive, old, new)[0]["outcome"] == "moved"
+
+
+def test_helabs_txy_beside_the_raw_files_that_changes_meanwhile_moves_nothing(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    archive = Archive(tmp_path, "run")
+    name = beside(archive)
+    new = run_moved(archive, "run", "archive")
+    compare = repointing._Mover._compare
+
+    def changing(mover: Any, *args: Any) -> Any:
+        match = compare(mover, *args)
+        (new / name).write_text("1.5,2,3\n1.6,2,3\n")
+        return match
+    monkeypatch.setattr(repointing._Mover, "_compare", changing)
+    [run] = move(archive, archive.folders["run"], new)
+    assert run["reason"] == "changed" and cached(archive, archive.folders["run"])[:2] == (1, 2)
+
+
+def test_a_conversion_recorded_just_before_keeps_the_new_folders_converted_txy(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Another process records a shot of the new folder as the move of the records begins."""
+    from helab.convert import provenance
+    archive = Archive(tmp_path, "run")
+    folder = convert(archive, "run")
+    root, name = os.path.split(folder)
+    [record] = [one for one in provenance.read_shots(root, name).values() if one.shot == 1]
+    index = provenance.open_index(root, write=True)
+
+    class Late:
+        """The connection, with the other process's write just before the lock is taken."""
+        def __init__(self, conn: Any) -> None:
+            self.conn = conn
+
+        def __getattr__(self, called: str) -> Any:
+            return getattr(self.conn, called)
+
+        def execute(self, sql: str, *args: Any) -> Any:
+            if sql == "BEGIN IMMEDIATE":
+                other = provenance.open_index(root, write=True)
+                other.record("theirs", "root://u/new", "/new", replace(record, txy_size=77), 600.0)
+                other.close()
+            return self.conn.execute(sql, *args)
+    renamed: list[str] = []
+    monkeypatch.setattr(index, "conn", Late(index.conn))
+    assert not index.move_folder(name, "theirs", "root://u/new", "/new", {}, lambda: renamed.append("done"), lambda: None)
+    index.close()
+    assert not renamed and len(provenance.read_shots(root, name)) == 2
+    assert [one.txy_size for one in provenance.read_shots(root, "theirs").values()] == [77]
 
 
 def test_helabs_converted_txy_go_along(tmp_path: Path) -> None:
