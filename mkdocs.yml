@@ -113,6 +113,9 @@ nav:
       - how-to/activity.md
       - how-to/folder-info.md
       - how-to/convert-txy.md
+      - how-to/copy-folders.md
+      - how-to/pack-folders.md
+      - how-to/zip-folders.md
       - how-to/write-a-script.md
       - how-to/share-scripts.md
       - how-to/plugins.md

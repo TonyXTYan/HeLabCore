@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Iterator, get_args, get_type_hints
 
 from helab.io_ops import events
+from clearing_helpers import clear_answered
 
 ROOT = Path(__file__).resolve().parent.parent
 HELPER = [*sorted((ROOT / "helab" / "io_ops").glob("*.py")), ROOT / "helab" / "io_helper.py"]
@@ -162,7 +163,7 @@ def test_the_converted_txy_summary_is_the_declared_shape(tmp_path: Path, private
     from helab.utils.cache_store import store_root
     sent: list[Any] = []
     cache_admin({"directory": store_root(private_store)}, "inventory", sent.append, temps=str(tmp_path / "temps"))
-    cache_admin({"directory": store_root(private_store)}, "clear_converted_txy", sent.append,
+    clear_answered({"directory": store_root(private_store)}, "clear_converted_txy", sent.append,
                 temps=str(tmp_path / "temps"))
     summaries = [event["inventory"]["converted_txy"] for event in sent if event["kind"] == "inventory"]
     summaries += [event["converted_txy"] for event in sent

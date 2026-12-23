@@ -14,7 +14,10 @@ It runs on macOS, Windows and Linux.
 - **Doing something specific?** The how-to guides cover
   [marking a data root](how-to/data-root.md) so HeLab can cache a folder on disk,
   [following a folder live](how-to/live.md),
-  [converting raw files to TXY](how-to/convert-txy.md) and
+  [converting raw files to TXY](how-to/convert-txy.md),
+  [copying or moving a run to another drive](how-to/copy-folders.md),
+  [packing a run into a zip](how-to/pack-folders.md),
+  [opening a zipped run](how-to/zip-folders.md) and
   [writing your own analysis script](how-to/write-a-script.md).
 - **Working in a group?** [Share scripts and detector profiles](how-to/share-scripts.md) using a folder or your own repository.
 - **Looking something up?** See the [command line](reference/command-line.md), the
@@ -27,7 +30,8 @@ It runs on macOS, Windows and Linux.
 
 - It never changes or deletes your raw data files or existing TXY files. It writes into a data
   folder only the `.helab-root` marker you ask for and converted TXY files, when you turn that on for the
-  folder or choose to write TXY beside the raw files.
+  folder or choose to write TXY beside the raw files. **Copy to…** writes a new folder where you say, and
+  only reads the original.
 - It never reads a file that is still being written: a file modified within the last few
   seconds waits until it settles.
 - It never removes your cached data, settings or presets without asking, apart from the routine

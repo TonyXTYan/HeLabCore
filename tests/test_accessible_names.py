@@ -466,6 +466,13 @@ def missing_shots(cache: FolderCache, path: Path) -> QWidget:
     return window
 
 
+def last_copies(cache: FolderCache, path: Path) -> QWidget:
+    from helab.views.LastCopiesDialog import LastCopiesDialog
+    run = {"token": "t", "path": str(path / "run1"), "why": "gone", "detail": "", "missing": 2, "changed": 0,
+           "raw_shots": 2, "txy_shots": 2, "converted_shots": 0, "bytes": 1000, "seen_at": 1.7e9}
+    return LastCopiesDialog({"runs": [run], "more": 0, "folders": 1, "bytes": 1000, "whole": False})
+
+
 def root_duplicates(cache: FolderCache, path: Path) -> QWidget:
     from helab.views.RootDuplicatesWindow import RootDuplicatesWindow
     window = RootDuplicatesWindow(cache)
@@ -525,6 +532,45 @@ def txy_list(cache: FolderCache, path: Path) -> QWidget:
     return TxyListDialog("TXY for this folder", "This folder's tab and Live read:", ("m23v1", "External"), "m19v1",
                          {"m19v1": "matlab-2019", "m23v1": "matlab-2023-lab-edit"}, "As Settings",
                          "HeLab Default (m19v1) › External")
+
+
+def copy_folder(cache: FolderCache, path: Path) -> QWidget:
+    from helab.views.CopiesWindow import CopyFolderDialog
+    from helab.views.folder_copies import FolderCopies
+    return CopyFolderDialog(FolderCopies(cache, str(path / "app")), str(path))
+
+
+def move_folder(cache: FolderCache, path: Path) -> QWidget:
+    from helab.views.CopiesWindow import MoveFolderDialog
+    from helab.views.folder_copies import FolderCopies
+    return MoveFolderDialog(FolderCopies(cache, str(path / "app")), str(path))
+
+
+def pack_folder(cache: FolderCache, path: Path) -> QWidget:
+    from helab.views.CopiesWindow import PackFolderDialog
+    from helab.views.folder_copies import FolderCopies
+    return PackFolderDialog(FolderCopies(cache, str(path / "app")), str(path))
+
+
+def mark_original(cache: FolderCache, path: Path) -> QWidget:
+    from helab.archive import records
+    from helab.views.CopiesWindow import MarkDialog
+    from helab.views.folder_copies import FolderCopies
+    return MarkDialog(FolderCopies(cache, str(path / "app")), records.new("copy", str(path), str(path / "copy")))
+
+
+def zip_benchmark(cache: FolderCache, path: Path) -> QWidget:
+    from helab.views.ZipBenchmark import ZipBenchmarkDialog
+    from helab.views.folder_copies import FolderCopies
+    return ZipBenchmarkDialog(FolderCopies(cache, str(path / "app")), str(path))
+
+
+def copies_window(cache: FolderCache, path: Path) -> QWidget:
+    from helab.views.CopiesWindow import CopiesWindow
+    from helab.views.folder_copies import FolderCopies
+    copies = FolderCopies(cache, str(path / "app"))
+    copies.start(str(path), str(path.parent / "copy"))
+    return CopiesWindow(copies)
 
 
 def convert_folder(cache: FolderCache, path: Path) -> QWidget:
@@ -605,6 +651,7 @@ DIALOGS: dict[str, tuple[Callable[[FolderCache, Path], QWidget], tuple[str, ...]
     "presets inspector": (presets_inspector, ("PresetsInspector",)),
     "folder constants": (folder_constants, ("FolderConstantsDialog", "PresetCombo")),
     "missing shots": (missing_shots, ("MissingShotsWindow",)),
+    "last copies": (last_copies, ("LastCopiesDialog",)),
     "root duplicates": (root_duplicates, ("RootDuplicatesWindow",)),
     "copy root": (copy_root, ("CopyRootDialog",)),
     "manual marker": (manual_marker, ("ManualMarkerDialog",)),
@@ -616,6 +663,12 @@ DIALOGS: dict[str, tuple[Callable[[FolderCache, Path], QWidget], tuple[str, ...]
     "correlation plot": (correlation_plot, ("CorrelationPlot",)),
     "txy list": (txy_list, ("TxyListDialog", "TxyListEditor")),
     "convert folder": (convert_folder, ("ConvertFolderDialog",)),
+    "copy folder": (copy_folder, ("CopyFolderDialog",)),
+    "move folder": (move_folder, ("MoveFolderDialog",)),
+    "pack folder": (pack_folder, ("PackFolderDialog",)),
+    "zip benchmark": (zip_benchmark, ("ZipBenchmarkDialog",)),
+    "mark original": (mark_original, ("MarkDialog",)),
+    "copies": (copies_window, ("CopiesWindow",)),
     "update window": (update_window, ()),  # (helab/updates, outside the guarded packages: walked anyway.)
 }
 COVERED.update({name: f"test_dialog[{case}]" for case, (_, names) in DIALOGS.items() for name in names})

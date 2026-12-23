@@ -31,6 +31,7 @@ from helab.utils.io_service import IOService
 from helab.views.plots.instance import AnalysisInstance
 from test_constant_layers import FallTime
 from test_folder_flags import admin, frozen
+from clearing_helpers import clear_answered
 
 # A folder as FolderCache keys it (``FolderCache.key``: on Windows with a drive letter).
 RUN = os.path.abspath("/data/run")
@@ -425,10 +426,10 @@ def test_the_cache_tab_shows_and_clears_converted_txy(qtbot: QtBot, monkeypatch:
         tab.clear_converted()
         assert "Removes 2 TXY files HeLab converted" in asked[0] and "from the cache and temp folders" in asked[0]
         clear = admin(service, "clear_converted_txy")
-        assert clear.payload["params"] == {"temps": constants.DIR_TEMPS}
+        assert clear.payload["params"] == {} and clear.payload["temps"] == constants.DIR_TEMPS
         tab.detach()
         cleared: list[Any] = []
-        cache_admin(store_options(), "clear_converted_txy", cleared.append, **clear.payload["params"])
+        clear_answered(store_options(), "clear_converted_txy", cleared.append, temps=clear.payload["temps"])
         assert cleared[0] == {"kind": "removed", "kinds": ["converted_txy"], "paths": None, "datasets": 0,
                               "bytes": 1502 + 498}
         assert helab_txy.converted_usage(root)["files"] == 0 and helab_txy.converted_usage(str(temp.parent))["files"] == 0

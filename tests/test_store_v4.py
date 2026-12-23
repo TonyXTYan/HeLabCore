@@ -21,6 +21,7 @@ from helab.utils import cache_move, cache_store, legacy_store, store_v4
 from helab.utils.cache_move import COPY, RENAME
 from helab.utils.cache_store import CacheStore, DatasetRecord, SaveRejected, StoreReadOnly
 from helab.utils.legacy_store import LegacyStore, LegacyUnavailable
+from clearing_helpers import clear_ticked
 
 A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 RUN = f"root://{A}/run"
@@ -98,8 +99,9 @@ def test_with_the_switch_off_store_v3_is_live_and_no_store_v4_is_ever_made(priva
     try:
         assert store_options()["directory"] == os.path.join(private_store, "store-v3")
         assert cache_store.store_root(private_store).endswith("store-v3")
-        for action in ("inventory", "sweep", "presets"):
-            cache_admin(store_options(), action, lambda event: None, **({"rows": []} if action == "presets" else {}))
+        for action in ("inventory", "sweep"):
+            cache_admin(store_options(), action, lambda event: None)
+        cache_admin(store_options(), "presets", lambda event: None, rows=[])
         with CacheStore(cache_store.store_root(private_store)) as store:
             save(store)
             save_result(store)
@@ -560,7 +562,7 @@ def test_keep_never_brings_back_what_store_v4_removed(tmp_path: Path, removal: s
         elif removal == "every summary":
             v4.remove(("summaries",))
         elif removal == "the root's cached data":
-            v4.clear_root(A)
+            clear_ticked(v4, root=A)
         elif removal == "a None save":
             v4.save_record("summaries", RUN, None, v4.guard([RUN], ("summaries",)))
         elif removal == "a purge by age":

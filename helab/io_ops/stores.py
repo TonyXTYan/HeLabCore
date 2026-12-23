@@ -290,7 +290,7 @@ def _results_removed_event(removal: Any, *, evicted: bool = False) -> RemovedEve
 def _removed_event(removal: Any) -> RemovedEvent:
     """What a removal did, for ``FolderCache.removed``; ``paths`` None means every path of those kinds."""
     return {"kind": "removed", "kinds": list(removal.kinds),
-            "paths": None if removal.paths is None else list(removal.paths),
+            "paths": None if removal.paths is None else [*removal.paths, *getattr(removal, "data_only", ())],
             "datasets": removal.datasets, "bytes": removal.dataset_bytes}
 
 
