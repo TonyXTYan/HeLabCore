@@ -55,4 +55,6 @@ the run any more: nothing that relies on a copy may go by the contents alone.
   exit is confirmed; after a task that ended by itself the generation goes up, since `submit` takes an equal key still in `active` as a duplicate.
 - **The Live block** (Tony, 2026-12-21: refused, not warned): `FolderCopies.in_use` (Live or a conversion on the folder, inside it or
   above it, in any tab) stops a copy; `copying` stops `live_unavailable` and `convert_unavailable`. Paths compare by text.
+- **Same names.** `_run` refuses a file whose name is there already, and `_names_lost` runs before the read-back, so a drive that ignores
+  capitals or accents is named as the reason, never as a bad drive. `_tidy` and `_drift` compare names as `same_name` does (HFS+).
 - `placed` lists the destination's parent again in tabs showing it. `events.COPY_DONE` and `COPY_STOPPED` notify.
