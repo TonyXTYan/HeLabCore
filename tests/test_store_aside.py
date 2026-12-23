@@ -67,7 +67,9 @@ def lose(root: Path, how: str) -> None:
         database.write_bytes(database.read_bytes()[:3 * 4096])
     elif how == "no tables":
         database.unlink()
-        sqlite3.connect(database).executescript("CREATE TABLE other (x); INSERT INTO other VALUES (1);").close()
+        conn = sqlite3.connect(database)
+        conn.executescript("CREATE TABLE other (x); INSERT INTO other VALUES (1);")
+        conn.close()
 
 
 @pytest.mark.parametrize("how", ["missing", "empty", "zeros", "text", "cut", "no tables"])
@@ -201,6 +203,7 @@ def test_no_store_is_set_aside_while_another_helper_opens_it(archived: Path, mon
     with store_aside.in_place(), store_aside.in_place():  # (Openings share it.)
         with pytest.raises(store_aside.NotKept):
             store_aside.set_aside(str(archived))
+    monkeypatch.undo()  # (Windows may take a moment to give a lock back.)
     assert store_aside.set_aside(str(archived))
 
 
