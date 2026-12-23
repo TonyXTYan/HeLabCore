@@ -96,6 +96,7 @@ def test_the_menu_offers_it_only_while_the_server_is_on(qtbot: QtBot, tmp_path: 
 
 def test_settings_shows_the_list_and_takes_a_folder_off_at_once(qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(AgentAccess, "can_be_whole", lambda: True)
+    monkeypatch.setattr(AgentAccess, "agent_folder", lambda name: str(tmp_path / "agent" / name))
     mine = tmp_path / "scripts"
     settings = app_settings()
     settings.setValue(SCRIPT_FOLDERS_SETTING, json.dumps([str(mine)]))

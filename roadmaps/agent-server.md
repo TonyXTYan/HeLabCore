@@ -394,7 +394,7 @@ An audit hook alone would not do for code nobody has read: Qt's `QFile` and `cty
 
 | System | How | Writes outside the temporary folder | Reads of data and home folders | Network |
 |---|---|---|---|---|
-| Linux 6.2+ | Landlock, set by the process on itself before any script loads | refused | refused | TCP refused from 6.7 |
+| Linux 6.2+ | Landlock and a filter on system calls, set by the process on itself before any script loads | refused | refused | refused |
 | macOS | started through `sandbox-exec` with a profile | refused | refused | refused |
 | Windows | low integrity level, set by the process on itself; the temporary folder is marked low | refused on local drives | not refused | not refused |
 

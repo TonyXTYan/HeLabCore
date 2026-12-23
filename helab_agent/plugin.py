@@ -49,7 +49,7 @@ def _serve(host: Host) -> int:
     app, data = app_folder(), host.data_folder()
     if update_in_progress(app):
         raise RuntimeError("HeLab is being updated. Start it again when that has finished.")
-    return serve(Service(app, data, host.headless()), CallLog(data / "logs"), host.version)
+    return serve(Service(app, data, host.headless()), CallLog(data / "logs"), host.version, host.enabled)
 
 
 def check(host: Host) -> int:

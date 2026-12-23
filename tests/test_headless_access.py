@@ -147,3 +147,34 @@ def test_a_check_says_what_is_missing_or_odd(headless: Headless, tmp_path: Path)
     assert found["events"]["far_from_median"]["counts"][found["events"]["far_from_median"]["shots"].index(9)] == 300
     assert 1 not in found["events"]["far_from_median"]["shots"]
     assert snapshot(root) == before
+
+
+def test_a_name_that_would_lead_elsewhere_is_no_folder_here() -> None:
+    """A disk gives single names; an archive's list, read as a folder, can hold any text."""
+    for name in ("run 7", "2026-12-23 12:00", "a\\b", "C:"):
+        assert browse.one_name(name, windows=False)
+    for name in ("C:", "C:run", "d_txy:1", "a\\b", "..", ".", "", "a/b", "a\0b"):
+        assert not browse.one_name(name, windows=True), name
+    assert not any(browse.one_name(name, windows=False) for name in ("..", ".", "", "a/b", "a\0b"))
+
+
+def test_a_run_that_is_the_allowed_folder_itself_goes_by_its_label(headless: Headless, tmp_path: Path) -> None:
+    root, uuid = drive(tmp_path / "drive")
+    place = AllowedFolder("f1", "Beam time", str(root / "open" / "run a"), uuid)
+    assert headless.check(place, "")["name"] == "Beam time"
+    own = headless.run(RunRequest("", "helab.counts_per_shot", within=place)).answer
+    named = headless.run(RunRequest("run a", "helab.counts_per_shot", within=allowed(root / "open", uuid))).answer
+    assert own["run"]["name"] == "Beam time" and named["run"]["name"] == "run a"
+    assert (own["result_id"], own["data_sha256"]) == (named["result_id"], named["data_sha256"])
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows has them")
+def test_an_allowed_folder_that_became_a_junction_isnt_followed(headless: Headless, tmp_path: Path) -> None:
+    if sys.platform == "win32":
+        import _winapi
+        root, uuid = drive(tmp_path / "drive")
+        (root / "open").rename(root / "moved")
+        _winapi.CreateJunction(str(root / "private"), str(root / "open"))
+        with pytest.raises(HeadlessError) as caught:
+            headless.runs(allowed(root / "open", uuid))
+        assert caught.value.code == "links"

@@ -149,7 +149,7 @@ def answer(request: Mapping[str, Any], progress: Any) -> dict[str, Any]:
             raise HeadlessError("not_found", "This folder is marked deletable: use the copy that is kept.")
     record = load_run(path, request["out"], RunSettings.from_json(request["settings"]),
                       bool(request.get("links")) and not within, progress,
-                      browse.shown(os.path.basename(path)) if within else "")
+                      (browse.shown(os.path.basename(path)) if path != within["path"] else within["label"]) if within else "")
     return browse.checked(record, request["out"]) if checking else record
 
 

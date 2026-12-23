@@ -132,6 +132,8 @@ All three folders are in `<app folder>/plugins/agent/`.
 - **A run is `<folder ID>/<name>`**, looked up by `helab/headless/browse.py` in the reader, one listed level at a time: a path,
   `..`, a link, a junction, a mount point or a hidden folder matches nothing, and the root's UUID must be the allowed one. A
   name that could mislead (control or direction characters, over 120 long, `#`) is told cleaned, with a hash to ask by.
+  A name that isn't a single one (an archive's `C:`) is passed over (`one_name`). A run that is the allowed folder itself goes
+  by the person's label for it, not by the folder's name.
 - **A script an agent wrote** (`RunRequest.unread`) runs only where the barrier is `whole`: every write and read elsewhere is
   refused by the system, on any drive. Never on Windows, whose integrity level a network drive's server doesn't know. The
   service refuses it first, the compute process again by the barrier it has. A person's ticked folder needs only `writes`.

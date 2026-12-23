@@ -119,15 +119,21 @@ def _keep_error(app: str, plugin: str, text: str) -> None:
 class AppHost:
     """The ``Host`` a plugin's command gets."""
 
-    def __init__(self, plugin: str, app: str) -> None:
+    def __init__(self, plugin: str, app: str, key: str = "") -> None:
         from helab._version import __version__
         self.version = __version__
+        self._key = key
         self._folder = plugins_folder(app) / plugin
 
     def data_folder(self) -> Path:
         """The plugin's own folder, made if it isn't there."""
         self._folder.mkdir(parents=True, exist_ok=True)
         return self._folder
+
+    def enabled(self) -> bool:
+        """Whether the person still has it turned on."""
+        from helab.utils.settings_store import app_settings
+        return self._key in turned_on(app_settings())
 
     def headless(self, limits: Limits | None = None) -> Headless:
         """Runs analyses without the window."""
@@ -174,7 +180,7 @@ def run(word: str, arguments: Sequence[str]) -> int:
             raise RuntimeError(f"it was made for another HeLab (plugin interface {plugin.api}; this HeLab has {PLUGIN_API})")
         if plugin.id != item.id:
             raise ValueError(f"it calls itself {plugin.id!r}")
-        code = int(plugin.main(list(arguments), AppHost(item.id, app)) or 0)
+        code = int(plugin.main(list(arguments), AppHost(item.id, app, item.key)) or 0)
     except KeyboardInterrupt:
         return 130
     except Exception as error:

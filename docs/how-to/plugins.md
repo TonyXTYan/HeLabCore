@@ -64,3 +64,4 @@ PLUGIN = Plugin("count", "Count events", main)
 - `host.version`: HeLab's version;
 - `host.data_folder()`: a folder of the plugin's own, for its files;
 - `host.headless()`: analyses without the window, on data that is only read.
+- `host.enabled()`: whether the plugin is still turned on. A command that runs on asks now and then, and ends when not.

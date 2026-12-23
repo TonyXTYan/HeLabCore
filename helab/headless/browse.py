@@ -36,9 +36,15 @@ def _mark(name: str) -> str:
     return hashlib.sha256(os.fsencode(name)).hexdigest()[:8]
 
 
-def _junction(entry: os.DirEntry[str]) -> bool:
+def _junction(info: os.stat_result) -> bool:
     """A Windows folder junction, which ``is_symlink`` doesn't count (``os.path.isjunction`` is from Python 3.12)."""
-    return sys.platform == "win32" and getattr(entry.stat(follow_symlinks=False), "st_reparse_tag", 0) == stat.IO_REPARSE_TAG_MOUNT_POINT
+    return sys.platform == "win32" and getattr(info, "st_reparse_tag", 0) == stat.IO_REPARSE_TAG_MOUNT_POINT
+
+
+def one_name(name: str, windows: bool = sys.platform == "win32") -> bool:
+    """Whether ``name`` is a single name, so that a path made with it stays in its folder. What a disk gives always is; a name
+    from inside an archive (``C:``) needn't be."""
+    return name not in ("", ".", "..") and not any(character in name for character in ("/\0\\:" if windows else "/\0"))
 
 
 def _folders(path: str) -> list[os.DirEntry[str]]:
@@ -48,7 +54,7 @@ def _folders(path: str) -> list[os.DirEntry[str]]:
     try:
         with _scandir(path, "headless: runs") as entries:
             found = [entry for entry in entries if not entry.name.startswith(".") and not entry.is_symlink()
-                     and _is_dir(entry) and not _junction(entry)
+                     and one_name(entry.name) and _is_dir(entry) and not _junction(entry.stat(follow_symlinks=False))
                      and not os.path.ismount(entry.path)]
     except OSError as error:
         raise HeadlessError("not_found", f"This folder can't be read: {error.strerror or type(error).__name__}") from error
@@ -64,7 +70,7 @@ def resolve(within: Mapping[str, str], name: str) -> str:
         raise HeadlessError("not_found", "This allowed folder isn't there now, or another drive is in its place. Allow it "
                                          "again in HeLab if it has moved.")
     path = within["path"]
-    if os.path.islink(path):
+    if os.path.islink(path) or _junction(os.lstat(path)):
         raise HeadlessError("links", "This allowed folder is a link now, which isn't followed.")
     parts = [part for part in name.split("/") if part]
     if len(parts) > DEPTH:
@@ -104,7 +110,7 @@ def _described(path: str, name: str) -> dict[str, Any]:
             for file in inside:
                 if matched := file_kinds.match(file.name):
                     kinds.setdefault(matched[0].name, {})[matched[1]] = file.path
-                elif not file.name.startswith(".") and not file.is_symlink() and _is_dir(file):
+                elif not file.name.startswith(".") and one_name(file.name) and not file.is_symlink() and _is_dir(file):
                     folders += 1
     except OSError as error:
         item["problem"] = f"can't be read: {error.strerror or type(error).__name__}"

@@ -9,11 +9,12 @@ from dataclasses import dataclass
 import hashlib
 import os
 from pathlib import Path
+import queue
 import re
 import sys
 import tempfile
 import threading
-from typing import Any
+from typing import Any, TypeVar
 
 from helab.headless import barrier
 from helab.headless.access import Access, AllowedFolder, read_access
@@ -25,6 +26,8 @@ from helab_agent.replies import cut, output_page, overview
 from helab_agent.scripts import EXAMPLE, AgentScripts, ScriptProblem, Version
 
 WAIT = 45.0
+DRIVE_WAIT = 2.0  # (For a look at whether a folder is there.)
+T = TypeVar("T")
 SHOW = ("numbers", "picture", "interactive")
 AGENT = re.compile(r"agent:([^@]*)(?:@(\d{1,6}))?")
 YOURS = re.compile(r"(scripts-[0-9a-f]{6}):(.+)", re.DOTALL)
@@ -66,6 +69,7 @@ class Service:
         self.scripts = AgentScripts(data / "scripts")
         self.pages = data / "results"
         self.jobs = Jobs(size_of)
+        self._waiting: dict[str, queue.Queue[Any]] = {}
 
     def end(self) -> None:
         """Stop the work and take no more; ``close`` waits for it."""
@@ -89,6 +93,33 @@ class Service:
         if access.write_scripts:
             allowed.add("agent")
         self.jobs.forget(lambda needs: needs <= allowed, STOPPED)
+
+    def _soon(self, name: str, work: Callable[[], T], otherwise: T) -> T:
+        """``work``'s answer, or ``otherwise`` when a drive that doesn't answer holds it up. One try at a time for each ``name``."""
+        waiting = self._waiting.get(name)
+        patience = DRIVE_WAIT if waiting is None else 0.05  # (It has had its time once already.)
+        if waiting is None:
+            answers: queue.Queue[Any] = queue.Queue()
+
+            def look() -> None:
+                try:
+                    answers.put(work())
+                except OSError:
+                    answers.put(otherwise)
+            threading.Thread(target=look, name="agent look", daemon=True).start()
+            waiting = self._waiting[name] = answers
+        try:
+            found: T = waiting.get(timeout=patience)
+        except queue.Empty:
+            return otherwise
+        self._waiting.pop(name, None)
+        return found
+
+    def _real(self, path: str) -> str:
+        return self._soon(f"real {path}", lambda: os.path.realpath(path), path)
+
+    def _reachable(self, path: str) -> bool:
+        return self._soon(f"there {path}", lambda: os.path.isdir(path), False)
 
     def _folder(self, access: Access, run: str) -> tuple[AllowedFolder, str]:
         identifier, _, name = run.partition("/")
@@ -131,7 +162,7 @@ class Service:
 
     def list_folders(self) -> Reply:
         """The allowed folders."""
-        folders = [{"folder": folder.id, "label": folder.label, "reachable": os.path.isdir(folder.path)} for folder in self.access().folders]
+        folders = [{"folder": folder.id, "label": folder.label, "reachable": self._reachable(folder.path)} for folder in self.access().folders]
         hint = {} if folders else {"hint": "Nothing is allowed yet. The person allows a folder in HeLab's window: right-click it › "
                                            "Allow agents to read…, or Settings › Plugins."}
         return Reply({"folders": folders, **hint})
@@ -182,7 +213,10 @@ class Service:
         return self._answer(self.jobs.add(work, frozenset(script_folder_id(path) for path in access.scripts)))
 
     def _one(self, folder: str, wanted: str, origin: str, asked: str, cancel: threading.Event) -> dict[str, Any]:
-        given = self.headless.catalogue(folder, cancel, origin == "agent")
+        try:
+            given = self.headless.catalogue(folder, cancel, origin == "agent")
+        except HeadlessError as error:
+            raise unquoted(error) if origin == "yours" else error
         own = [item for item in given["analyses"] if (item["origin"] != "bundled") == bool(folder)
                and (item["analysis"] == wanted or origin == "agent")]
         if len(own) != 1:
@@ -290,7 +324,8 @@ class Service:
         access = self.access()
         found = {self.app, str(self.data), self.headless.temporary(), tempfile.gettempdir(), os.path.expanduser("~"), sys.prefix,
                  str(Path(__file__).parents[1]), *(folder.path for folder in access.folders), *access.scripts}
-        found |= {os.path.realpath(place) for place in found if place}
+        allowed = {*(folder.path for folder in access.folders), *access.scripts}  # (These can be on a drive that doesn't answer.)
+        found |= {self._real(place) if place in allowed else os.path.realpath(place) for place in found if place}
         return sorted((place for place in found if len(place.rstrip("/\\")) > 3), key=len, reverse=True)
 
     def clean(self, value: Any) -> Any:
@@ -342,7 +377,9 @@ def unquoted(error: HeadlessError) -> HeadlessError:
 
 def without_source(text: str) -> str:
     """A traceback without the lines of code it quotes: a person's script stays theirs."""
-    return "\n".join(line for line in text.splitlines() if not re.match(r"[\s|]{4,}\S", line) or re.match(r"[\s|+]*(File \"|[+-]+)", line))
+    # (Kept of the indented lines: those that name a file, and the rulers of an exception group.)
+    return "\n".join(line for line in text.splitlines() if not re.match(r"[\s|]{4,}\S", line) or re.match(r"[\s|+]*File \"", line)
+                     or re.fullmatch(r"[\s|]*\+[-+]{3,}( (\d+|\.\.\.) -{3,})?\s*", line))
 
 
 def scrub(value: Any, places: Sequence[str]) -> Any:

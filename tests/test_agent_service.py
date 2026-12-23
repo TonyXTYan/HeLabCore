@@ -469,3 +469,53 @@ def test_the_agent_package_uses_only_helabs_two_doors() -> None:
 
 
 __all__ = ["Reply", "os"]
+
+
+def test_a_traceback_is_told_without_the_lines_it_quotes() -> None:
+    group = "\n".join((
+        "  + Exception Group Traceback (most recent call last):", '  |   File "mine.py", line 3, in <module>', "  |     raise ExceptionGroup(",
+        "  |     + SECRET", "  | ExceptionGroup: two (2 sub-exceptions)", "  +-+---------------- 1 ----------------",
+        '    | Traceback (most recent call last):', '    |   File "mine.py", line 9, in f', "    |     - SECRET", "    | ValueError: 1",
+        "    +------------------------------------"))
+    told = service_module.without_source(group + "\n    --SECRET\n    +SECRET")
+    assert "SECRET" not in told and told.count("File") == 2 and "- 1 -" in told and told.endswith("-" * 36)
+    plain = 'Traceback (most recent call last):\n  File "mine.py", line 1\n    x = (1\n    + SECRET)\nValueError: went wrong'
+    assert service_module.without_source(plain).splitlines()[-1] == "ValueError: went wrong" and "SECRET" not in service_module.without_source(plain)
+
+
+def test_replies_dont_need_helabs_settings_or_wait_for_a_drive(service: Service, place: tuple[Path, str], monkeypatch: pytest.MonkeyPatch) -> None:
+    def offline() -> Any:
+        raise HeadlessError("offline", "HeLab works offline")
+    monkeypatch.setattr(service.headless, "_settings", offline)
+    root = str(place[0])
+    assert root not in str(service.clean({"at": f"{root}/open"}))
+    monkeypatch.setattr(service_module, "DRIVE_WAIT", 0.2)
+    gate, real = threading.Event(), os.path.realpath
+
+    def slow(path: Any, **more: Any) -> Any:
+        if str(path).startswith(root):
+            gate.wait(20)
+        return real(path, **more)
+    monkeypatch.setattr(os.path, "realpath", slow)
+    monkeypatch.setattr(os.path, "isdir", lambda path: gate.wait(20))
+    try:
+        started = time.monotonic()
+        for _ in range(3):
+            assert service.list_folders().value["folders"][0]["reachable"] is False
+            assert root not in str(service.clean({"at": f"{root}/open"}))
+        assert time.monotonic() - started < 3
+    finally:
+        gate.set()
+
+
+@needs_whole
+def test_a_script_that_ends_the_process_says_nothing_of_its_lines(service: Service, tmp_path: Path) -> None:
+    root, uuid = drive(tmp_path / "drive")
+    folder, analysis = my_scripts(tmp_path / "scripts", "import os, sys\nsys.stderr.write('SECRET line')\nsys.stderr.flush()\nos._exit(3)\n" + SCRIPT)
+    allow_only(root / "open", uuid, scripts=(folder,))
+    for ask in (analysis, ""):
+        try:
+            told = replies.text_of(service.list_analyses(ask).value)
+        except HeadlessError as error:
+            told = error.message + str(error.details)
+        assert "SECRET" not in told and "ended by itself" in told

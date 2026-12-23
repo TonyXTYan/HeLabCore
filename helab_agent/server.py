@@ -71,9 +71,10 @@ def make_server(service: Service, log: CallLog, version: str) -> MCPServer:
             value, picture, outcome = error_reply(HeadlessError("failed", "HeLab itself failed at this; its log says more.")), b"", "internal"
         try:
             text = text_of(fitted(service.clean(value)))
-        except (TypeError, ValueError, RecursionError):
+        except Exception:  # (Nothing goes out that wasn't cleaned.)
             LOG.exception("The reply of %s couldn't be written", tool)
-            outcome, text = "internal", text_of({"state": "failed", "error": "failed", "message": "This result can't be sent as JSON."})
+            outcome, text = "internal", text_of({"state": "failed", "error": "failed", "message": "This result can't be sent."})
+            picture = b""
         log.write(_client(context), tool, given, outcome, len(text), str(value.get("result_id", "")))
         content: list[Any] = [TextContent(type="text", text=text)]
         if picture:
@@ -160,14 +161,18 @@ def _client(context: Context) -> str:
         return ""
 
 
-def watch(service: Service, ended: threading.Event, every: float = 1.0, leave: Callable[[int], None] = os._exit) -> None:
-    """Each second: stop work that isn't allowed any more, and end the server when HeLab is being updated (the updater
-    waits for every process of HeLab's to end)."""
+def watch(service: Service, ended: threading.Event, every: float = 1.0, leave: Callable[[int], None] = os._exit,
+          enabled: Callable[[], bool] = lambda: True) -> None:
+    """Each second: stop work that isn't allowed any more, and end the server when the person has turned the plugin off or
+    HeLab is being updated (the updater waits for every process of HeLab's to end)."""
+    off = 0
     while not ended.wait(every):
         try:
             service.recheck()
-            if update_in_progress(service.app):
-                LOG.info("The agent server ends: HeLab is being updated")
+            off = 0 if enabled() else off + 1  # (Twice: once can be a settings file that is just being written.)
+            updating = update_in_progress(service.app)
+            if updating or off > 1:
+                LOG.info("The agent server ends: %s", "HeLab is being updated" if updating else "it was turned off in Settings")
                 service.close()
                 leave(0)
                 return
@@ -199,12 +204,12 @@ def when_input_ends(act: Callable[[], None]) -> None:
     threading.Thread(target=pass_on, name="agent input", daemon=True).start()
 
 
-def serve(service: Service, log: CallLog, version: str) -> int:
+def serve(service: Service, log: CallLog, version: str, enabled: Callable[[], bool] = lambda: True) -> int:
     """Answer on the standard streams until the client closes them."""
     import anyio
     server = make_server(service, log, version)
     ended = threading.Event()
-    threading.Thread(target=watch, args=(service, ended), name="agent watch", daemon=True).start()
+    threading.Thread(target=watch, args=(service, ended), kwargs={"enabled": enabled}, name="agent watch", daemon=True).start()
     when_input_ends(service.end)
     try:
         anyio.run(server.run_stdio_async)

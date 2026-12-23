@@ -72,7 +72,7 @@ your network drives and other files: they run HeLab's analyses, and your script 
 | | A script can't write outside its own folder, whatever the drive | It can't read your files | It can't use the network |
 |---|---|---|---|
 | macOS | yes | yes | yes |
-| Linux (6.2 or later) | yes | yes | only TCP, from 6.7; else only Python's own ways are stopped |
+| Linux (6.2 or later, x86-64 or ARM64) | yes | yes | yes |
 | Windows (your ticked folders only) | on the computer's own drives; on a network drive only Python's own ways are stopped | **no** | **no**, only Python's own ways are stopped |
 
 Where the system can't do this, scripts don't run and HeLab's own analyses still do. `helab agent check` tells you.
@@ -89,8 +89,7 @@ switches the whole thing off.
 They are off for agents until you tick them in Settings › **Plugins**. Agents see their names, settings, what they print and
 their error messages, not the files.
 
-- **macOS and Linux:** they run closed in as in the table, so a script that reads a file from elsewhere fails there. On Linux
-  the system stops only TCP, and only from version 6.7; for the rest of the network only Python's own ways are stopped.
+- **macOS and Linux:** they run closed in as in the table, so a script that reads a file from elsewhere fails there.
 - **Windows:** a script can read any file you can, network drives included, and use the network. The list of folders you
   allowed doesn't hold for it. Tick a folder only if you trust every script in it with your other files and the network.
 
@@ -106,5 +105,6 @@ their error messages, not the files.
   it could only cause another analysis. If the same agent also browses the web, look at what it is allowed to do there.
 - Use it on an analysis computer, not on the one that takes data: a big run read by an agent competes for the drive.
 
-Stop at any time: Settings › **Plugins** › **Stop allowing** works at once and ends a run in progress. Every call is
+Stop at any time: Settings › **Plugins** › **Stop allowing** works at once and ends a run in progress. Turning **agent** off
+there (then **Save**) ends the server too, also one that is running. Every call is
 logged (**Open logs folder**).

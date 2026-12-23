@@ -24,6 +24,7 @@ from mcp.client.stdio import stdio_client
 from agent_data import SCRIPT, allow_only, drive, mine, needs_whole
 from headless_data import snapshot
 from helab.headless.barrier import can_be_whole
+from helab.headless.errors import HeadlessError
 from helab.headless.session import Headless, Limits
 from helab.plugins import registry
 from helab.utils import cache_locks
@@ -141,6 +142,36 @@ def test_the_server_leaves_when_helab_is_being_updated(service: Service) -> None
     finally:
         ended.set()
         thread.join(5)
+
+
+def test_the_server_leaves_when_it_is_turned_off(service: Service) -> None:
+    left: list[int] = []
+    on = [True, False, True, True]  # (Off once is a settings file that is just being written.)
+    ended = threading.Event()
+    thread = threading.Thread(target=watch, args=(service, ended, 0.02, left.append),
+                              kwargs={"enabled": lambda: on.pop(0) if len(on) > 1 else on[0]})
+    thread.start()
+    try:
+        time.sleep(0.5)
+        assert not left and on == [True]
+        on[0] = False
+        thread.join(10)
+        assert left == [0]
+    finally:
+        ended.set()
+        thread.join(5)
+
+
+def test_a_reply_that_cant_be_cleaned_isnt_sent(service: Service, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(value: Any) -> Any:
+        raise HeadlessError("offline", "HeLab works offline")
+    monkeypatch.setattr(service, "clean", broken)
+
+    async def story(client: Client) -> None:
+        result, value = await ask(client, "list_folders")
+        assert result.is_error and value == {"state": "failed", "error": "failed", "message": "This result can't be sent."}
+    talk(make_server(service, CallLog(tmp_path / "logs"), "0"), MODES[0], story)
+    assert "list_folders" in "".join(file.read_text(encoding="utf-8") for file in (tmp_path / "logs").iterdir())
 
 
 def server_command(site: Path, *words: str) -> tuple[list[str], dict[str, str]]:

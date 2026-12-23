@@ -238,7 +238,9 @@ class Child:
             if now - started > seconds:
                 raise HeadlessError("timed_out", f"The run was stopped after {seconds:,.0f} s.")
             if answer is None:
-                raise HeadlessError("crashed", "The process ended by itself.", {"ended": self.last_words()})
+                # (Its last words can quote a script or name a folder: for the log alone.)
+                LOG.warning("headless %s ended by itself: %s", self.kind, self.last_words())
+                raise HeadlessError("crashed", "The process ended by itself.")
             if not answer and now - heard > quiet:
                 raise HeadlessError("timed_out", f"Nothing was heard for {quiet:,.0f} s, so the run was stopped. Is its drive "
                                                  "connected?")
@@ -371,8 +373,6 @@ class Headless:
                 answer["closed_in_by"] = compute.barrier
                 return _outcome(answer, out)
             except HeadlessError as error:
-                if error.code == "crashed":
-                    LOG.warning("headless run ended by itself: %s", error.details.pop("ended", ""))
                 if request.folder and "origin" in error.details:
                     error.details["origin"] = request.origin
                 raise
@@ -420,8 +420,9 @@ class Headless:
                 self._rest()
 
     def temporary(self) -> str:
-        """HeLab's temp folder, which this session's own is in."""
-        return self._settings().temps
+        """HeLab's temp folder, which this session's own is in. Known also while HeLab's settings can't be used."""
+        from helab.utils import constants
+        return constants.DIR_TEMPS
 
     def close(self) -> None:
         """End both processes and remove their folder."""
@@ -579,7 +580,7 @@ def _outcome(answer: dict[str, Any], out: str) -> Outcome:
 
 
 def _within(folder: AllowedFolder | None) -> dict[str, Any]:
-    return {} if folder is None else {"within": {"path": folder.path, "root": folder.root}}
+    return {} if folder is None else {"within": {"path": folder.path, "root": folder.root, "label": folder.label}}
 
 
 def _size(folder: str) -> int:
