@@ -394,11 +394,13 @@ class TxyIndex:
         """``folder`` and its shots' records as ``to``, for the source folder ``key`` at ``source`` whose raw files are the
         same ones ((shot, time then) → time now, in ns): ``rename``, which renames the folder itself, is called under the write lock, so both
         change or neither. False when ``to`` has records already."""
-        if self.conn.execute("SELECT 1 FROM shots WHERE folder = ?", (to,)).fetchone():
-            return False
         renamed = False
         self.conn.execute("BEGIN IMMEDIATE")
         try:
+            # (Under the write lock: a conversion of another process may have recorded shots there just before it.)
+            if self.conn.execute("SELECT 1 FROM shots WHERE folder = ?", (to,)).fetchone():
+                self.conn.execute("ROLLBACK")
+                return False
             self.conn.execute("DELETE FROM folders WHERE folder = ?", (to,))
             self.conn.execute("UPDATE folders SET folder = ?, key = ?, source = ? WHERE folder = ?",
                               (to, key, source, folder))

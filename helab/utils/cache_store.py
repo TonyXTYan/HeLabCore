@@ -1744,9 +1744,11 @@ class CacheStore:
                     continue
                 self._conn.execute("DELETE FROM txy_views WHERE path = ? AND source = ? AND tag = ?", (new, source, tag))
             items = []
+            # (Shots converted when read are listed by their raw file, though every item says "txy".)
+            on_read = set(map(int, (json.loads(info).get("txy") or {}).get("on_read") or ()))
             for item in before:
                 shot, layer = int(item[0]), str(item[4])
-                moved = [*item[:2], at(shot, layer, str(item[3]), item[2]), *item[3:]]
+                moved = [*item[:2], at(shot, layer, "raw" if shot in on_read else str(item[3]), item[2]), *item[3:]]
                 if len(item) > 5 and item[5]:
                     moved[5] = [item[5][0], at(shot, layer, str(item[5][2]), item[5][1]), item[5][2]]
                 items.append(moved)

@@ -54,6 +54,7 @@ class _Match:
     raw: dict[int, tuple[int, str]] = field(default_factory=dict)
     times: dict[tuple[int, int], int] = field(default_factory=dict)  # A raw file's shot and time then → its time now.
     matlab: dict[int, int] = field(default_factory=dict)
+    helab: set[tuple[int, tuple[int, int]]] = field(default_factory=set)  # HeLab's TXY that are there: shot, size and time.
     unmade: set[str] = field(default_factory=set)
     differ: list[DifferentFile] = field(default_factory=list)
     unsettled: list[str] = field(default_factory=list)  # Its files there that may still be being written: nothing compared.
@@ -208,7 +209,8 @@ class _Mover:
         self.looker.look(new_key)
         again = self.looker.fresh(new_key)
         if again.state != "there" or self.looker.stale(new_key) or any(again.raw.get(shot) != found.raw.get(shot) for shot in match.raw) or any(
-                again.matlab.get(shot) != found.matlab.get(shot) for shot in match.matlab):
+                again.matlab.get(shot) != found.matlab.get(shot) for shot in match.matlab) or any(
+                print_ not in again.helab.get(shot, ()) for shot, print_ in match.helab):
             return _refused(key, shown, path, "changed", "Its files there changed while HeLab compared them", held)
         try:
             left = store.repoint(key, new_key, token=held.token(), new_token="" if there is None else there.token(),
@@ -236,8 +238,8 @@ class _Mover:
                 continue
             try:
                 if _isdir(path, "repoint: folder"):
-                    left = self.store.repoint_settings(key, self.store._path_key(path))
-                    self.settings_left += [[path, SETTINGS[table]] for table in left]
+                    stays = self.store.repoint_settings(key, self.store._path_key(path))
+                    self.settings_left += [[path, SETTINGS[table]] for table in stays]
                     self.settings.append([self.store._source_path(key), path])
             except (OSError, UnresolvedRemotePath):
                 continue
@@ -260,7 +262,8 @@ class _Mover:
         after = looked_at - fingerprints.SETTLE_SECONDS if fingerprints.SETTLE_SECONDS > 0 else math.inf
         match.unsettled = [found.names.get((kind, shot), f"shot {shot}") for kind, shots, files in (
             ("raw", raw, found.raw), ("matlab", matlab, found.matlab)) for shot in sorted(shots)
-            if shot in files and files[shot][1] / 1e9 > after]
+            if shot in files and files[shot][1] / 1e9 > after] + [
+            f"HeLab's TXY of shot {shot}" for shot, print_ in sorted(match.helab) if print_[1] / 1e9 > after]
         if match.unsettled:
             return match
         sample = _sample([shot for shot, sources in raw.items() if any(source.sha256 for source in sources)])
@@ -312,6 +315,12 @@ class _Mover:
                     matlab.setdefault(int(shot), set()).add((int(size), int(mtime_ns)))
                 else:
                     self._helab(origin, int(shot), (int(size), int(mtime_ns)), found, converted, raw, match)
+        for record in (one for folder in converted for one in folder.records.values()):
+            # (A file whose pulses aren't cached, so nothing above has its checksum: that of its conversion to a TXY.)
+            same = [source for source in raw.get(record.shot, ())
+                    if (source.size, source.mtime_ns) == (record.raw_size, record.raw_mtime_ns)]
+            if record.raw_sha256 and same and not any(source.sha256 for source in same):
+                raw[record.shot].append(_RawSource(record.raw_size, record.raw_mtime_ns, record.raw_sha256))
         return raw, matlab
 
     @staticmethod
@@ -320,6 +329,7 @@ class _Mover:
         """A shot read from HeLab's TXY of it: in the new folder beside its raw file, or in HeLab's own folder, whose record
         says which raw file it was made from."""
         if print_ in found.helab.get(shot, ()):
+            match.helab.add((shot, print_))
             match.matched += 1
             return
         record = next((one for folder in converted for one in folder.records.values()
