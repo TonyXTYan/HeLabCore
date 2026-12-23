@@ -89,6 +89,9 @@ def test_its_command_runs_in_its_own_process_once_it_is_on(site: Path, tmp_path:
     ran = helab(site, app, "sample", "a", "--b")
     assert (ran.returncode, ran.stdout) == (0, f"ran a --b {__version__} sample False\n"), ran.stderr
     assert helab(site, app, "sample", "seven").returncode == 7
+    turn_on("sample@sample-plugin", "gone@gone-plugin")
+    gone = helab(site, app, "gone")  # (Turned on, then uninstalled: said, and the app isn't started.)
+    assert gone.returncode == 1 and "gone can't run: it is not installed" in gone.stderr
     listed = helab(site, app, "plugins")
     assert "sample  sample-plugin 1.2  on" in listed.stdout and listed.returncode == 0
 
@@ -140,6 +143,11 @@ def test_an_id_that_clashes_or_isnt_one_never_runs(site: Path, capsys: pytest.Ca
     assert "HeLab's own" in problems["convert", "third-plugin"] and "lower-case" in problems["Bad_Name", "fourth-plugin"]
     turn_on("sample@sample-plugin", "sample@second-plugin")
     assert registry.run("sample", []) == 1 and "two packages" in capsys.readouterr().err
+    # A damaged installation, whose metadata names no package.
+    folder = package(site, "fifth-plugin", "fifth = fifth_plugin:PLUGIN") / "fifth_plugin-1.2.dist-info"
+    (folder / "METADATA").write_text("Metadata-Version: 2.1\n")
+    assert "no name" in next(item.problem for item in registry.installed() if item.id == "fifth")
+    assert registry.run("fifth", []) == 1 and "no name" in capsys.readouterr().err
     assert not registry.command("convert") and not registry.command("Bad_Name") and not registry.command("nothing")
 
 

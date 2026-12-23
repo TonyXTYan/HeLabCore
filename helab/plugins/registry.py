@@ -63,8 +63,12 @@ def installed() -> tuple[Installed, ...]:
     found: dict[tuple[str, str], Installed] = {}
     for entry in metadata.entry_points(group=GROUP):
         dist = entry.dist
-        package, version = (dist.name, dist.version) if dist is not None else ("", "")
-        problem = ("" if ID.fullmatch(entry.name) else "its ID isn't lower-case letters, digits and hyphens")
+        try:
+            package, version = (str(dist.name or ""), str(dist.version or "")) if dist is not None else ("", "")
+        except KeyError:  # (Without a name in its metadata: None or this, as Python and its backport's versions have it.)
+            package, version = "", ""
+        problem = ("its ID isn't lower-case letters, digits and hyphens" if not ID.fullmatch(entry.name) else
+                   "" if package else "its package has no name (a damaged installation?)")
         if entry.name in RESERVED:
             problem = f"“helab {entry.name}” is HeLab's own command"
         # (The first of a distribution met twice on the path is the one Python imports.)
@@ -132,8 +136,14 @@ class AppHost:
 
 
 def command(word: str) -> bool:
-    """Whether ``helab <word>`` is an installed plugin's command (on or not)."""
-    return ID.fullmatch(word) is not None and word not in RESERVED and any(item.id == word for item in installed())
+    """Whether ``helab <word>`` is a plugin's command: of one installed (on or not), or of one that is on and gone, which
+    ``run`` says rather than start the app."""
+    if ID.fullmatch(word) is None or word in RESERVED:
+        return False
+    if any(item.id == word for item in installed()):
+        return True
+    from helab.utils.settings_store import app_settings
+    return any(key.partition("@")[0] == word for key in turned_on(app_settings()))
 
 
 def _say(text: str) -> int:
@@ -196,6 +206,8 @@ def main(arguments: Sequence[str]) -> int:
         return _say("usage: helab plugins [list]")
     on = turned_on(app_settings())
     rows = installed()
+    if sys.stdout is None:  # (A windowed program has none.)
+        return 0
     print("\n".join(f"{item.id}  {item.package} {item.version}  "
                     f"{item.problem or ('on' if item.key in on else 'off (Settings › Plugins)')}" for item in rows)
           or "No plugins are installed.")

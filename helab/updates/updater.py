@@ -1289,20 +1289,27 @@ def build_pip_venv(job: Job, found: Plan, log: Log) -> Path:
         shutil.rmtree(new)  # (This updater's own half-built folder from an earlier attempt.)
     source = pip_source(job)
     before = inspect_venv(job, job.venv)
-    lock = git(job, "show", f"{found.target}:requirements.lock", check=False, where=source)
-    pinned = {requirement_name(line) for line in lock.stdout.splitlines()} if lock.returncode == 0 else set()
+
+    def shown(name: str) -> str:
+        done = git(job, "show", f"{found.target}:{name}", check=False, where=source)
+        return done.stdout if done.returncode == 0 else ""
+    extras = kept_extras(job, shown("setup.py"))
+    if extras:
+        log(f"Keeping HeLab's extras: {', '.join(extras)}")
+    lock = "\n".join(filter(None, (shown(name) for name in ("requirements.lock", *(f"requirements-{extra}.lock" for extra in extras)))))
+    pinned = {requirement_name(line) for line in lock.splitlines()}
     # The old venv's other packages: as they were, but those the release's lock pins (the lock decides).
     others = [name if (name := requirement_name(line)) in pinned else line
               for line in before.get("others") or [] if requirement_name(line) not in ("helab", *SEEDS)]
     requirements = job.updates / f"requirements-{job.token}.txt"
     constraints = job.updates / f"constraints-{job.token}.txt"
-    requirements.write_text("\n".join([f"helab @ git+{source_url(job)}@{job.tag}", *others]) + "\n", encoding="utf-8")
-    if lock.returncode == 0:
-        constraints.write_text(lock.stdout, encoding="utf-8")
+    requirements.write_text("\n".join(["helab" + (f"[{','.join(extras)}]" if extras else "") + f" @ git+{source_url(job)}@{job.tag}", *others]) + "\n", encoding="utf-8")
+    if lock:
+        constraints.write_text(lock, encoding="utf-8")
     try:
         for command in ([*job.uv, "venv", "--relocatable", "--seed", "--python", job.python, str(new)],
                         [*job.uv, "pip", "install", "--python", str(venv_python(new)), "-r", str(requirements),
-                         *(["-c", str(constraints)] if lock.returncode == 0 else [])]):
+                         *(["-c", str(constraints)] if lock else [])]):
             log("Running " + " ".join(command))
             done = _run(command, timeout=1800, cwd=job.updates)
             if done.returncode != 0:
