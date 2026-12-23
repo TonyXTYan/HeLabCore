@@ -14,6 +14,7 @@ import pytest
 from pytestqt.qtbot import QtBot
 from PyQt6.QtCore import QSettings
 
+from clearing_helpers import clear_answered, purge_all
 from helab.io_ops import stores
 from helab.io_ops.admin import cache_admin
 from helab.io_ops.browse import list_folder
@@ -57,7 +58,7 @@ def test_flags_are_saved_per_folder_newest_choice_wins_and_survive_clears_and_pu
         store.set_prefs("/b", False, True, 11.0)
         store.remove(KINDS)  # Clear all.
         store.purge_records(time.time() + 1, include_failures=True)
-        store.purge_datasets(time.time() + 1)
+        purge_all(store, time.time() + 1)
     with CacheStore(root) as store:  # A restart.
         prefs = store.read_prefs(["/a", "/b", "/a/sub", "/"])
         assert prefs["/a"].value == {"no_cache": True, "no_auto_load": False, "set_at": 10.0}
@@ -162,8 +163,9 @@ def test_listings_send_each_subfolders_own_flags_and_admin_sets_and_clears_them(
     run_load(child, tmp_path, options)
     events: list[Any] = []
     cache_admin(options, "prefs", events.append, path=str(child), no_cache=True, no_auto_load=False,
-                set_at=time.time(), remove_cached=True)
+                set_at=time.time())
     assert events[0]["kind"] == "folder_prefs" and events[0]["prefs"]["no_cache"] is True
+    clear_answered(options, "clear_folder", events.append, paths=[str(child)])  # (Then its cached data, as asked.)
     removed = next(e for e in events if e["kind"] == "removed")
     assert removed["kinds"] == ["datasets"] and removed["paths"] == [str(child)]
     listed: list[Any] = []
@@ -204,7 +206,8 @@ def scan(cache: FolderCache, path: str, children: list[str] | None = None, data:
 
 
 def admin(service: IOService, action: str) -> IORequest:
-    return next(r for r in reversed(service.pending) if r.operation == "cache_admin" and r.payload["action"] == action)
+    return next(r for r in reversed(service.pending) if r.operation in ("cache_admin", "cache_clear")
+                and r.payload["action"] == action)
 
 
 def make_explorer(qtbot: QtBot, service: IOService, cache: FolderCache, root: str,
@@ -298,7 +301,7 @@ def test_a_folder_not_cached_loads_from_its_files_and_ticking_it_offers_removal(
         assert asked == [(run, 420 << 20)]
         request = admin(service, "prefs")
         assert request.payload["params"]["path"] == run and request.payload["params"]["no_cache"] is True
-        assert request.payload["params"]["remove_cached"] is True
+        assert not [r for r in service.pending if r.operation == "cache_clear"]  # (Only once the flag is saved.)
         assert cache.folder_prefs(run)["no_cache"]  # Shown at once.
         assert "Not cached: your choice" in str(explorer.model.data(explorer.model.path_index(run), 3))
         # Selecting it doesn't read the cache; its load says not to cache.
@@ -308,6 +311,9 @@ def test_a_folder_not_cached_loads_from_its_files_and_ticking_it_offers_removal(
         # The helper's answer is kept; no question for a folder with no cached data.
         service.resultReady.emit(request, {"kind": "folder_prefs", "path": run, "prefs": {
             "no_cache": True, "no_auto_load": False, "set_at": request.payload["params"]["set_at"]}})
+        service.resultReady.emit(request, {"kind": "done"})
+        clear = admin(service, "clear_folder")
+        assert clear.operation == "cache_clear" and clear.payload["params"]["paths"] == [run]
         explorer.set_folder_flag(other, "no_cache", True)
         assert len(asked) == 1
     finally:

@@ -2,21 +2,19 @@
 from __future__ import annotations
 
 import contextlib
-import math
 import os
 import time
-from typing import Any, TYPE_CHECKING
+from typing import Any, Iterable, TYPE_CHECKING
 
 from helab.io_ops import helab_txy, stores
 from helab.io_ops.events import AdminResultFields
 from helab.io_ops.infra import Emit, Heartbeat, emit
 from helab.io_ops.markers import _location_path, _root_rows
-from helab.io_ops.stores import (_cache_info, _deadline, _raw_removed_event, _removal_events, _removed_event,
-                                 _results_removed_event, _store_fields, _txy_removed_event,
-                                 _usage)
+from helab.io_ops.stores import (_cache_info, _deadline, _removal_events, _removed_event, _results_removed_event,
+                                 _store_fields, _usage)
 
 if TYPE_CHECKING:
-    from helab.utils.cache_store import CacheStore
+    from helab.utils.cache_store import CacheStore, Look, Removal
 
 
 # Why a folder's constants weren't saved (``cache_admin`` "constants"; the app keeps them for the
@@ -26,21 +24,18 @@ NO_ROOT_CONSTANTS = "no .helab-root found here or above"
 UNVERIFIED_CONSTANTS = "its drive isn't verified yet this session"
 
 ADMIN_ACTIONS = ("inventory", "clear", "purge", "trim", "adopt", "discard", "sweep", "budget", "prefs",
-                 "convert_prefs", "clear_prefs", "clear_converted_txy", "mark_used",
-                 "constants", "presets", "forget_root", "root_same", "clear_root", "clear_results",
-                 "clear_root_results", "adopt_result", "discard_result", "identity", "clear_raw", "legacy_choice",
-                 "clear_legacy", "clear_txy", "folder_choice", "folder_info")
+                 "convert_prefs", "clear_prefs", "mark_used", "constants", "presets", "forget_root", "root_same",
+                 "clear_results", "clear_root_results", "adopt_result", "discard_result", "identity", "legacy_choice",
+                 "folder_choice", "folder_info")
 # What ``purge`` takes by age (A47.4): one kind of cached data, folder records, cached analysis, or all of them.
 PURGES = ("datasets", "txy", "raw", "records", "results", "all")
 
 
 def purge_by_age(store: CacheStore, what: str, cutoff: float, result: AdminResultFields, send: Emit, *,
-                 include_failures: bool = False, seen_since: float = math.inf) -> None:
+                 include_failures: bool = False, removed: Iterable[Removal] = ()) -> None:
     """``purge``, by age (A47.4): one kind of cached data (datasets, TXY layers, raw layers), folder records, cached
-    analysis, or ``all`` of them with one cutoff; only copies stay. Fills ``result``. ``seen_since``: a layer goes only
-    if a listing found its sources then or later (``io_ops.purge``, which lists the folders first; without it, this
-    local job, no layer goes)."""
-    from helab.utils.cache_store import PURGE_KINDS
+    analysis, or ``all`` of them with one cutoff. Fills ``result``. ``removed``: the cached data ``io_ops.purge`` took,
+    which looks in the folders first (without it, this local job, no cached data goes), counted here."""
     if what not in PURGES:
         raise ValueError(f"Unknown purge: {what}")
     removals: list[Any] = []
@@ -50,38 +45,39 @@ def purge_by_age(store: CacheStore, what: str, cutoff: float, result: AdminResul
         send(_results_removed_event(purged))
         result["removed"] = {"results": purged.results}
         result["bytes"] = purged.bytes
-    cached = [kind for kind in PURGE_KINDS if what in (kind, "all")]
-    if cached:
-        removals.append(store.purge_cached(cutoff, cached, seen_since=seen_since))
     if what in ("records", "all"):
         removals.extend(store.purge_records(cutoff, include_failures))
     for removal in removals:
-        for event in _removal_events(removal):  # (store-v4: the layers a purge of cached data took, S3-1.)
+        for event in _removal_events(removal):
             if event["kinds"] or event["paths"]:
                 send(event)
+    removals = [*removed, *removals]
     if removals:
-        removed = result.setdefault("removed", {})
+        counts = result.setdefault("removed", {})
         for removal in removals:
             for kind in removal.kinds:
-                removed[kind] = removed.get(kind, 0) + len(removal.paths or ())
+                counts[kind] = counts.get(kind, 0) + len(removal.paths or ())
             if removal.txy_bytes or removal.txy_seen:
-                removed["txy"] = removed.get("txy", 0) + len({path for path, _ in removal.txy_seen})
+                counts["txy"] = counts.get("txy", 0) + len({path for path, _ in removal.txy_seen})
             if removal.raw_rows:
-                removed["raw"] = removed.get("raw", 0) + len(removal.raw_paths)
+                counts["raw"] = counts.get("raw", 0) + len(removal.raw_paths)
         result["bytes"] = int(result.get("bytes") or 0) + sum(
             removal.dataset_bytes + removal.txy_bytes + removal.raw_bytes for removal in removals)
 
 
 def cache_admin(cache_options: dict[str, Any], action: str, send: Emit = emit, **params: Any) -> None:
-    """Disk cache maintenance on the local lane; never touches source folders.
+    """Disk cache maintenance on the local lane; never touches source folders, so it removes no cached data: every
+    Clear of it, Make room and lowering the budget are ``io_ops.clearing``'s, which looks in the folders first (and
+    ends ``adopt`` and ``trim`` here, with the ``look`` it took).
 
     Every removal sends ``removed`` (kinds and paths), and every action ends with
     ``admin_result`` carrying the store's next cleanup deadline. ``sweep`` also
     deletes the old diskcache folders (at startup).
     """
+    look: Look | None = params.pop("look", None)  # (``io_ops.clearing``: what it found in the plan's folders.)
     from dataclasses import asdict
     from helab.utils.cache_store import (
-        KINDS, Kind, SaveRejected, StoreError, StoreReadOnly, remove_old_caches,
+        KINDS, RECORD_TABLES, Kind, SaveRejected, StoreError, StoreReadOnly, remove_old_caches,
     )
     if action not in ADMIN_ACTIONS:
         raise ValueError(f"Unknown cache action: {action}")
@@ -105,7 +101,7 @@ def cache_admin(cache_options: dict[str, Any], action: str, send: Emit = emit, *
     # (Folder info reads, and clears one folder, by the same rule, so a disk swapped in at a mount path never shows or
     # loses another disk's cache. Its callers that send none, as every global Clear, trust every hint as before.)
     verified_volumes = (params.get("verified_volumes") if action in (
-        "constants", "convert_prefs", "folder_info", "clear_raw", "clear_results", "clear_converted_txy") else None)
+        "constants", "convert_prefs", "folder_info", "clear_results") else None)
     with stores._cache_store(root, local_lane=True, verified_volumes=verified_volumes,
                              offline=bool(cache_options.get("offline"))) as store:
         if (budget is not None and budget_set_at is not None and not store.read_only
@@ -139,24 +135,17 @@ def cache_admin(cache_options: dict[str, Any], action: str, send: Emit = emit, *
                 return
             send({"kind": "swept", "old_caches": old, "deleted_files": swept.deleted_files,
                   "expired_pending": swept.expired_pending, "expired_ids": swept.expired_ids,
-                  "still_open": len(swept.still_open), "next_deadline": swept.next_deadline, **_usage(store)})
+                  "still_open": len(swept.still_open), "next_deadline": swept.next_deadline,
+                  "kept_stores": store.kept_stores(), **_usage(store)})
             return
         elif action == "clear":
-            # (Kinds ``raw`` and ``txy``: store-v4's raw and TXY layers, cleared with everything when no kinds
-            # are named.)
-            asked = tuple(params.get("kinds") or (*KINDS, "raw", "txy"))
-            unknown = set(asked) - set(KINDS) - {"raw", "txy"}
-            if unknown:
-                raise ValueError(f"Unknown cache kinds: {sorted(unknown)}")
+            # (Folder records; cached data is cleared by ``io_ops.clearing``.)
+            asked = tuple(params["kinds"])
+            unknown = set(asked) - set(RECORD_TABLES)
+            if unknown or not asked:
+                raise ValueError(f"Not kinds of folder records: {sorted(unknown)}")
             kinds: tuple[Kind, ...] = tuple(kind for kind in KINDS if kind in asked)
-            if kinds:
-                send(_removed_event(store.remove(kinds)))
-            if "raw" in asked and store.layout >= 4:
-                raw = store.remove_raw()
-                send(_raw_removed_event(None, raw.rows, raw.bytes))
-            if "txy" in asked and store.layout >= 4:
-                txy = store.remove_txy()
-                send(_txy_removed_event(None, [], txy.bytes))
+            send(_removed_event(store.remove(kinds)))
         elif action == "purge":
             purge_by_age(store, str(params["what"]), float(params["cutoff"]), result, send,
                          include_failures=bool(params.get("include_failures")))
@@ -165,21 +154,25 @@ def cache_admin(cache_options: dict[str, Any], action: str, send: Emit = emit, *
             # it says what that would remove, only copies named (S2-1); with ``plan`` (those items) only copies
             # go too, exactly as named.
             if params.get("plan_only"):
-                plan = store.trim_plan(int(budget or params["budget"]))
+                plan = store.trim_plan(int(budget or params["budget"]), look)
                 result.update({"room": asdict(plan), "items": list(plan.items)})
             else:
                 planned = params.get("plan")
-                removal = (store.trim(int(budget or params["budget"]), budget_set_at) if planned is None else
-                           store.trim(int(budget or params["budget"]), budget_set_at, [str(item) for item in planned]))
-                for event in _removal_events(removal):
-                    send(event)
-                result.update({"datasets": removal.datasets,
-                               "bytes": removal.dataset_bytes + removal.raw_bytes + removal.txy_bytes})
+                removal = store.trim(int(budget or params["budget"]), budget_set_at,
+                                     None if planned is None else [str(item) for item in planned], look)
+                if removal is None:  # (Not what the user was shown: nothing was removed or recorded; the new plan.)
+                    plan = store.trim_plan(int(budget or params["budget"]), look)
+                    result.update({"room": asdict(plan), "items": list(plan.items)})
+                else:
+                    for event in _removal_events(removal):
+                        send(event)
+                    result.update({"datasets": removal.datasets,
+                                   "bytes": removal.dataset_bytes + removal.raw_bytes + removal.txy_bytes})
         elif action == "adopt":
             try:
                 adopted = store.adopt_pending(params["pending_id"], budget=budget, budget_set_at=budget_set_at,
                                               expected_room=params.get("room_paths"),
-                                              make_room=bool(params.get("make_room")))
+                                              make_room=bool(params.get("make_room")), look=look)
             except SaveRejected as rejection:
                 result.update({"adopted": False, "rejected": rejection.reason, "message": str(rejection)})
             else:
@@ -195,16 +188,12 @@ def cache_admin(cache_options: dict[str, Any], action: str, send: Emit = emit, *
         elif action == "discard":
             result["discarded"] = store.discard_pending(params["pending_id"])
         elif action == "prefs":
-            # The user's flags for one folder; with ``remove_cached``, its cached data goes too
-            # (ticking "Don't cache this folder" and saying yes).
+            # The user's flags for one folder. (Removing its cached data too is a Clear of its own, once these are
+            # saved: ``FolderCache.set_folder_prefs``.)
             path = str(params["path"])
-            saved, flag_removal = store.set_prefs_removing(
-                path, bool(params.get("no_cache")), bool(params.get("no_auto_load")),
-                float(params.get("set_at") or time.time()), remove_cached=bool(params.get("remove_cached")))
+            saved = store.set_prefs(path, bool(params.get("no_cache")), bool(params.get("no_auto_load")),
+                                    float(params.get("set_at") or time.time()))
             send({"kind": "folder_prefs", "path": path, "prefs": saved})
-            if flag_removal is not None:
-                for event in _removal_events(flag_removal):  # (store-v4: its raw layers too, C2-9.)
-                    send(event)
         elif action == "convert_prefs":
             # The converter's flags for one folder (``write_beside``, Q9.7): set when given, newest
             # choice wins; without it, read. A folder without a data root has none (an error).
@@ -250,21 +239,6 @@ def cache_admin(cache_options: dict[str, Any], action: str, send: Emit = emit, *
             else:
                 send({"kind": "presets", "saved": written, "rows": stored.value or [],
                       "store": store.store_id})
-        elif action == "clear_converted_txy":
-            # The user asked (Settings → Cache's Clear, confirmed): HeLab's TXY under the cache and temp folders; or,
-            # with ``path`` (Folder info's Clear this folder's converted TXY…, confirmed), that folder's in each.
-            # Never a TXY written beside the raw files.
-            roots = helab_txy.converted_roots(root, str(params.get("temps") or ""))
-            if params.get("path"):
-                path = str(params["path"])
-                gone = sum(helab_txy.clear_converted_folder(folder)["bytes"]
-                           for folder in _converted_folders(store, path, root, str(params.get("temps") or "")))
-                send({"kind": "removed", "kinds": ["converted_txy"], "paths": [path], "datasets": 0, "bytes": gone})
-                result["bytes"] = gone
-            else:
-                gone = sum(helab_txy.clear_converted(converted)["bytes"] for converted in roots.values())
-                send({"kind": "removed", "kinds": ["converted_txy"], "paths": None, "datasets": 0, "bytes": gone})
-            result["converted_txy"] = helab_txy.converted_summary(roots)
         elif action == "clear_prefs":
             cleared_at = time.time()
             send({"kind": "prefs_cleared", "paths": store.clear_prefs(cleared_at), "set_at": cleared_at})
@@ -277,25 +251,6 @@ def cache_admin(cache_options: dict[str, Any], action: str, send: Emit = emit, *
             result["forgotten"] = location
             if path:
                 send({"kind": "root_changed", "path": path, "location": location, "reason": "forgotten"})
-        elif action == "clear_raw":
-            # The user asked (Settings › Cache's Clear raw pulses, confirmed): every folder's raw layers, or
-            # these folders' (``paths``); store-v4 only. Fenced: a batch being saved can't bring them back.
-            paths = params.get("paths")
-            if params.get("following"):
-                # (S4~1, the global TXY only: the folders that follow Settings' policy; the others keep theirs.)
-                raw = store.remove_raw_following()
-            else:
-                _refuse_unverified(store, paths)
-                raw = store.remove_raw(None if paths is None else [str(path) for path in paths])
-            send(_raw_removed_event(raw.paths, raw.rows, raw.bytes))
-            result.update({"raw": raw.rows, "bytes": raw.bytes})
-        elif action == "clear_txy":
-            # The user asked (Settings › Cache's Clear TXY data, confirmed): every folder's TXY layers, or these
-            # folders' (``paths``); store-v4 only. Fenced: a unit being saved can't bring them back.
-            paths = params.get("paths")
-            txy = store.remove_txy(None if paths is None else [str(path) for path in paths])
-            send(_txy_removed_event(txy.paths, [], txy.bytes))
-            result.update({"txy": txy.layers, "bytes": txy.bytes})
         elif action == "folder_choice":
             # A folder's stage 2 choices (Q45.1, Q45.2): its cache policy and its TXY source, each set when
             # given (the newest choice wins, as ``convert_prefs``); read otherwise. "" follows the global one.
@@ -321,16 +276,6 @@ def cache_admin(cache_options: dict[str, Any], action: str, send: Emit = emit, *
         elif action == "legacy_choice":
             # The store-v3 question's or Settings › Cache's answer: keep (read through) or ignore it.
             result["legacy"] = store.set_legacy_choice(str(params["choice"]))
-        elif action == "clear_legacy":
-            # The user asked (after seeing its size; the app checked no other HeLab runs): store-v3 goes.
-            gone = store.clear_legacy()
-            send({"kind": "removed", "kinds": ["legacy"], "paths": None, "bytes": gone})
-            result.update({"bytes": gone, "legacy": store.measure_legacy()})
-        elif action == "clear_root":
-            # Everything cached below one data root on this computer but its saved results (Clear
-            # cached analysis, Tony 2026-10-22); roots, flags and marker stay.
-            for event in _removal_events(store.clear_root(str(params["uuid"]))):
-                send(event)
         elif action == "clear_root_results":
             # A data root's Clear cached analysis: its saved results only (R2).
             cleared = store.remove_results(root=str(params["uuid"]))
@@ -362,7 +307,7 @@ def cache_admin(cache_options: dict[str, Any], action: str, send: Emit = emit, *
             # The Cache tab's Clear cached analysis: every saved result; or, with ``paths`` (Folder info's Clear this
             # folder's saved results…, confirmed), those folders' (each one's results epoch). Datasets and records stay.
             paths = params.get("paths")
-            _refuse_unverified(store, paths)
+            refuse_unverified(store, paths)
             cleared = store.remove_results(None if paths is None else [str(path) for path in paths])
             send(_results_removed_event(cleared))
             result.update({"results": cleared.results, "bytes": cleared.bytes})
@@ -438,8 +383,8 @@ def _cache_move_step(mover: Any, action: str, app_dir: str, move: dict[str, Any]
         send({"kind": "move_done", "record": record})
     elif action == "cleanup":
         saved = mover.read_record(app_dir)
-        left = mover.cleanup(app_dir, saved) if saved is not None and ours(saved) else []
-        send({"kind": "move_cleaned", "left": left})
+        left, kept = mover.finish(app_dir, saved) if saved is not None and ours(saved) else ([], "")
+        send({"kind": "move_cleaned", "left": left, "kept": kept})
     elif action == "abort":
         saved = mover.read_record(app_dir)
         left = mover.abort(app_dir, saved, before_cutover=bool(move.get("before_cutover"))) if (
@@ -467,23 +412,7 @@ def _cache_move_step(mover: Any, action: str, app_dir: str, move: dict[str, Any]
         raise ValueError(f"Unknown cache move action: {action}")
 
 
-def _converted_folders(store: Any, path: str, cache_directory: str, temps: str) -> list[str]:
-    """HeLab's folders for ``path``'s converted TXY (``helab_txy.folders``: the cache folder by its key, the temp folder
-    by key and by path); by path only without a data root. A drive not verified this session raises, as its read does."""
-    from helab.io_ops.folder_info import folder_key
-    from helab.utils.cache_paths import UnresolvedRemotePath
-    from helab.utils.data_roots import VolumeUnverified
-    try:
-        key = folder_key(store, path)
-    except VolumeUnverified:
-        raise  # (A NoDataRoot too, but not RAM only: refused until the drive is verified.)
-    except UnresolvedRemotePath:  # (NoDataRoot among them.)
-        key = ""
-    options = {"cache_base": os.path.dirname(os.path.abspath(cache_directory)), "temps": temps}
-    return helab_txy.folders(path, options, key)
-
-
-def _refuse_unverified(store: Any, paths: Any) -> None:
+def refuse_unverified(store: Any, paths: Any) -> None:
     """A Clear of named folders refuses one on a drive not verified this session (``VolumeUnverified``, its reason),
     rather than failing as "no data root". (Folders without a data root fail in the removal, as before.)"""
     from helab.io_ops.folder_info import folder_key

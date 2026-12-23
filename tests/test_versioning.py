@@ -228,3 +228,20 @@ def test_spec_uses_same_metadata_and_numeric_bundle_fields(tmp_path: Path, monke
     for name in ("CFBundleVersion", "CFBundleShortVersionString"):
         assert len(plist[name].split(".")) == 3
         assert all(part.isdigit() for part in plist[name].split("."))
+
+
+def test_a_build_waits_for_a_slow_git_and_the_app_doesnt(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """A stamp without an answer from git is worth nothing: the archive's check takes it for an unclean build."""
+    (tmp_path / ".git").mkdir()
+    waited: list[float] = []
+
+    def slow(command: list[str], timeout: float, **options: object) -> str:
+        waited.append(timeout)
+        if timeout < 5 and "status" in command:
+            raise subprocess.TimeoutExpired(command, timeout)
+        return {"--show-toplevel": str(tmp_path.resolve()), "HEAD": "a" * 40 if "--abbrev-ref" not in command else "main"}.get(command[-1], "")
+    monkeypatch.setattr(subprocess, "check_output", slow)
+    made = write_build_info(tmp_path, tmp_path / "out" / "info.json")
+    assert (made.commit, made.dirty) == ("a" * 40, False)
+    waited.clear()
+    assert checkout_build_info(tmp_path) == BuildInfo() and set(waited) == {2}

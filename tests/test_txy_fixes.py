@@ -15,25 +15,25 @@ import pytest
 from helab.io_ops.admin import cache_admin
 from helab.io_ops.purge import cache_purge
 from helab.utils import cache_store
-from helab.utils.cache_store import CacheStore
+from helab.utils.cache_store import CacheStore, Scope
 from test_txy_loading import data_folder, first, opened, run_load, v4_options
 
 
 def test_clear_data_cache_takes_a_folders_layers_and_views_in_store_v4(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     """S3-1: the helper's ``invalidate`` (FolderExplorer.clear_data_cache) in store-v4: the folder's layers and
-    views go, so the next load reads its files; an only copy (another folder's, its TXY gone) stays."""
+    views go, so the next load reads its files; an only copy (another folder's, its TXY gone) stays, and is asked about."""
     from test_helper_dispatch import send
     source = data_folder(tmp_path)
     options = v4_options(tmp_path)
     run_load(source, tmp_path, options)
     gone = data_folder(tmp_path / "other")
     run_load(gone, tmp_path, options)
-    with opened(options, gone) as store:
-        store.mark_txy_seen(str(gone), {"matlab": {}}, time.time() + 60)  # (Its TXY gone: the only copy.)
+    for shot in (1, 2):
+        (gone / f"d_txy_forc{shot}.txt").unlink()  # (The only copy.)
     for folder in (source, gone):
         events = send(monkeypatch, capsys, {"operation": "invalidate", "path": str(folder), "cache": options})
-        assert any(event["kind"] == "removed" for event in events)
+        assert any(event["kind"] == ("removed" if folder is source else "clear_question") for event in events)
     with opened(options, source) as store:
         assert store.txy_layers(str(source)).value == {} and store.read_view(str(source), "", "").missing
     with opened(options, gone) as store:
@@ -90,7 +90,7 @@ def test_an_unknown_purge_is_refused(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="Unknown purge"):
         cache_admin(v4_options(tmp_path), "purge", lambda event: None, what="everything", cutoff=time.time())
     with CacheStore(str(tmp_path / "caches" / "store-v4")) as store, pytest.raises(ValueError, match="kinds"):
-        store.purge_cached(time.time(), ("results",))
+        store.end_clear(("results",), Scope())
 
 
 def test_a_conversion_from_the_raw_layer_comes_before_any_file_and_keeps_heartbeats_going(

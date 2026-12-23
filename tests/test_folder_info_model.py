@@ -330,10 +330,11 @@ def test_each_clear_asks_naming_sizes_counts_and_the_only_copies() -> None:
     raw = folder_info.clear_question(answer(), "clear_raw", PATH, NOW)
     assert raw == folder_info.Question("Clear raw pulses of this folder", "Remove HeLab's cached raw pulses of x "
                                        "(18.0 MB)? Your d files aren't touched. They're cached again the next time "
-                                       "this folder loads.", "Remove cached raw pulses")
+                                       "this folder loads.\n\n" + folder_info.LOOKS_FIRST, "Remove cached raw pulses")
     only = folder_info.clear_question(answer(raw={**answer()["raw"], "only_copy": 7}), "clear_raw", PATH, NOW)
     assert only is not None and only.warn and only.text.endswith(
-        "\n\n7 of them are the only copy: their raw files are gone from the folder, so they can't be read again.")
+        "\n\n7 of them are the only copy: their raw files are gone from the folder, so they can't be read again."
+        f"\n\n{folder_info.LOOKS_FIRST}")
     results = folder_info.clear_question(answer(results={"count": 1, "bytes": 2000, "rows": [], "more": 0}),
                                          "clear_results", PATH, NOW)
     assert results is not None and results.reject == "Keep them" and not results.warn
@@ -372,7 +373,7 @@ def test_the_raw_pulses_question_says_whether_they_come_back() -> None:
     def said(**changes: Any) -> str:
         question = folder_info.clear_question(answer(), "clear_raw", PATH, NOW, memory(**changes))
         assert question is not None
-        return question.text.split("aren't touched. ")[1]
+        return question.text.split("aren't touched. ")[1].removesuffix(f"\n\n{folder_info.LOOKS_FIRST}")
     assert said() == "They're cached again the next time this folder loads."
     assert said(policy_id="raw") == "They're cached again the next time this folder loads."
     assert said(policy_id="txy") == "They aren't cached again: this folder's cache policy is TXY only."
