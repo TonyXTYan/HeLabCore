@@ -224,6 +224,28 @@ def test_the_tab_shows_raw_pulses_and_the_older_store_only_with_store_v4(
         service.shutdown()
 
 
+def test_the_tab_shows_caches_kept_aside(qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    service, cache = frozen_cache(monkeypatch)
+    shown: list[str] = []
+    monkeypatch.setattr("helab.utils.file_manager.show", shown.append)
+    try:
+        tab, _ = make_tab(qtbot, cache, tmp_path)
+        tab.inventory = v4_inventory()
+        tab._update()
+        assert not tab.kept_button.isVisibleTo(tab) and not tab.kept_label.isVisibleTo(tab)
+        tab.inventory = v4_inventory(lost_rows={"count": 2, "bytes": 3 * MB})
+        tab._update()
+        assert tab.kept_label.text() == "2 files without a record (3.0 MB)" and tab.kept_button.isVisibleTo(tab)
+        name = "store-v4.kept-20270101-000000-abcd"
+        tab.inventory = v4_inventory(kept_stores=[{"name": name, "path": str(tmp_path / name), "bytes": 6 * MB}])
+        tab._update()
+        assert tab.kept_button.isVisibleTo(tab) and tab.kept_label.text() == f"6.0 MB · {name}"
+        tab.kept_button.click()
+        assert shown == ["/"]  # (The folder of the inventory's ``root``.)
+    finally:
+        service.shutdown()
+
+
 def test_the_tab_wont_clear_the_older_store_while_another_helab_runs(
         qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     service, cache = frozen_cache(monkeypatch)

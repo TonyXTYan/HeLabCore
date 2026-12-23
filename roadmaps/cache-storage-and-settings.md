@@ -123,8 +123,10 @@ So no removal deletes a dataset file directly:
   now names another file, it opens that. If the row is gone, the answer is "missing". Otherwise
   it is an error, never "missing".
 
-A killed writer leaves at most a `tmp-` or an unreferenced file. The sweep deletes these once
-they are more than an hour old, so it can't race a writer that is still running.
+A killed writer leaves at most a `tmp-` file or one with its `unsaved-` mark, an empty file put beside it before it gets
+its final name and removed once a commit names it. The sweep deletes these once they are more than an hour old, looking
+again under the write lock, and a commit checks that its files are still there. A file no row names without a mark is
+kept: its row was lost. (Until v0.0.13a1 every unnamed file over an hour old was deleted.)
 
 **Versioning.** At startup a helper checks `layout_version`:
 - a missing store is created
@@ -421,7 +423,7 @@ Memory
 | `trim` (`budget`) | Removes least recently used datasets until under the budget. **Only on the user's request**: lowering the budget, or "Make room" in the full-cache dialog. Never automatic. |
 | `adopt` (`pending_id`, `make_room`) | Validates a pending save (save guard, fit rule on current usage). With `make_room`, removes least recently used **other** datasets until it fits. Then adopts it, all in one transaction (see [When the disk cache fills up](#when-the-disk-cache-fills-up)) |
 | `discard` (`pending_id`) | Drops a pending save |
-| `sweep` | Deletes retired files past their grace period, pending saves over an hour old and orphan files over an hour old. Returns the next deadline (the earliest retired-file or pending-save expiry). |
+| `sweep` | Deletes retired files past their grace period, pending saves over an hour old and unfinished saves' files over an hour old. Returns the next deadline (the earliest retired-file or pending-save expiry). |
 
 **Sweep scheduling.** The sweep runs at startup, then **by deadline**, not just once:
 - Every `removed`, `cache_full`, `cache_approval` and `adopt`/`discard` result, and every sweep result, carries the
@@ -513,7 +515,7 @@ automatic scans of bad folders. **Nothing is removed automatically.** There are 
   - the helper sends `cache_full` (`pending_id`, needed, free) and exits; nothing waits, no
     slot is held
   - pending bytes don't count toward the budget
-- A crash before that row is committed leaves an unreferenced `<id>.blosc`, which the sweep
+- A crash before that row is committed leaves `<id>.blosc` with its `unsaved-` mark, which the sweep
   removes after an hour. Adoption later only changes database rows; no file is renamed then.
 - HeLab asks in a dialog: "Not enough room in the disk cache for X (420 MB, 7.9 of 8 GB used)".
   - **Make room:** one `cache_admin adopt(pending_id, make_room=True)` job, in one transaction.

@@ -277,6 +277,7 @@ class FolderCache(QObject):
     rawOverwritten = pyqtSignal(str)
     # What store-v4 last said about store-v3 beside it (``legacy``): its question, Settings › Cache's row.
     legacyChanged = pyqtSignal()
+    keptStoresChanged = pyqtSignal()  # (``kept_stores``)
     # The saves the quit window waits for changed (``quit_saves``).
     quitSavesChanged = pyqtSignal()
     # Work Offline turned on (True) or off (False): ``set_offline``.
@@ -634,6 +635,7 @@ class FolderCache(QObject):
         # store-v3 beside store-v4 (``CacheStore.measure_legacy``: present, choice, bytes, counted), as the
         # last inventory or answer said; None in store-v3 or before any.
         self.legacy: dict[str, Any] | None = None
+        self.kept_stores: list[dict[str, Any]] = []
         service.is_foreground = self._is_foreground
         service.owners_of = self._owners_of
         service.before_start = self._before_start
@@ -1484,6 +1486,13 @@ class FolderCache(QObject):
         if found != self.legacy:
             self.legacy = found
             self.legacyChanged.emit()
+
+    def _note_kept(self, kept: object) -> None:
+        """The stores set aside whole because their records were lost (``store_aside``): said once each."""
+        found = [dict(store) for store in kept] if isinstance(kept, list) else self.kept_stores
+        if found != self.kept_stores:
+            self.kept_stores = found
+            self.keptStoresChanged.emit()
 
     def _raw_overwritten(self, path: str, event: Mapping[str, Any]) -> None:
         """Q28.6: a raw file overwritten in place since store-v4 cached it (it only happens when the TDC is
@@ -4230,6 +4239,7 @@ class FolderCache(QObject):
             self.pendingSavesChanged.emit()
             self._schedule_sweep(event["inventory"].get("next_deadline"))
             self._note_legacy(event["inventory"].get("legacy"))
+            self._note_kept(event["inventory"].get("kept_stores"))
         elif kind == "admin_result" and action in ("legacy_choice", "clear_legacy"):
             self._note_legacy(event.get("legacy"))
         elif kind == "admin_result" and action in ("adopt", "discard"):
@@ -4284,6 +4294,7 @@ class FolderCache(QObject):
                 self.resultPendingAnswered.emit(pending_id, False, "", PENDING_EXPIRED)
             self._forget_pending(expired)
             logging.info("Disk cache cleanup: %s", event)
+            self._note_kept(event.get("kept_stores"))
         elif kind in ("error", "cancelled"):
             logging.warning("Disk cache %s: %s", action, event.get("message", "Cancelled"))
         if action == "folder_choice" and kind == "admin_result" and isinstance(raw := event.get("folder_raw"), dict) \

@@ -1,0 +1,418 @@
+"""A cache whose records are lost is kept whole beside a new one, and a file no row names isn't deleted for that alone
+(``helab.utils.store_aside``, ``CacheStore._publish`` and ``_sweep_orphans``): it may be the only copy of an archived
+run's raw pulses."""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import shutil
+import sqlite3
+import subprocess
+import sys
+import threading
+import time
+from typing import Any
+
+from PyQt6.QtWidgets import QWidget
+import pytest
+from pytestqt.qtbot import QtBot
+
+from helab.cache_cli import CliError, _read_only
+from helab.io_ops.admin import cache_admin
+from helab.utils import cache_move, cache_store, store_aside
+from helab.utils.cache_store import ORPHAN_MIN_AGE, CacheStore, StoreError
+from helab.utils.legacy_store import LegacyStore, LegacyUnavailable
+from test_raw_layers_store import RUN, X, entry
+
+pytestmark = [pytest.mark.no_auto_data_root, pytest.mark.usefixtures("v0_0_8_read_through")]
+DAY = 24 * 3600
+
+
+def tree(folder: str | Path) -> dict[str, bytes]:
+    """Every file with its contents, but what SQLite makes to read (its index, an empty log)."""
+    return {path.relative_to(folder).as_posix(): path.read_bytes() for path in Path(folder).rglob("*")
+            if path.is_file() and not path.name.endswith("-shm")
+            and not (path.name.endswith("-wal") and not path.stat().st_size)}
+
+
+def age(root: Path, seconds: float = DAY) -> None:
+    old = time.time() - seconds
+    for path in root.rglob("*"):
+        if path.is_file():
+            os.utime(path, (old, old))
+
+
+@pytest.fixture
+def archived(tmp_path: Path) -> Path:
+    """A store of yesterday with a run's raw pulses, and nothing left open."""
+    root = tmp_path / "caches" / "store-v4"
+    with CacheStore(str(root)) as store:
+        store.save_raw_batch(RUN, [entry(store, shot) for shot in (1, 2)], store.start_raw_job(RUN))
+        store._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    age(root)
+    return root
+
+
+def lose(root: Path, how: str) -> None:
+    database = root / "records.sqlite"
+    if how == "missing":
+        database.unlink()
+    elif how == "empty":
+        database.write_bytes(b"")
+    elif how == "zeros":
+        database.write_bytes(bytes(database.stat().st_size))
+    elif how == "text":
+        database.write_bytes(b"not a database" * 100)
+    elif how == "cut":
+        database.write_bytes(database.read_bytes()[:3 * 4096])
+    elif how == "no tables":
+        database.unlink()
+        sqlite3.connect(database).executescript("CREATE TABLE other (x); INSERT INTO other VALUES (1);").close()
+
+
+@pytest.mark.parametrize("how", ["missing", "empty", "zeros", "text", "cut", "no tables"])
+def test_a_store_whose_records_are_lost_is_kept_whole(archived: Path, how: str) -> None:
+    lose(archived, how)
+    before = tree(archived)
+    assert any(name.startswith("raw/") for name in before)
+    events: list[Any] = []
+    cache_admin({"directory": str(archived)}, "sweep", events.append)  # (What every start runs.)
+    [kept] = events[-1]["kept_stores"]
+    assert tree(kept["path"]) == before and kept["bytes"] >= sum(map(len, before.values()))
+    assert kept["name"].startswith("store-v4.kept-") and Path(kept["path"]).parent == archived.parent
+    with CacheStore(str(archived)) as store:  # (A new store, which works.)
+        assert store.set_aside == "" and store.read_raw(RUN, 1).missing
+        store.save_raw_batch(RUN, [entry(store, 1)], store.start_raw_job(RUN))
+        store.sweep(time.time() + 30 * DAY)
+        assert store.read_raw(RUN, 1).found and [item["name"] for item in store.inventory()["kept_stores"]] == [kept["name"]]
+    assert tree(kept["path"]) == before
+
+
+def test_a_log_beside_an_empty_records_file_is_kept(archived: Path) -> None:
+    """SQLite deletes the ``-wal`` of an empty database as it opens it; the log may hold the records."""
+    with CacheStore(str(archived)) as store:
+        store.save_raw_batch(X, [entry(store, 3)], store.start_raw_job(X))
+        shutil.copytree(archived, archived.parent / "copy")
+    shutil.rmtree(archived)
+    (archived.parent / "copy").rename(archived)
+    (archived / "records.sqlite").write_bytes(b"")
+    for folder in ("raw", "txy", "datasets", "results"):
+        shutil.rmtree(archived / folder)
+    log = (archived / "records.sqlite-wal").read_bytes()
+    assert log
+    caches = str(archived.parent)  # (Nor by what looks at a store before it is opened.)
+    assert cache_move.store_id_at(caches) is None and cache_move.verify(caches, "x")
+    cache_move.checkpoint(caches)
+    with pytest.raises(LegacyUnavailable):
+        LegacyStore(str(archived))
+    with pytest.raises(CliError, match="lost its records"):
+        _read_only(archived / "records.sqlite")
+    with CacheStore(str(archived)) as store:
+        assert Path(store.set_aside, "records.sqlite-wal").read_bytes() == log
+
+
+@pytest.mark.parametrize("left", ["nothing", "an empty database", "a killed writer's files"])
+def test_a_store_that_never_held_anything_is_simply_begun(tmp_path: Path, left: str) -> None:
+    """The first start's helper killed, or the disk full, while it made the store."""
+    root = tmp_path / "caches" / "store-v4"
+    if left != "nothing":
+        with CacheStore(str(root)) as store:
+            if left == "a killed writer's files":
+                Path(store.raw_dir, "tmp-x").write_bytes(b"part")
+                Path(store.raw_dir, ".DS_Store").write_bytes(b"the system's")
+        for path in root.glob("records.sqlite*"):
+            path.unlink()
+        (root / "records.sqlite").touch()
+    with CacheStore(str(root)) as store:
+        assert store.set_aside == "" and store.kept_stores() == []
+
+
+@pytest.mark.parametrize("error", ["database is locked", "disk I/O error", "unable to open database file"])
+def test_a_store_that_cant_be_read_now_stays_where_it_is(archived: Path, monkeypatch: pytest.MonkeyPatch, error: str) -> None:
+    monkeypatch.setattr(cache_store, "_sleep", lambda seconds: None)
+
+    def connect(self: CacheStore, busy_timeout: float, read_only: bool) -> sqlite3.Connection:
+        raise sqlite3.OperationalError(error)
+    monkeypatch.setattr(CacheStore, "_connect", connect)
+    before = tree(archived)
+    with pytest.raises(StoreError):
+        CacheStore(str(archived))
+    assert tree(archived) == before and store_aside.kept_stores(str(archived.parent)) == []
+
+
+def test_nothing_is_begun_over_a_store_that_cant_be_set_aside(archived: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Windows: a file in it is open."""
+    lose(archived, "missing")
+    before = tree(archived)
+
+    def in_use(source: str, target: str) -> None:
+        raise PermissionError(13, "in use")
+    monkeypatch.setattr(os, "rename", in_use)
+    with pytest.raises(StoreError, match="couldn't be set aside .*Nothing was deleted"):
+        CacheStore(str(archived))
+    assert tree(archived) == before
+    monkeypatch.undo()
+    with CacheStore(str(archived)) as store:  # (The next one can.)
+        assert tree(store.set_aside) == before
+
+
+def test_a_full_disk_keeps_the_old_store_and_the_next_start_goes_on(archived: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    lose(archived, "empty")
+    before = tree(archived)
+    create = CacheStore._create
+
+    def full(self: CacheStore, conn: sqlite3.Connection) -> None:
+        conn.execute("PRAGMA max_page_count = 2")
+        create(self, conn)
+    monkeypatch.setattr(CacheStore, "_create", full)
+    with pytest.raises(StoreError, match="full"):
+        CacheStore(str(archived))
+    monkeypatch.undo()
+    with CacheStore(str(archived)) as store:
+        store.sweep(time.time() + DAY)
+        [kept] = store.kept_stores()  # (One: the half-made new store held nothing.)
+        assert tree(kept["path"]) == before
+
+
+@pytest.mark.parametrize("key", ["store_id", "layout_version", "format"])
+@pytest.mark.parametrize("value", ["'x' || value", "CAST(x'ff31' AS TEXT)"], ids=["not JSON", "not UTF-8"])
+def test_damage_in_what_every_answer_rests_on_is_found(archived: Path, key: str, value: str) -> None:
+    """The database opens, but its ``meta`` doesn't read."""
+    with sqlite3.connect(archived / "records.sqlite") as conn:
+        conn.execute(f"UPDATE meta SET value = {value} WHERE key = ?", (key,))
+    conn.close()
+    before = tree(archived)
+    with CacheStore(str(archived)) as store:
+        assert tree(store.set_aside) == before and store.read_raw(RUN, 1).missing
+
+
+def test_a_newer_helabs_store_is_never_set_aside(archived: Path) -> None:
+    with sqlite3.connect(archived / "records.sqlite") as conn:
+        conn.execute("UPDATE meta SET value = '5' WHERE key = 'layout_version'")
+        conn.execute("UPDATE meta SET value = 'another way' WHERE key = 'created_at'")
+    conn.close()
+    assert store_aside.problem(str(archived)) == "" and store_aside.set_aside(str(archived)) == ""
+
+
+def test_no_store_is_set_aside_while_another_helper_opens_it(archived: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """SQLite opens its files by path up to the first read: that helper would read the old records with the new log."""
+    lose(archived, "missing")
+    monkeypatch.setattr(store_aside, "LOCK_SECONDS", 0.1)
+    with store_aside.in_place(), store_aside.in_place():  # (Openings share it.)
+        with pytest.raises(store_aside.NotKept):
+            store_aside.set_aside(str(archived))
+    assert store_aside.set_aside(str(archived))
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="an open file can't be deleted there")
+def test_a_helper_with_the_old_store_open_doesnt_say_it_saved(archived: Path) -> None:
+    with CacheStore(str(archived)) as late:
+        (archived / "records.sqlite").unlink()
+        with CacheStore(str(archived)) as store:
+            assert store.set_aside
+            store.save_raw_batch(RUN, [entry(store, 1)], store.start_raw_job(RUN))
+            with pytest.raises(StoreError, match="replaced"):
+                late.save_raw_batch(X, [entry(late, 3)], late.start_raw_job(X))
+            assert store.read_raw(RUN, 1).found and store.inventory()["lost_rows"]["count"] == 0
+
+
+KILLED = """
+import os, sqlite3, sys
+conn = sqlite3.connect(sys.argv[1], isolation_level=None)
+conn.execute("PRAGMA cache_size = 1")
+conn.execute("BEGIN IMMEDIATE")
+conn.execute("CREATE TABLE half (x)")
+conn.executemany("INSERT INTO half VALUES (?)", [("y" * 900,)] * 200)
+os._exit(1)
+"""
+
+
+def test_a_store_whose_making_was_killed_is_made_again(tmp_path: Path) -> None:
+    """SQLite's journal must be played back first, which a read-only look can't."""
+    root = tmp_path / "caches" / "store-v4"
+    root.mkdir(parents=True)
+    database = root / "records.sqlite"
+    subprocess.run([sys.executable, "-c", KILLED, str(database)], timeout=60)
+    assert database.stat().st_size and Path(f"{database}-journal").stat().st_size
+    with CacheStore(str(root)) as store:
+        assert store.set_aside == "" and store.usage() >= 0
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="making a link needs rights there")
+def test_a_store_behind_a_link_is_named_too(archived: Path) -> None:
+    disk = archived.parent.parent / "bigger-disk"
+    archived.rename(disk)
+    archived.symlink_to(disk)
+    lose(disk, "empty")
+    before = tree(disk)
+    with CacheStore(str(archived)) as store:
+        [kept] = store.kept_stores()
+    assert tree(disk) == before and kept["bytes"] >= sum(map(len, before.values()))
+
+
+OPEN = """
+import sys, time
+from helab.utils.cache_store import CacheStore
+while time.time() < float(sys.argv[2]):
+    pass
+with CacheStore(sys.argv[1]) as store:
+    store.write_raw_file(b"new")
+    print(store.set_aside)
+"""
+
+
+@pytest.mark.parametrize("how", ["missing", "zeros"])
+def test_helpers_that_find_it_at_once_set_it_aside_once(archived: Path, how: str) -> None:
+    """The others go on with the new store."""
+    lose(archived, how)
+    before = tree(archived)
+    at = str(time.time() + 3)
+    helpers = [subprocess.Popen([sys.executable, "-c", OPEN, str(archived), at], stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True) for _ in range(6)]
+    answers = [helper.communicate(timeout=120) for helper in helpers]
+    assert [helper.returncode for helper in helpers] == [0] * 6, answers
+    [aside] = [out.strip() for out, _ in answers if out.strip()]
+    assert tree(aside) == before
+    assert [kept["path"] for kept in store_aside.kept_stores(str(archived.parent))] == [aside]
+
+
+# Files no row names, in a store whose records are there
+
+def test_a_file_whose_row_was_lost_is_kept(archived: Path) -> None:
+    """The records went back to an earlier state (a ``-wal`` deleted, a backup of the database put back)."""
+    earlier = (archived / "records.sqlite").read_bytes()
+    with CacheStore(str(archived)) as store:
+        late = entry(store, 3)
+        store.save_raw_batch(X, [late], store.start_raw_job(X))
+    for path in archived.glob("records.sqlite*"):
+        path.unlink()
+    (archived / "records.sqlite").write_bytes(earlier)
+    with CacheStore(str(archived)) as store:
+        assert store.set_aside == "" and store.read_raw(RUN, 1).found and store.read_raw(X, 3).missing
+        assert store.sweep(time.time() + 30 * DAY).deleted_files == 0
+        assert os.path.exists(store._store_file(late.file)) and store.inventory()["orphans"]["count"] == 1
+        store.write_raw_file(b"being saved")
+        assert store.inventory()["lost_rows"] == {"count": 1, "bytes": os.path.getsize(store._store_file(late.file))}
+
+
+def test_only_an_unfinished_save_has_the_mark(archived: Path) -> None:
+    def marks() -> list[str]:
+        return [path.name for path in archived.rglob("unsaved-*")]
+    with CacheStore(str(archived)) as store:
+        assert marks() == []
+        batch = [entry(store, shot) for shot in (3, 4)]
+        assert len(marks()) == 2
+        store.save_raw_batch(X, batch, store.start_raw_job(X))
+        assert marks() == [] and store.inventory()["orphans"]["count"] == 0
+        killed = store.write_raw_file(b"never saved")
+    with CacheStore(str(archived)) as store:
+        assert store.sweep().deleted_files == 0
+        assert store.sweep(time.time() + ORPHAN_MIN_AGE + 1).deleted_files == 1
+        assert not os.path.exists(store._store_file(killed)) and marks() == []
+
+
+def test_a_mark_left_beside_a_saved_file_goes_alone(archived: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The writer stopped between its commit and removing the mark."""
+    with CacheStore(str(archived)) as store:
+        remove = os.remove
+        monkeypatch.setattr(os, "remove", lambda path: None if "unsaved-" in str(path) else remove(path))
+        kept = entry(store, 3)
+        store.save_raw_batch(X, [kept], store.start_raw_job(X))
+        monkeypatch.undo()
+        assert os.path.exists(store._mark(kept.file))
+        assert store.sweep().deleted_files == 0  # (At once: without its row, the file would count as never saved.)
+        assert not os.path.exists(store._mark(kept.file)) and store.read_raw(X, 3).found
+
+
+def test_a_file_in_use_is_never_deleted_as_replaced(archived: Path) -> None:
+    with CacheStore(str(archived)) as store:
+        row = store.raw_rows(RUN).value
+        assert row is not None
+        with store.transaction():
+            store._retire(row[1].file, 0.0)
+        assert store.sweep().deleted_files == 0
+        assert store.read_raw(RUN, 1).found and store.next_deadline() is None
+
+
+def test_a_save_and_the_sweep_never_leave_a_row_without_its_file(archived: Path) -> None:
+    """A writer stopped for over an hour (a sleeping computer) saves as another HeLab's sweep runs."""
+    outcomes = set()
+    for turn in range(40):
+        with CacheStore(str(archived)) as store:
+            late = entry(store, 3, rows=5, mtime_ns=turn + 1)
+            old = time.time() - DAY
+            for path in (store._store_file(late.file), store._mark(late.file)):
+                os.utime(path, (old, old))
+            guard = store.start_raw_job(X)
+
+            def sweep() -> None:
+                with CacheStore(str(archived)) as other:
+                    time.sleep(turn * 0.0001)
+                    other.sweep()
+            other = threading.Thread(target=sweep)
+            other.start()
+            try:
+                store.save_raw_batch(X, [late], guard)
+            except StoreError:
+                outcomes.add("swept")
+                assert not os.path.exists(store._store_file(late.file))
+            else:
+                outcomes.add("saved")
+            finally:
+                other.join()
+            for row in (store.raw_rows(X).value or {}).values():
+                assert os.path.exists(store._store_file(row.file))
+    assert outcomes
+
+
+def test_a_full_disk_leaves_the_records_and_files_it_had(archived: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    with CacheStore(str(archived)) as store:
+        late = [entry(store, shot, rows=2000) for shot in range(3, 40)]
+        pages = store._conn.execute("PRAGMA page_count").fetchone()[0]
+        store._conn.execute(f"PRAGMA max_page_count = {pages}")
+        with pytest.raises(StoreError, match="full"):
+            store.save_raw_batch(X, late, store.start_raw_job(X))
+    with CacheStore(str(archived)) as store:
+        assert store.set_aside == "" and store.read_raw(RUN, 1).found and store.read_raw(RUN, 2).found
+        store.sweep(time.time() + ORPHAN_MIN_AGE + 1)
+        assert store.read_raw(RUN, 1).found and store.inventory()["orphans"]["count"] == 0
+
+
+# What the user sees
+
+def test_a_kept_cache_is_said_once_and_stays_in_settings(qtbot: QtBot, archived: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from helab.utils.folder_cache import FolderCache
+    from helab.utils.io_service import IOService
+    from helab.views.CacheDialogs import CacheDialogs, kept_text
+    lose(archived, "missing")
+    events: list[Any] = []
+    cache_admin({"directory": str(archived)}, "sweep", events.append)
+    kept = events[-1]["kept_stores"]
+    service = IOService()
+    try:
+        cache = FolderCache(service)
+        parent = QWidget()
+        qtbot.addWidget(parent)
+        shown: list[str] = []
+        monkeypatch.setattr("helab.utils.file_manager.show", shown.append)
+        dialogs = CacheDialogs(cache, parent, lambda: None)
+        cache._note_kept(kept)
+        assert dialogs.dialog is not None
+        text = dialogs.dialog.text() + dialogs.dialog.informativeText()
+        assert kept[0]["path"] in text and "Nothing in it was deleted" in text and "never removes it" in text
+        button = next(button for button in dialogs.dialog.buttons() if button.text() == "Show the folder")
+        button.click()
+        assert shown == [str(archived.parent)]
+        qtbot.wait(10)
+        dialogs.next()
+        assert dialogs.dialog is None  # (Said once,)
+        dialogs.detach()
+        again = CacheDialogs(cache, parent, lambda: None)
+        again.next()
+        assert again.dialog is None  # (also after a restart.)
+        cache._note_kept([*kept, {**kept[0], "name": "store-v4.kept-20270101-000000-abcd"}])
+        assert again.dialog is not None  # (Another one.)
+        again.detach()
+        assert kept[0]["name"] in kept_text({"kept_stores": kept}) and kept_text({}) == ""
+    finally:
+        service.shutdown()

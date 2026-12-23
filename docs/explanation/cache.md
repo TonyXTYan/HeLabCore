@@ -144,7 +144,7 @@ HeLab never removes your data, cached data, records, folder choices, folder cons
 unless you ask. The only things it tidies by itself are:
 
 - files of cached data you removed or that a newer save replaced, after a grace period, and
-  stray cache files no record refers to, once over an hour old;
+  what a save that was cut short left behind, once over an hour old;
 - saves still waiting for your answer (Make room), after an hour;
 - at startup, cache folders from older HeLab versions and log files beyond **Log files to keep**
   (Settings › General, 300 by default);
@@ -176,6 +176,13 @@ again. To keep the default folder instead, choose it with **Change…**.
 
 Choosing a folder that already holds a HeLab cache moves nothing: HeLab offers to use that cache from
 the next start, and leaves the current one where it is. The two are never merged.
+
+If the cache's records file is missing, empty or damaged, HeLab can't tell which file belongs to which run. It
+then keeps the whole cache as it is, renamed to `store-v4.kept-` and the date in the same folder, starts a new one and tells
+you where the old one is. HeLab can't read the old one any more and never removes it: keep it if it may hold the only copy
+of a run's raw pulses, else delete the folder yourself. Presets and folder choices saved in it start afresh. In the same way, a cached file whose own
+record was lost is kept. The **Kept without records** row in **Settings › Cache** shows both, with their size, which
+doesn't count toward the budget.
 
 If the cache folder also holds an older HeLab's cache, the **Older cache (store-v3)** row in
 **Settings › Cache** lets you keep reading it, ignore it or clear it.
