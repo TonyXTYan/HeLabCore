@@ -50,6 +50,7 @@ class Record:
     # (``shots_added``: raw or TXY files among them).
     drift: str = ""
     dates_changed: bool = False
+    dates_coarse: bool = False  # Its drive rounded dates by more than ``transfer.DATE_CLOSE_NS``: not the shots' times any more.
     shots_added: bool = False
     skipped: int = 0  # System files (``manifest.SYSTEM_FILES``) left out.
     # A pack's: its choices (``compression`` as ``methods.Compression`` writes it, ``kinds`` as ``packing.KINDS``),
@@ -70,7 +71,8 @@ class Record:
     def counts(self) -> bool:
         """Whether, when last checked, it was a finished copy of the whole run with the same shots at the same times: only
         such a copy counts before an original can be marked deletable (``transfer.mark`` checks again)."""
-        return self.step == "placed" and not (self.left_out or self.error or self.dates_changed or self.shots_added)
+        return self.step == "placed" and not (self.left_out or self.error or self.dates_changed or self.dates_coarse
+                                                or self.shots_added)
 
 
 def new(kind: Kind, source: str, target: str, options: dict[str, Any] | None = None) -> Record:

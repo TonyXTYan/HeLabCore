@@ -19,6 +19,7 @@ from helab.io_ops import transfer
 from helab.io_ops.transfer import TransferError
 from helab.utils.settings_defaults import COPIES_NEEDED_SETTING
 from helab.utils.settings_store import app_settings
+from helab.utils.io_service import IORequest
 from helab.views.CopiesWindow import CopiesWindow, MarkDialog
 from helab.views.folder_copies import Job as AppJob, copies_needed
 
@@ -122,7 +123,7 @@ def test_as_many_copies_as_asked_for_each_read_now(job: Job) -> None:
         mark(job, needed=2)
     second = another(job)
     shutil.rmtree(second.target)  # (Its record says it was checked: it is read now, and isn't there.)
-    with pytest.raises(TransferError, match="not readable now, .*second"):
+    with pytest.raises(TransferError, match="second can't be read back whole now"):
         mark(job, needed=2)
     third = another(job, "pack", "third.zip")
     assert Path(third.target).exists()
@@ -135,7 +136,7 @@ def test_a_copy_whose_shot_times_changed_never_counts(job: Job) -> None:
     """Its bytes are the run's, but a raw file's date is its shot's time, which only the original would still have."""
     second = another(job)
     os.utime(Path(second.target) / "d2.txt", ns=(10**18, 10**18))
-    with pytest.raises(TransferError, match="1 was found.*with other dates or shots: .*second"):
+    with pytest.raises(TransferError, match="1 was found.*second has other dates than the original"):
         mark(job, needed=2)
     os.utime(job.target / "d2.txt", ns=(10**18, 10**18))
     with pytest.raises(TransferError, match="has other dates than the original"):
@@ -151,7 +152,7 @@ def test_a_copy_made_when_the_run_had_other_dates_never_counts(job: Job) -> None
     second = another(job)
     os.utime(file, ns=(was.st_atime_ns, was.st_mtime_ns))
     assert second.content_id == job.saved().content_id and second.counts
-    with pytest.raises(TransferError, match="1 was found.*with other dates or shots: .*second"):
+    with pytest.raises(TransferError, match="1 was found.*second has other dates than the original"):
         mark(job, needed=2)
     assert not job.saved().original
     job.check_source()
@@ -280,6 +281,71 @@ def test_wherever_it_stops_the_name_and_files_come_back(
         if not stopped and len(done) < step // 2:
             break
     assert steps >= 7  # (Three records and the rename, before and after each; a rename that says it failed but didn't goes on.)
+
+
+def through_another_path(job: Job, monkeypatch: pytest.MonkeyPatch, folder: Path) -> Path:
+    """``folder`` by a path that only the disk knows to be the same, as a share connected twice has."""
+    other = folder.parent.with_name(folder.parent.name + "-1")
+    other.symlink_to(folder.parent, target_is_directory=True)
+    monkeypatch.setattr(os.path, "realpath", lambda path, **_: os.path.abspath(path))
+    return other / folder.name
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="links need a right there")
+@pytest.mark.parametrize("same_seen", [True, False])
+def test_the_original_by_another_path_is_no_copy_of_itself(job: Job, monkeypatch: pytest.MonkeyPatch, same_seen: bool) -> None:
+    """A run copied to a share, and from the share, by its other path, to a third drive: marking the share's one must not
+    count the share's own files, nor the first drive's folder stand in for a copy that isn't there any more."""
+    alias = through_another_path(job, monkeypatch, job.target)
+    job.drive.with_name("usb").mkdir()
+    third = transfer.run(records.new("copy", str(alias), str(job.drive.with_name("usb") / "run_042")), job.app, job.send)
+    before = contents(job.target)
+    if not same_seen:  # (The disk doesn't say so: then the rename shows it.)
+        monkeypatch.setattr(transfer, "_same_files", lambda *_: False)
+    with pytest.raises(TransferError, match="by another path" if same_seen else "went away as the original was renamed"):
+        transfer.mark(third, job.app, SUFFIX, 2, job.send)
+    assert contents(job.target) == before and not marked_beside(job.target).exists() and originals(job) == {""}
+    assert transfer.mark(third, job.app, SUFFIX, 1, job.send).original  # (One other copy there is.)
+
+
+def marked_beside(folder: Path) -> Path:
+    return folder.with_name(folder.name + SUFFIX)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="links need a right there")
+def test_one_copy_by_two_paths_counts_once(job: Job, monkeypatch: pytest.MonkeyPatch) -> None:
+    alias = through_another_path(job, monkeypatch, job.target)
+    twin = replace(job.saved(), id="f" * 32, target=str(alias))
+    records.save(job.app, twin)
+    records.save_manifest(job.app, twin.id, records.load_manifest(job.app, job.record.id))
+    with pytest.raises(TransferError, match="1 was found.*seems to be .*, by another path"):
+        mark(job, needed=2)
+    another(job)
+    assert mark(job, needed=2).original
+
+
+@pytest.mark.parametrize("step, counts", [(2 * 10**9, False), (10**7, True), (100, True)])
+def test_a_drive_that_rounds_shot_times_to_seconds_never_counts(job: Job, monkeypatch: pytest.MonkeyPatch, step: int,
+                                                                counts: bool) -> None:
+    """FAT32's 2 s aren't the shots' times; exFAT's 10 ms and NTFS's 0.1 µs are. A zip keeps them on any drive."""
+    for file in job.source.rglob("*"):
+        if file.is_file():
+            os.utime(file, ns=(10**18, file.stat().st_mtime_ns // 10**9 * 10**9 + 987_654_321))
+    before = {file.name: file.stat().st_mtime_ns for file in job.source.iterdir()}
+    real = os.utime
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "utime", lambda path, *args, ns=(0, 0), **more: real(path, ns=(ns[0], ns[1] // step * step), **more))
+        rounded = another(job, name="rounded")
+        zipped = another(job, "pack", "rounded.zip")
+    assert rounded.counts is counts and rounded.dates_coarse is not counts and zipped.counts
+    assert transfer.recheck(rounded, job.app, job.send).counts is counts
+    if counts:
+        assert transfer.mark(rounded, job.app, SUFFIX, 1, job.send).original
+    else:
+        with pytest.raises(TransferError, match="rounds files' dates.*a zip there"):
+            transfer.mark(rounded, job.app, SUFFIX, 1, job.send)
+        assert transfer.mark(zipped, job.app, SUFFIX, 1, job.send).original
+    assert {file.name: file.stat().st_mtime_ns for file in marked(job).iterdir()} == before
 
 
 @pytest.mark.parametrize("renamed", [False, True])
@@ -520,3 +586,19 @@ def test_undo_is_refused_while_live_or_a_conversion_uses_the_marked_folder(  # (
     app.copies.records[record.id] = replace(record, original="/marked")
     monkeypatch.setattr(app.copies, "in_use", lambda path: "Live is on" if path == "/marked" else "")
     assert app.copies.refusal(record.id, "unmark") == "Live is on"
+
+
+def test_what_a_stopped_helper_wrote_last_is_read_once_it_is_gone(app: App, qtbot: QtBot) -> None:  # noqa: F811
+    assert app.copies.start(str(app.source), str(app.drive / "run_1")) == ""
+    qtbot.waitUntil(lambda: not app.copies.jobs, timeout=30_000)
+    record = app.record()
+    request = IORequest("owner", 0, str(app.source), "archive_copy", {}, 300.0)
+    app.copies._ended(record.id, AppJob("mark", request, started=True), "cancelled", "")
+    assert not app.record().original and record.id not in app.copies.said
+    renamed = str(app.source.with_name("run_1 (deletable)"))
+    records.save(app.copies.app_dir, record, original=renamed)  # (It was still going when the cancel was said.)
+    qtbot.wait(300)
+    assert not app.record().original
+    request.exited.set()
+    qtbot.waitUntil(lambda: app.record().original == renamed, timeout=5_000)
+    assert "Undo mark" in app.copies.said[record.id] and not app.copies._exits.isActive()

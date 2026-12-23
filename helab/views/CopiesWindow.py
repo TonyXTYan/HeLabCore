@@ -439,7 +439,8 @@ def details_text(copies: FolderCopies, record: Record) -> str:
                      "Check again after a restart to be sure of the disk.")
         if not record.dates_exact:
             lines.append("That drive keeps files' dates more coarsely, so HeLab reads the copy afresh rather than "
-                         "using data cached for the original, and shot times may be up to 2 s off.")
+                         "using data cached for the original, and shot times may be up to 2 s off."
+                         + (" So it doesn't count as a copy before the original is marked." if record.dates_coarse else ""))
         if record.drift:
             lines.append(f"Besides, {record.drift}." if record.error else
                          f"The files' contents are what was copied, but {record.drift}.")

@@ -19,7 +19,7 @@ import os
 from typing import TYPE_CHECKING, Any, Callable, Sequence
 from uuid import uuid4
 
-from PyQt6.QtCore import QObject, pyqtSignal
+from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 
 from helab.archive import names as archive_names
 from helab.archive import records
@@ -50,6 +50,7 @@ def doing(record: Record, action: str) -> str:
 # A file may be fsynced, or its last block read, for longer than a listing goes without progress.
 TIMEOUT = 300.0
 MARKING = ("mark", "unmark")
+STOPPED_PARTWAY = "Marking stopped partway. Undo mark gives the original its own name back, wherever it stopped."
 LAST_CHECK = " Before: "  # Between why a check couldn't run and what the one before it found.
 
 
@@ -96,6 +97,11 @@ class FolderCopies(QObject):
         self.benchmark: QObject | None = None  # ``ZipBenchmark``, once asked for.
         self.said: dict[str, str] = {}  # What came of marking a copy's original, if not all went well, until the next action.
         self._generations: dict[str, int] = {}
+        # Marks whose helper is being stopped: what it wrote until it was gone is read then.
+        self._stopping: dict[str, tuple[IORequest, Job]] = {}
+        self._exits = QTimer(self)
+        self._exits.setInterval(200)
+        self._exits.timeout.connect(self._exited)
         self.owner = f"copies-{uuid4().hex}"
         self.service.resultReady.connect(self._event)
 
@@ -198,6 +204,9 @@ class FolderCopies(QObject):
                 return OFFLINE_TOOLTIP
             if action == "unmark":
                 return (self.in_use(record.original) or self.in_use(record.source)) if record.original else "The original isn't marked"
+            if record.step == "placed" and record.dates_coarse:
+                return ("This copy's drive rounds files' dates by up to 2 s, so only the original has its shots' exact times: a zip there "
+                        "would keep them")
             if not record.counts:
                 return "Only a finished, whole and unchanged copy lets its original be marked"
             if record.original:
@@ -351,16 +360,32 @@ class FolderCopies(QObject):
             if record.id in self.records and record.id not in self.jobs and record != self.records[record.id]:
                 self._take(record)
 
+    def _exited(self) -> None:
+        for task, (request, job) in list(self._stopping.items()):
+            if not request.exited.is_set():
+                continue
+            del self._stopping[task]
+            if task in self.records and task not in self.jobs:
+                before = self.records[task].original
+                self._reread()
+                if self.records[task].original != before and job.action == "mark":
+                    self.said[task] = STOPPED_PARTWAY
+                self.changed.emit()
+        if not self._stopping:
+            self._exits.stop()
+
     def _ended(self, task: str, job: Job, kind: str, message: str) -> None:
         record = self.records[task]
         if kind == "cancelled" and not job.started and job.action == "run" and record.updated_at == record.created_at:
             del self.records[task]  # (A new copy cancelled while queued: nothing was written anywhere.)
             return
         if job.action in MARKING:
+            if kind != "done" and job.started and job.request is not None and not job.request.exited.is_set():
+                self._stopping[task] = job.request, job
+                self._exits.start()
             self._reread()
             if kind != "done" and job.action == "mark" and self.records[task].original:
-                self.said[task] = (f"Marking stopped partway{': ' + message if message else '.'} Undo mark gives the original "
-                                   "its own name back, wherever it stopped.")
+                self.said[task] = f"{STOPPED_PARTWAY} {message}".rstrip()
             elif kind == "error":
                 self.said[task] = f"The original wasn't marked. {message}" if job.action == "mark" else message
             if kind == "error":
