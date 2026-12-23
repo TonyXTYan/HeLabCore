@@ -95,6 +95,7 @@ FOLDER_INFO_SIZE_SETTING = "folder_info_window_size"
 # Copying run folders (roadmaps/archives.md; helab/views/CopiesWindow.py).
 COPY_DESTINATION_SETTING = "copy_destination"
 COPY_RECENT_MINUTES_SETTING = "copy_recent_change_minutes"
+ZIP_COMPRESSION_SETTING = "zip_compression"
 # Caching v2's store (Q28.3): developers only, off until stage 2 and Tony's go; no Settings control.
 STORE_V4_SETTING = "store_v4"
 CACHE_POLICY_SETTING = "cache_policy"
@@ -187,10 +188,14 @@ SETTINGS: tuple[Setting, ...] = (
             "at startup the oldest beyond it are deleted, never a running HeLab's, 1 to 100,000 "
             "(Settings → General)."),
     Setting(COPY_DESTINATION_SETTING, str, "",
-            "The folder the last folder copy went into, offered again by Copy to… (right-click a folder)."),
+            "The folder the last copy or zip went into, offered again by Copy to… and Pack into zip… (right-click a "
+            "folder)."),
     Setting(COPY_RECENT_MINUTES_SETTING, int, 10,
-            "Copy to… warns when a file in the folder changed within this many minutes, as something may still be "
+            "Copy to… and Pack into zip… warn when a file in the folder changed within this many minutes, as something may still be "
             "writing there; 0: never. No control in Settings."),
+    Setting(ZIP_COMPRESSION_SETTING, str, "deflate:6",
+            "How Pack into zip… compresses, as last chosen there: store, or a method and its level (deflate:1 to 9, "
+            "zstd:1 to 19, bzip2:1 to 9, lzma:0 to 9)."),
     Setting(CONVERT_OUTPUT_SETTING, str, "cache",
             "Where HeLab's own TXY files (d_txy_helab_<tag>_<N>.txt) go: cache (the disk cache's folder, keyed by "
             "the folder's data root; a folder without one goes to temp) or temp (HeLab's temp folder). "

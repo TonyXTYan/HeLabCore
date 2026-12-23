@@ -204,6 +204,7 @@ class FolderExplorer(QWidget):
     # Live turned on or off, or stopped by an error (the toolbar's Live action follows).
     liveChanged = pyqtSignal()
     copyRequested = pyqtSignal(str)  # Right-click › Copy to…: the folder.
+    packRequested = pyqtSignal(str)  # Right-click › Pack into zip…: the folder.
     folderInfoRequested = pyqtSignal(str)  # Right-click › Folder info… (Q64.1): the folder.
     DWELL_MS = 3000
     # Finish and Cancel modes: while loads are busy (running, queued or stopping, or one started
@@ -2452,13 +2453,19 @@ class FolderExplorer(QWidget):
             convert.setToolTip(f"Not now: {why}" if why else
                                "Convert this folder's raw files (d<N>.txt) to HeLab's TXY with a profile you pick, to "
                                "HeLab's cache, its temp folder or beside them; this folder only, not its subfolders")
+        why = folder_copies(self.model.cache).in_use(path)
         copy = menu.addAction("Copy to…", lambda: self.copyRequested.emit(path))
         if copy:
-            why = folder_copies(self.model.cache).in_use(path)
             copy.setEnabled(not why)
             copy.setToolTip(f"Not now: {why}" if why else
                             "Copy this folder and its subfolders to another drive or folder, every file read back and "
                             "compared; the original is only read")
+        pack = menu.addAction("Pack into zip…", lambda: self.packRequested.emit(path))
+        if pack:
+            pack.setEnabled(not why)
+            pack.setToolTip(f"Not now: {why}" if why else
+                            "Pack this folder and its subfolders into one zip, which HeLab opens like a folder; every "
+                            "file read back and compared, and the folder only read")
         if os.path.basename(str(folder_cache.store_options().get("directory") or "")) == STORE_V4_DIRNAME:
             # Caching v2 stage 2 (store-v4): this folder's own TXY source and what its saves keep (Q45.1, Q45.2).
             for label, slot, tip in (

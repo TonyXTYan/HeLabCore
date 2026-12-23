@@ -1,8 +1,9 @@
-"""Copy to… (the dialog) and Window › Copies (every copy, with what can be done to it).
+"""Copy to… and Pack into zip… (the dialogs) and Window › Copies (every copy and zip, with what can be done to it).
 
 ``CopyFolderDialog`` asks where a folder goes: a place (typed, or chosen with Qt's own dialog) and a name there. A
 helper looks at both (``FolderCopies.check``) after each change, so the dialog says what would be copied, why it
-can't be, or that a file changed a moment ago; Copy waits for that answer. ``CopiesWindow`` lists the copies newest
+can't be, or that a file changed a moment ago; Copy waits for that answer. ``PackFolderDialog`` is the same with how to
+compress and which kinds of files to pack. ``CopiesWindow`` lists the copies newest
 first, with Cancel, Resume, Discard, Check again, Show and Remove from list. Both show ``FolderCopies``'s memory; no
 folder is read here.
 """
@@ -15,23 +16,33 @@ from typing import Any, Callable
 
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QShowEvent
-from PyQt6.QtWidgets import (QAbstractItemView, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
-                             QMessageBox, QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout,
+                             QLabel, QLineEdit, QMessageBox, QPushButton, QSpinBox, QTreeWidget, QTreeWidgetItem,
+                             QVBoxLayout, QWidget)
 
+from helab.archive import methods
+from helab.archive.methods import METHODS, Compression
 from helab.archive.records import Record
 from helab.utils import file_manager
 from helab.utils.accessible import identify, identify_buttons
 from helab.utils.colours import AMBER
 from helab.utils.number_format import byte_size
-from helab.utils.settings_defaults import COPY_DESTINATION_SETTING, COPY_RECENT_MINUTES_SETTING, read_setting, setting
+from helab.utils.settings_defaults import (COPY_DESTINATION_SETTING, COPY_RECENT_MINUTES_SETTING,
+                                           ZIP_COMPRESSION_SETTING, read_setting, setting)
 from helab.utils.settings_store import app_settings
 from helab.utils.time_format import span
+from helab.utils.wheel_guard import guard_wheel
 from helab.views import folder_dialog
-from helab.views.folder_copies import DOING, FolderCopies, name_of
+from helab.views.folder_copies import FolderCopies, doing, name_of
 
 SHOW = "Show in Explorer" if sys.platform == "win32" else "Show in Finder" if sys.platform == "darwin" else "Show copy"
 INTRO = ("HeLab copies every file, reads each one back from the destination and compares it with the original (SHA-256). "
          "The original is only read. Nothing is ever replaced.")
+PACK_INTRO = ("HeLab packs the folder into one zip file, reads every file back from it and compares it with the original "
+              "(SHA-256). The folder is only read, and stays where it is.")
+# The kinds of files a pack can take (``io_ops.packing.KINDS``).
+KINDS = (("raw", "Raw files (d<N>.txt)"), ("txy", "MATLAB's TXY"), ("helab_txy", "HeLab's TXY"),
+         ("other", "Everything else"))
 
 
 def recent_seconds() -> float:
@@ -40,6 +51,10 @@ def recent_seconds() -> float:
         return 60.0 * max(0, int(read_setting(app_settings(), COPY_RECENT_MINUTES_SETTING)))
     except (TypeError, ValueError):
         return 60.0 * int(setting(COPY_RECENT_MINUTES_SETTING).default)
+
+
+def saved_compression() -> Compression:
+    return Compression.known(str(read_setting(app_settings(), ZIP_COMPRESSION_SETTING))) or methods.DEFAULT
 
 
 def found_text(found: dict[str, Any]) -> str:
@@ -68,6 +83,7 @@ def recent_text(found: dict[str, Any], within: float) -> str:
 class CopyFolderDialog(QDialog):
     """Where to copy ``source``. Non-modal: it starts the copy itself and closes, or says why it couldn't."""
     CHECK_MS = 400
+    TITLE, INTRO, ACTION, NOUN, IDENT = "Copy folder", INTRO, "Copy", "copy", "copy_folder"
 
     def __init__(self, copies: FolderCopies, source: str, parent: QWidget | None = None,
                  started: Callable[[], None] = lambda: None) -> None:
@@ -76,29 +92,31 @@ class CopyFolderDialog(QDialog):
         self._token = ""
         self._found: dict[str, Any] | None = None
         self.choose: Callable[[QWidget | None, str], str] = folder_dialog.choose_folder  # (Replaced in tests.)
-        self.setWindowTitle("Copy folder")
+        self.setWindowTitle(self.TITLE)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         layout = QVBoxLayout(self)
-        intro = QLabel(INTRO)
+        intro = QLabel(self.INTRO)
         intro.setWordWrap(True)
         layout.addWidget(intro)
         form = QFormLayout()
         origin = QLabel(source)
         origin.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         origin.setWordWrap(True)
-        form.addRow("Copy", origin)
-        self.place = identify(QLineEdit(str(read_setting(app_settings(), COPY_DESTINATION_SETTING))), "copy_folder_place",
-                              "Copy into", "The folder the copy goes in, on any drive or share")
+        form.addRow(self.ACTION, origin)
+        self.place = identify(QLineEdit(str(read_setting(app_settings(), COPY_DESTINATION_SETTING))), f"{self.IDENT}_place",
+                              f"{self.ACTION} into", f"The folder the {self.NOUN} goes in, on any drive or share")
         self.place.setPlaceholderText("A folder on another drive")
         self.place.setMinimumWidth(420)
-        self.browse = identify(QPushButton("Choose…"), "copy_folder_choose", description="Choose the folder to copy into")
+        self.browse = identify(QPushButton("Choose…"), f"{self.IDENT}_choose",
+                               description=f"Choose the folder the {self.NOUN} goes in")
         row = QHBoxLayout()
         row.addWidget(self.place, 1)
         row.addWidget(self.browse)
         form.addRow("Into", row)
-        self.name = identify(QLineEdit(name_of(source)), "copy_folder_name", "Name of the copy",
-                             "The copy's folder name; it must not exist there yet")
+        self.name = identify(QLineEdit(self._first_name()), f"{self.IDENT}_name", f"Name of the {self.NOUN}",
+                             f"The {self.NOUN}'s name; it must not exist there yet")
         form.addRow("Named", self.name)
+        self._add_choices(form)
         layout.addLayout(form)
         self.facts = QLabel()
         self.facts.setWordWrap(True)
@@ -109,7 +127,7 @@ class CopyFolderDialog(QDialog):
         self.message.setAlignment(Qt.AlignmentFlag.AlignTop)
         layout.addWidget(self.message)
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        identify_buttons(self.buttons, "copy_folder")
+        identify_buttons(self.buttons, self.IDENT)
         ok = self.buttons.button(QDialogButtonBox.StandardButton.Ok)
         assert ok is not None
         self.ok = ok
@@ -124,7 +142,25 @@ class CopyFolderDialog(QDialog):
         self.buttons.rejected.connect(self.reject)
         self.finished.connect(self._closed)
         copies.checked.connect(self._checked)
+        guard_wheel(self)
         self._edited()
+
+    # What packing changes
+
+    def _first_name(self) -> str:
+        return name_of(self.source)
+
+    def _add_choices(self, form: QFormLayout) -> None:
+        pass
+
+    def _facts(self, found: dict[str, Any]) -> str:
+        return found_text(found)
+
+    def _check(self) -> str:
+        return self.copies.check(self.source, self.target())
+
+    def _begin(self) -> str:
+        return self.copies.start(self.source, self.target())
 
     def target(self) -> str:
         """The copy's path as asked for ("" while something is missing)."""
@@ -133,7 +169,7 @@ class CopyFolderDialog(QDialog):
         return f"{os.path.normpath(place).rstrip(os.sep)}{os.sep}{name}" if place and name else ""
 
     def _choose(self) -> None:
-        if chosen := self.choose(self, "Copy into"):
+        if chosen := self.choose(self, f"{self.ACTION} into"):
             self.place.setText(os.path.normpath(chosen))
 
     def _say(self, text: str, warn: bool = False, facts: str = "") -> None:
@@ -146,20 +182,20 @@ class CopyFolderDialog(QDialog):
         self.copies.cancel_check(self._token)
         self._token, self._found = "", None
         self.ok.setEnabled(False)
-        self.ok.setText("Copy")
+        self.ok.setText(self.ACTION)
         if self.target():
             self._say("Looking at both folders…")
             self._timer.start(self.CHECK_MS)
         else:
             self._timer.stop()
-            self._say("Choose where the copy goes.")
+            self._say(f"Choose where the {self.NOUN} goes.")
 
     def _ask(self) -> None:
         if why := self.copies.in_use(self.source):
             self._say(f"Not now: {why}.", warn=True)
             self._timer.start(2000)  # (Live or a conversion may end while the dialog is open.)
             return
-        self._token = self.copies.check(self.source, self.target())
+        self._token = self._check()
         if not self._token:
             self._say("HeLab's work queue is full. Trying again…", warn=True)
             self._timer.start(2000)
@@ -172,15 +208,18 @@ class CopyFolderDialog(QDialog):
             self._say(problem, warn=True)
             return
         self._found = found
+        self._show_found(found)
+
+    def _show_found(self, found: dict[str, Any]) -> None:
         recent = recent_text(found, recent_seconds())
-        self._say(recent, warn=bool(recent), facts=found_text(found))
-        self.ok.setText("Copy anyway" if recent else "Copy")
+        self._say(recent, warn=bool(recent), facts=self._facts(found))
+        self.ok.setText(f"{self.ACTION} anyway" if recent else self.ACTION)
         self.ok.setEnabled(True)
 
     def _start(self) -> None:
         if self._found is None:
             return
-        if why := self.copies.start(self.source, self.target()):
+        if why := self._begin():
             self._say(f"Not started: {why}.", warn=True)
             return
         app_settings().setValue(COPY_DESTINATION_SETTING, os.path.dirname(self.target()))
@@ -193,6 +232,113 @@ class CopyFolderDialog(QDialog):
         self.copies.checked.disconnect(self._checked)
 
 
+class PackFolderDialog(CopyFolderDialog):
+    """Pack into zip…: where the zip goes, how it is compressed, and which kinds of files it takes."""
+    TITLE, INTRO, ACTION, NOUN, IDENT = "Pack into zip", PACK_INTRO, "Pack", "zip", "pack_folder"
+
+    def _first_name(self) -> str:
+        return f"{name_of(self.source)}.zip"
+
+    def _add_choices(self, form: QFormLayout) -> None:
+        self._checked_with = ""
+        choice = saved_compression()
+        self.method = identify(QComboBox(), "pack_folder_method", "Compression", "How the files are compressed")
+        for method in METHODS.values():
+            if methods.available(method.key):
+                self.method.addItem(method.label, method.key)
+        self.level = identify(QSpinBox(), "pack_folder_level", "Compression level",
+                              "Low is faster, high is smaller")
+        self.level_label = QLabel("Level (low: faster, high: smaller)")
+        row = QHBoxLayout()
+        row.addWidget(self.method)
+        row.addWidget(self.level_label)
+        row.addWidget(self.level)
+        row.addStretch(1)
+        form.addRow("Compression", row)
+        self.opens = QLabel()
+        self.opens.setWordWrap(True)
+        form.addRow("", self.opens)
+        self.kinds: dict[str, QCheckBox] = {}
+        box = QVBoxLayout()
+        for key, label in KINDS:
+            check = identify(QCheckBox(label), f"pack_folder_{key}", description=f"Pack {label}")
+            check.setChecked(True)
+            check.toggled.connect(self._kinds_changed)
+            self.kinds[key] = check
+            box.addWidget(check)
+        form.addRow("Files", box)
+        self.method.currentIndexChanged.connect(self._method_changed)
+        self.set_compression(choice)
+
+    def compression(self) -> Compression:
+        key = str(self.method.currentData())
+        return Compression(key, self.level.value() if METHODS[key].levels else 0)
+
+    def set_compression(self, choice: Compression) -> None:
+        index = self.method.findData(choice.method)
+        if index < 0:
+            choice, index = methods.DEFAULT, self.method.findData(methods.DEFAULT.method)
+        self.method.setCurrentIndex(index)
+        self._method_changed()
+        if choice.kind.levels:
+            self.level.setValue(choice.level)
+
+    def _method_changed(self) -> None:
+        method = METHODS[str(self.method.currentData())]
+        levels = method.levels
+        self.level.setVisible(levels is not None)
+        self.level_label.setVisible(levels is not None)
+        if levels is not None:
+            self.level.setRange(*levels)
+            self.level.setValue(method.default)
+        self.opens.setText(method.opens)
+        if self._checked_with and (method.key == "store") != (self._checked_with == "store"):
+            self._edited()  # (Only a store's size is known before, so only its space is checked.)
+
+    def _kinds_changed(self) -> None:
+        """What is packed is another set of files: whether it fits, or one is still being written, is looked at again."""
+        found = self._found
+        self._edited()
+        if found is not None:
+            self._facts(found)
+
+    def chosen_kinds(self) -> list[str]:
+        return [key for key, check in self.kinds.items() if check.isChecked()]
+
+    def target(self) -> str:
+        found = super().target()
+        return found if not found or found.lower().endswith(".zip") else f"{found}.zip"
+
+    def _facts(self, found: dict[str, Any]) -> str:
+        kinds: dict[str, list[int]] = found.get("kinds") or {}
+        for key, label in KINDS:
+            files, size = kinds.get(key, [0, 0])
+            self.kinds[key].setText(f"{label}: {files:,} · {byte_size(size, 'disk')}" if files else f"{label}: none")
+        taken = [kinds.get(key, [0, 0]) for key in self.chosen_kinds()]
+        return found_text({**found, "files": sum(files for files, _ in taken), "bytes": sum(size for _, size in taken)})
+
+    def _show_found(self, found: dict[str, Any]) -> None:
+        super()._show_found(found)
+        kinds: dict[str, list[int]] = found.get("kinds") or {}
+        left = [key for key, _ in KINDS if key in kinds and not self.kinds[key].isChecked()]
+        if not any(kinds.get(key, [0, 0])[0] for key in self.chosen_kinds()):
+            self.ok.setEnabled(False)
+            self._say("Choose at least one kind of file that is there.", warn=True, facts=self.facts.text())
+        elif left:
+            note = "This zip won't hold the whole folder, so it doesn't replace it."
+            self._say("\n".join(filter(None, (note, self.message.text()))), warn=True, facts=self.facts.text())
+
+    def _check(self) -> str:
+        self._checked_with = self.compression().method
+        return self.copies.check(self.source, self.target(), self._checked_with, self.chosen_kinds())
+
+    def _begin(self) -> str:
+        why = self.copies.pack(self.source, self.target(), str(self.compression()), self.chosen_kinds())
+        if not why:
+            app_settings().setValue(ZIP_COMPRESSION_SETTING, str(self.compression()))
+        return why
+
+
 def when(seconds: float) -> str:
     return time.strftime("%d %b %Y %H:%M", time.localtime(seconds)) if seconds else ""
 
@@ -203,8 +349,8 @@ def state_text(copies: FolderCopies, record: Record) -> str:
     if job is not None:
         progress, request = job.progress, job.request
         if request is None or request.lane == "":
-            return f"{DOING[job.action]}: queued"
-        text = DOING[job.action]
+            return f"{doing(record, job.action)}: queued"
+        text = doing(record, job.action)
         if progress is not None:
             text = "Reading back" if progress["phase"] == "verify" and job.action == "run" else text
             total = int(progress["total_bytes"])
@@ -216,7 +362,8 @@ def state_text(copies: FolderCopies, record: Record) -> str:
     if record.error:
         return ("Check failed: " if record.step == "placed" else "Stopped: ") + record.error
     if record.step == "placed":
-        return f"Copied; checked {when(record.verified_at)}" + (", but dates or files changed since" if record.drift else "")
+        return f"{'Packed' if record.kind == 'pack' else 'Copied'}; checked {when(record.verified_at)}" + (
+            ", but dates or files changed since" if record.drift else "")
     return "Unfinished: Resume or discard it"
 
 
@@ -225,6 +372,15 @@ def details_text(copies: FolderCopies, record: Record) -> str:
     lines = [f"From {record.source}", f"To {record.target}", state_text(copies, record),
              f"Started {when(record.created_at)}" + (
                  f" · {record.files:,} files · {byte_size(record.bytes, 'disk')}" if record.files else "")]
+    if record.kind == "pack":
+        packed = record.packed_bytes
+        lines[-1] += (f" in {byte_size(packed, 'disk')} ({record.bytes / packed:.2f}× smaller)"
+                      if packed and record.step in ("verified", "placed") else "")
+        named = str(record.options.get("compression") or "store")
+        choice = Compression.known(named)
+        lines.append(f"Compression: {choice.label if choice is not None else f'{named} (not known to this HeLab)'}")
+        if record.left_out:
+            lines.append(f"Not the whole folder: {record.left_out:,} files of kinds you left out aren't in it.")
     if record.step == "placed":
         lines.append("Each file was read back from the destination's disk." if record.from_disk else
                      "Each file was read back, though this computer may have answered from its memory: "
@@ -252,7 +408,7 @@ class CopiesWindow(QDialog):
         self.setModal(False)
         self.resize(860, 380)
         layout = QVBoxLayout(self)
-        self.tree = identify(QTreeWidget(), "copies_list", "Copies", "Every folder copy HeLab made on this computer")
+        self.tree = identify(QTreeWidget(), "copies_list", "Copies", "Every folder HeLab copied or packed on this computer")
         self.tree.setHeaderLabels(list(self.COLUMNS))
         self.tree.setRootIsDecorated(False)
         self.tree.setUniformRowHeights(True)
@@ -278,7 +434,7 @@ class CopiesWindow(QDialog):
                                      self._discard)
         self.check_button = button("check", "Check again", "Read the copy's files again and compare them with what was "
                                    "copied", self._recheck)
-        self.show_button = button("show", SHOW, "Open the copy's folder", self._show)
+        self.show_button = button("show", SHOW, "Open the copy's folder, or the folder a zip is in", self._show)
         self.forget_button = button("forget", "Remove from list", "Take this line off the list; no folder is touched",
                                     self._forget)
         row.addStretch(1)
@@ -351,7 +507,7 @@ class CopiesWindow(QDialog):
     def _selected(self) -> None:
         record = self.selected()
         self.details.setText(details_text(self.copies, record) if record is not None else
-                             "No copies yet. Right-click a folder › Copy to….")
+                             "No copies yet. Right-click a folder › Copy to… or Pack into zip….")
         running = record is not None and record.id in self.copies.jobs
         self.cancel_button.setEnabled(running)
         for action, made in (("run", self.resume_button), ("discard", self.discard_button),
@@ -381,7 +537,8 @@ class CopiesWindow(QDialog):
 
     def _show(self) -> None:
         if (record := self.selected()) is not None and record.step == "placed":
-            file_manager.show(record.target)
+            # (A zip's folder: opening the zip itself may unpack it.)
+            file_manager.show(os.path.dirname(record.target) if record.kind == "pack" else record.target)
 
     def _discard(self) -> None:
         if (record := self.selected()) is not None and self.ask_discard(record):
@@ -400,4 +557,4 @@ class CopiesWindow(QDialog):
         return box.clickedButton() is discard
 
 
-__all__ = ["CopiesWindow", "CopyFolderDialog", "details_text", "found_text", "recent_text", "state_text"]
+__all__ = ["CopiesWindow", "CopyFolderDialog", "PackFolderDialog", "details_text", "found_text", "recent_text", "state_text"]

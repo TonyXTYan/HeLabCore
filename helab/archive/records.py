@@ -21,7 +21,7 @@ from helab.archive.manifest import Manifest
 
 FOLDER = "archive"
 VERSION = 1
-Kind = Literal["copy", "move"]
+Kind = Literal["copy", "move", "pack"]
 # started: files are being copied to the staging folder; copied: every file is there; verified: each was read
 # back and matches; placed: the copy has its name; discarded: the user gave the unfinished copy up.
 Step = Literal["started", "copied", "verified", "placed", "discarded"]
@@ -49,6 +49,11 @@ class Record:
     # What a later check found different besides the files' contents, which it read whole: dates changed and files added.
     drift: str = ""
     skipped: int = 0  # System files (``manifest.SYSTEM_FILES``) left out.
+    # A pack's: its choices (``compression`` as ``methods.Compression`` writes it, ``kinds`` as ``packing.KINDS``),
+    # the zip's size, and how many files the kinds left out (then the zip isn't a copy of the whole folder).
+    options: dict[str, Any] = field(default_factory=dict)
+    packed_bytes: int = 0
+    left_out: int = 0
     error: str = ""  # Why it last stopped.
     version: int = VERSION
     extra: dict[str, Any] = field(default_factory=dict)  # Fields a newer HeLab wrote, kept as they are.
@@ -58,9 +63,9 @@ class Record:
         return self.step in ("started", "copied", "verified")
 
 
-def new(kind: Kind, source: str, target: str) -> Record:
+def new(kind: Kind, source: str, target: str, options: dict[str, Any] | None = None) -> Record:
     now = time.time()
-    return Record(uuid.uuid4().hex, kind, source, target, created_at=now, updated_at=now)
+    return Record(uuid.uuid4().hex, kind, source, target, created_at=now, updated_at=now, options=dict(options or {}))
 
 
 def folder(app_dir: str) -> str:
@@ -131,10 +136,12 @@ def parse(text: str) -> Record:
     names = {item.name for item in fields(Record)} - {"extra"}
     record = Record(**{key: found for key, found in value.items() if key in names},
                     extra={key: found for key, found in value.items() if key not in names})
-    if (not _ID.fullmatch(record.id) or record.kind not in ("copy", "move") or record.step not in STEPS
+    if (not _ID.fullmatch(record.id) or record.kind not in ("copy", "move", "pack") or record.step not in STEPS
             or not (isinstance(record.source, str) and isinstance(record.target, str))
             or not all(type(number) in (int, float) for number in (record.created_at, record.updated_at, record.files,
-                                                                   record.bytes, record.verified_at))):
+                                                                   record.bytes, record.verified_at,
+                                                                       record.packed_bytes, record.left_out))
+                or not isinstance(record.options, dict)):
         raise ValueError("not a task record this HeLab can read")
     return record
 

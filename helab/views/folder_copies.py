@@ -23,7 +23,7 @@ from PyQt6.QtCore import QObject, pyqtSignal
 
 from helab.archive import names as archive_names
 from helab.archive import records
-from helab.archive.records import Record
+from helab.archive.records import Kind, Record
 from helab.utils import events
 from helab.utils.activity import Progress
 from helab.utils.constants import app_folder
@@ -35,8 +35,15 @@ if TYPE_CHECKING:
     from helab.views.FolderExplorer import FolderExplorer
 
 Tabs = Callable[[], Sequence[tuple[str, "FolderExplorer"]]]
-# What each action is called while it is queued or runs.
-DOING = {"run": "Copying", "discard": "Discarding the unfinished copy", "recheck": "Checking again"}
+
+
+def doing(record: Record, action: str) -> str:
+    """What an action is called while it is queued or runs."""
+    pack = record.kind == "pack"
+    return {"run": "Packing" if pack else "Copying", "recheck": "Checking again",
+            "discard": f"Discarding the unfinished {'zip' if pack else 'copy'}"}[action]
+
+
 # A file may be fsynced, or its last block read, for longer than a listing goes without progress.
 TIMEOUT = 300.0
 LAST_CHECK = " Before: "  # Between why a check couldn't run and what the one before it found.
@@ -95,7 +102,7 @@ class FolderCopies(QObject):
         if self.service.offline:
             return OFFLINE_TOOLTIP
         if archive_names.within(path):
-            return "HeLab can read a zip file but not copy one yet: copy it with Finder or Explorer"
+            return "HeLab can read a zip file but not copy or pack one: copy it with Finder or Explorer"
         for tab, explorer in self.tabs():
             live = explorer.live_control.live
             if live is not None and related(live.path, path):
@@ -110,20 +117,23 @@ class FolderCopies(QObject):
         return ""
 
     def copying(self, path: str) -> str:
-        """Why Live and conversions can't start in ``path`` now: a copy of it is queued or runs ("" if none)."""
+        """Why Live and conversions can't start in ``path`` now: it is being copied or packed ("" if not)."""
         for task, job in self.jobs.items():
             record = self.records[task]
             if job.action == "run" and related(record.source, path):
-                return f"{name_of(record.source)} is being copied: wait, or cancel it in Window › Copies"
+                return (f"{name_of(record.source)} is being {'packed' if record.kind == 'pack' else 'copied'}: wait, or "
+                        "cancel it in Window › Copies")
         return ""
 
     # What the user asks for
 
-    def check(self, source: str, target: str) -> str:
-        """Ask what a copy of ``source`` to ``target`` would be; ``checked`` answers with the returned token."""
+    def check(self, source: str, target: str, compression: str = "", kinds: Sequence[str] | None = None) -> str:
+        """Ask what a copy of ``source`` to ``target`` would be (``compression``: a pack with it, of these ``kinds``);
+        ``checked`` answers with the returned token."""
         token = uuid4().hex
-        if not self.service.submit(f"{self.owner}:check:{token}", 0, source, "archive_check", {"target": target},
-                                   priority=True):
+        if not self.service.submit(f"{self.owner}:check:{token}", 0, source, "archive_check",
+                                   {"target": target, "compression": compression,
+                                    "kinds": None if kinds is None else list(kinds)}, priority=True):
             token = ""
         return token
 
@@ -133,12 +143,19 @@ class FolderCopies(QObject):
 
     def start(self, source: str, target: str) -> str:
         """Copy ``source`` to the new folder ``target``; why it wasn't started ("" when it was)."""
+        return self._new(source, target, "copy", {})
+
+    def pack(self, source: str, target: str, compression: str, kinds: Sequence[str]) -> str:
+        """Pack ``source`` into the new zip ``target``, the ``kinds`` of files of ``packing.KINDS``; as ``start``."""
+        return self._new(source, target, "pack", {"compression": compression, "kinds": list(kinds)})
+
+    def _new(self, source: str, target: str, kind: Kind, options: dict[str, Any]) -> str:
         if why := self.in_use(source):
             return why
         if any(record.unfinished and os.path.normcase(record.target) == os.path.normcase(target)
                for record in self.records.values()):
             return "An unfinished copy already has that destination (Window › Copies: resume or discard it)"
-        record = records.new("copy", source, target)
+        record = records.new(kind, source, target, options)
         self.records[record.id] = record
         if why := self._submit(record, "run"):
             del self.records[record.id]
@@ -201,7 +218,7 @@ class FolderCopies(QObject):
             return None, "", notes
         progress = job.progress
         if progress["phase"] == "verify":
-            notes.append("Reading the copy back from its disk")
+            notes.append(f"Reading the {'zip' if record.kind == 'pack' else 'copy'} back from its disk")
         return (Progress(int(progress["files"]), int(progress["total_files"]), int(progress["bytes"]),
                          int(progress["total_bytes"])), str(progress["name"]), notes)
 
@@ -222,7 +239,7 @@ class FolderCopies(QObject):
                                    timeout=TIMEOUT):
             self.jobs.pop(record.id, None)
             return "HeLab's work queue is full. Try again in a moment."
-        logging.info("%s: %s to %s", DOING[action], record.source, record.target)
+        logging.info("%s: %s to %s", doing(record, action), record.source, record.target)
         self.changed.emit()
         return ""
 
@@ -276,8 +293,14 @@ class FolderCopies(QObject):
         if kind == "cancelled":
             return
         if record.error or kind == "error":
-            events.notify(events.COPY_STOPPED, f"{name}: {record.error or message}", title="HeLab: copy stopped",
+            events.notify(events.COPY_STOPPED, f"{name}: {record.error or message}",
+                          title=f"HeLab: {'packing' if record.kind == 'pack' else 'copy'} stopped",
                           desktop=True, path=record.source)
+        elif job.action == "run" and record.kind == "pack":
+            events.notify(events.COPY_DONE, f"{name} is packed into {record.target}: {record.files:,} files, "
+                          f"{byte_size(record.bytes, 'disk')} in {byte_size(record.packed_bytes, 'disk')}, each read back "
+                          "and checked. The folder is untouched.", title="HeLab: folder packed", desktop=True,
+                          path=record.target)
         elif job.action == "run":
             events.notify(events.COPY_DONE, f"{name} is copied to {os.path.dirname(record.target)}: "
                           f"{record.files:,} files ({byte_size(record.bytes, 'disk')}), each read back and checked.",
@@ -298,4 +321,4 @@ def copying(cache: FolderCache, path: str) -> str:
     return found.copying(path) if isinstance(found, FolderCopies) else ""
 
 
-__all__ = ["DOING", "FolderCopies", "Job", "copying", "folder_copies", "name_of", "related"]
+__all__ = ["FolderCopies", "Job", "copying", "doing", "folder_copies", "name_of", "related"]

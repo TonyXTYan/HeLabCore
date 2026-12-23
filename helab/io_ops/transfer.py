@@ -26,7 +26,7 @@ import os
 import shutil
 import stat
 import time
-from typing import Any, BinaryIO, Callable, Collection, Iterator, Mapping, NoReturn
+from typing import Any, Callable, Collection, Iterator, Mapping, NoReturn
 
 from helab.archive import diskio, manifest as manifests, records
 from helab.archive.manifest import FileEntry, Manifest, same_name, system_file
@@ -129,6 +129,9 @@ def _reason(exc: OSError) -> str:
 
 
 def _failed(what: str, exc: OSError) -> NoReturn:
+    if exc.errno == errno.EFBIG or getattr(exc, "winerror", None) == 223:
+        raise TransferError(f"{what}: this drive can't hold a file that large (FAT32 stops at 4 GB). Discard what was "
+                            "made and choose another drive.") from exc
     if exc.errno in (errno.ENOSPC, errno.EDQUOT) or getattr(exc, "winerror", None) in (39, 112):
         raise TransferError("The destination is full. Make room there, then Resume; or discard the unfinished "
                             "copy.") from exc
@@ -147,6 +150,12 @@ def _order(name: str) -> tuple[str, str, int, str]:
     folder, _, base = name.rpartition("/")
     matched = file_kinds.match(base)
     return (folder, matched[0].name, matched[1], base) if matched else (folder, "~", 0, base)
+
+
+def kind_of(name: str) -> str:
+    """A file's kind by its own name, in subfolders too: ``raw``, ``txy``, ``helab_txy`` or ``other``."""
+    matched = file_kinds.match(name.rpartition("/")[2])
+    return matched[0].name if matched else "other"
 
 
 def list_run(source: str, beat: Callable[[int], None], reason: str) -> Listing:
@@ -233,8 +242,9 @@ def _space_problem(parent: str, needed: int) -> tuple[int | None, str]:
     return free, ""
 
 
-def check(source: str, target: str, send: Emit = emit) -> None:
-    """What a copy of ``source`` to ``target`` would be, and why it can't be (``problem``)."""
+def check(source: str, target: str, send: Emit = emit, compression: str = "", kinds: Collection[str] | None = None) -> None:
+    """What a copy of ``source`` to ``target`` would be, and why it can't be (``problem``). ``compression``: a pack
+    with it instead, whose size isn't known before (its space is only checked for a store), of these ``kinds`` of files."""
     beat = Heartbeat(send, "archive check")
     now = time.time()
     problem = place_problem(source, target)
@@ -245,19 +255,28 @@ def check(source: str, target: str, send: Emit = emit) -> None:
     except TransferError as exc:
         problem = problem or str(exc)
     if listing is not None and not problem:
-        free, problem = _space_problem(os.path.dirname(os.path.normpath(target)), listing.bytes)
+        taken = [file for file in listing.files if kinds is None or kind_of(file.name) in kinds]
+        free, problem = _space_problem(os.path.dirname(os.path.normpath(target)),
+                                       0 if compression and compression != "store" else sum(file.size for file in taken))
         if not problem and not listing.files:
             problem = "The folder has no files to copy."
-        if not problem and (busy := still_written(listing.files, now)) is not None:
+        if not problem and compression:
+            from helab.io_ops import packing
+            problem = packing.name_problem(Listing(tuple(taken), listing.folders, (), 0))
+        if not problem and (busy := still_written(tuple(taken), now)) is not None:
             problem = _writing(busy, now, "Try again")
         if not problem and not _writable(os.path.dirname(os.path.normpath(target))):
             problem = "HeLab can't write there."
     newest = max(listing.files, key=lambda file: file.mtime_ns) if listing is not None and listing.files else None
+    counts: dict[str, list[int]] = {}
+    for file in listing.files if listing is not None else ():
+        entry = counts.setdefault(kind_of(file.name), [0, 0])
+        entry[0], entry[1] = entry[0] + 1, entry[1] + file.size
     event: TransferCheckedEvent = {
         "kind": "transfer_checked", "source": source, "target": target, "problem": problem, "free": free,
         "files": len(listing.files) if listing else 0, "bytes": listing.bytes if listing else 0,
         "folders": len(listing.folders) if listing else 0, "skipped": len(listing.skipped) if listing else 0,
-        "newest": newest.name if newest else "", "newest_age": now - newest.mtime_ns / 1e9 if newest else None}
+        "newest": newest.name if newest else "", "newest_age": now - newest.mtime_ns / 1e9 if newest else None, "kinds": counts}
     send(event)
 
 
@@ -353,66 +372,62 @@ class Progress:
                        "total_bytes": self.size, "name": self.name})
 
 
-def _blocks(stream: BinaryIO, size: int = BLOCK) -> Iterator[bytes]:
-    while block := stream.read(size):
-        yield block
-
-
 def _join(folder: str, name: str) -> str:
     return os.path.join(folder, *name.split("/"))
 
 
-def _copy_file(source: str, staging: str, file: Found, progress: Progress) -> Copied:
-    """One file, hashed as it is read, written to the disk with its source's date."""
-    origin, copy = _join(source, file.name), _join(staging, file.name)
-    changed = TransferError(f"{file.name} changed while it was copied. Resume copies it again once nothing writes to "
-                            "the folder.")
-    digest = hashlib.sha256()
+def source_blocks(source: str, file: Found, reason: str) -> Iterator[bytes]:
+    """The file's bytes in blocks. Raises when it isn't the one listed, before, while or after it is read."""
+    origin = _join(source, file.name)
+    changed = TransferError(f"{file.name} changed while it was read. Resume reads it again once nothing writes to the "
+                            "folder.")
     _guard(origin)
-    _guard(copy)
     _read_gate(origin)
     try:
-        reader = open(origin, "rb")
-    except OSError as exc:
-        _traced_error("read", origin, "copy: file", exc)
-        _failed(f"{file.name} couldn't be read", exc)
-    with reader:
-        before = os.fstat(reader.fileno())
-        if (before.st_size, before.st_mtime_ns) != (file.size, file.mtime_ns):
-            raise changed
-        try:
-            writer = open(copy, "xb")
-        except OSError as exc:
-            _failed(f"{file.name} couldn't be made there", exc)
-        with writer:
-            diskio.no_cache(writer.fileno())
-            blocks = _blocks(reader)
+        with open(origin, "rb") as reader:
+            before = os.fstat(reader.fileno())
+            if (before.st_size, before.st_mtime_ns) != (file.size, file.mtime_ns):
+                raise changed
             read = 0
-            while True:
-                try:
-                    block = next(blocks, b"")
-                except OSError as exc:
-                    _traced_error("read", origin, "copy: file", exc)
-                    _failed(f"{file.name} couldn't be read", exc)
-                if not block:
-                    break
+            while block := reader.read(BLOCK):
                 read += len(block)
                 if read > file.size:
                     raise changed  # (Growing: never followed to an end that may not come.)
-                digest.update(block)
-                try:
-                    writer.write(block)
-                except OSError as exc:
-                    _failed(f"{file.name} couldn't be written", exc)
-                progress.block(len(block))
+                yield block
             after = os.fstat(reader.fileno())
-            if (after.st_size, after.st_mtime_ns, writer.tell()) != (file.size, file.mtime_ns, file.size):
+            if (after.st_size, after.st_mtime_ns, read) != (file.size, file.mtime_ns, file.size):
                 raise changed
+    except OSError as exc:
+        _traced_error("read", origin, reason, exc)
+        _failed(f"{file.name} couldn't be read", exc)
+    _trace("read", origin, reason, bytes=file.size)
+
+
+def _copy_file(source: str, staging: str, file: Found, progress: Progress) -> Copied:
+    """One file, hashed as it is read, written to the disk with its source's date."""
+    copy = _join(staging, file.name)
+    digest = hashlib.sha256()
+    _guard(copy)
+    blocks = source_blocks(source, file, "copy: file")
+    block = next(blocks, b"")  # (First, so a file that can't be read leaves nothing there.)
+    try:
+        writer = open(copy, "xb")
+    except OSError as exc:
+        _failed(f"{file.name} couldn't be made there", exc)
+    with writer:
+        diskio.no_cache(writer.fileno())
+        while block:
+            digest.update(block)
             try:
-                diskio.written(writer)
+                writer.write(block)
             except OSError as exc:
                 _failed(f"{file.name} couldn't be written", exc)
-    _trace("read", origin, "copy: file", bytes=file.size)
+            progress.block(len(block))
+            block = next(blocks, b"")
+        try:
+            diskio.written(writer)
+        except OSError as exc:
+            _failed(f"{file.name} couldn't be written", exc)
     try:
         kept = _set_date(copy, file.mtime_ns)
     except OSError as exc:
@@ -513,6 +528,9 @@ def run(record: Record, app_dir: str, send: Emit = emit, crash: Crash = _no_cras
     _send_state(record, send)
     crash("started")
     try:
+        if record.kind == "pack":
+            from helab.io_ops import packing
+            return packing.pack(record, app_dir, send, crash)
         return _run(record, app_dir, send, crash)
     except (TransferError, OSError) as exc:
         reason = str(exc) if isinstance(exc, TransferError) else (
@@ -641,11 +659,19 @@ def discard(record: Record, app_dir: str, send: Emit = emit) -> Record:
     if not record.unfinished:
         raise ValueError("Only an unfinished copy can be discarded")
     staging = staging_path(record.target)
-    if owned(record.target, record.id):
-        raise TransferError("The copy is already complete: Resume finishes its record.")
+    from helab.io_ops import packing
+    if record.kind == "pack":
+        complete = packing.gone_from(record)
+    else:
+        complete = owned(record.target, record.id)
+    if complete:
+        raise TransferError(f"The {'zip' if record.kind == 'pack' else 'copy'} is already complete: Resume finishes its "
+                            "record.")
     if owned(staging, record.id):
         beat = Heartbeat(send, "copy: discarding")
         mark = os.path.join(staging, mark_name(record.id))
+        if record.kind == "pack":
+            packing.unclaim(record)
         for folder, names, files in os.walk(staging, topdown=False):
             for name in files:
                 beat(1)
@@ -672,6 +698,9 @@ def recheck(record: Record, app_dir: str, send: Emit = emit) -> Record:
     its shot's time, and an added raw file is one more shot, so the folder may load differently."""
     if record.step != "placed":
         raise ValueError("Only a finished copy can be checked")
+    if record.kind == "pack":
+        from helab.io_ops import packing
+        return packing.recheck(record, app_dir, send)
     manifest = records.load_manifest(app_dir, record.id)
     _guard(record.target)
     progress = Progress(record, send, len(manifest.files), manifest.size)

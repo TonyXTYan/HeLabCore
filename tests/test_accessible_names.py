@@ -539,6 +539,12 @@ def copy_folder(cache: FolderCache, path: Path) -> QWidget:
     return CopyFolderDialog(FolderCopies(cache, str(path / "app")), str(path))
 
 
+def pack_folder(cache: FolderCache, path: Path) -> QWidget:
+    from helab.views.CopiesWindow import PackFolderDialog
+    from helab.views.folder_copies import FolderCopies
+    return PackFolderDialog(FolderCopies(cache, str(path / "app")), str(path))
+
+
 def copies_window(cache: FolderCache, path: Path) -> QWidget:
     from helab.views.CopiesWindow import CopiesWindow
     from helab.views.folder_copies import FolderCopies
@@ -638,6 +644,7 @@ DIALOGS: dict[str, tuple[Callable[[FolderCache, Path], QWidget], tuple[str, ...]
     "txy list": (txy_list, ("TxyListDialog", "TxyListEditor")),
     "convert folder": (convert_folder, ("ConvertFolderDialog",)),
     "copy folder": (copy_folder, ("CopyFolderDialog",)),
+    "pack folder": (pack_folder, ("PackFolderDialog",)),
     "copies": (copies_window, ("CopiesWindow",)),
     "update window": (update_window, ()),  # (helab/updates, outside the guarded packages: walked anyway.)
 }

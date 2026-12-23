@@ -203,22 +203,15 @@ def test_a_source_that_changes_meanwhile_stops_the_copy(job: Job, change: str) -
 
 
 def test_a_file_that_grows_while_it_is_read_stops_the_copy(job: Job, monkeypatch: pytest.MonkeyPatch) -> None:
-    real = diskio.written
-
-    def grow(stream: Any) -> None:
-        real(stream)
     first = job.source / "d1.txt"
-    blocks = transfer._blocks
+    block = transfer.Progress.block
 
-    def slow(stream: Any, size: int = transfer.BLOCK) -> Any:
-        for block in blocks(stream, size):
-            if stream.name == str(first):
-                with open(first, "ab") as more:
-                    more.write(b"1,2\n")
-            yield block
-    monkeypatch.setattr(diskio, "written", grow)
-    monkeypatch.setattr(transfer, "_blocks", slow)
-    with pytest.raises(TransferError, match="d1.txt changed while it was copied"):
+    def grow(progress: transfer.Progress, size: int) -> None:
+        with open(first, "ab") as more:
+            more.write(b"1,2\n")
+        block(progress, size)
+    monkeypatch.setattr(transfer.Progress, "block", grow)
+    with pytest.raises(TransferError, match="d1.txt changed while it was read"):
         job.run()
     assert not job.target.exists()
 

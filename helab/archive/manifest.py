@@ -70,6 +70,7 @@ class Manifest:
     origin: str  # The folder's name (never its path: a manifest may travel).
     files: tuple[FileEntry, ...]
     folders: tuple[str, ...] = ()
+    left_out: int = 0  # Files of the folder the user chose not to pack: not 0, and it isn't the whole run.
 
     @property
     def content_id(self) -> str:
@@ -94,7 +95,8 @@ class Manifest:
         return json.dumps({"helab": "manifest", "version": VERSION, "run_id": self.run_id,
                            "content_id": self.content_id, "created_at": self.created_at,
                            "made_by": {"helab_version": self.helab_version}, "origin": {"name": self.origin},
-                           "summary": {"files": self.summary()}, "folders": list(self.folders), "files": files},
+                           "summary": {"files": self.summary()}, "folders": list(self.folders), "left_out": self.left_out,
+                           "files": files},
                           ensure_ascii=True, indent=1) + "\n"
 
     @classmethod
@@ -109,7 +111,8 @@ class Manifest:
             files = tuple(FileEntry(str(entry["name"]), int(entry["size"]), int(entry["mtime_ns"]),
                                     str(entry["sha256"])) for entry in value["files"])
             manifest = cls(str(value["run_id"]), str(value["created_at"]), str(value["made_by"]["helab_version"]),
-                           str(value["origin"]["name"]), files, tuple(str(name) for name in value["folders"]))
+                           str(value["origin"]["name"]), files, tuple(str(name) for name in value["folders"]),
+                           int(value.get("left_out", 0)))
         except ManifestError:
             raise
         except (KeyError, TypeError, ValueError) as exc:
