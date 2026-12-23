@@ -204,6 +204,18 @@ def test_damage_in_what_every_answer_rests_on_is_found(archived: Path, key: str,
         assert tree(store.set_aside) == before and store.read_raw(RUN, 1).missing
 
 
+@pytest.mark.usefixtures("closed_first")
+def test_damage_sqlite_cant_even_quote_is_found(archived: Path) -> None:
+    """A table's name isn't text any more: SQLite's message names the table, and Python can't read the message."""
+    database = archived / "records.sqlite"
+    whole = database.read_bytes()
+    assert whole.count(b"CREATE TABLE meta") == 1
+    database.write_bytes(whole.replace(b"CREATE TABLE meta", b"CREATE \xffABLE meta").replace(b"tablemeta", b"table\xffeta"))
+    before = tree(archived)
+    with CacheStore(str(archived)) as store:
+        assert tree(store.set_aside) == before and store.read_raw(RUN, 1).missing
+
+
 def test_a_newer_helabs_store_is_never_set_aside(archived: Path) -> None:
     with sqlite3.connect(archived / "records.sqlite") as conn:
         conn.execute("UPDATE meta SET value = '5' WHERE key = 'layout_version'")

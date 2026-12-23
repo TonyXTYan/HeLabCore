@@ -122,6 +122,8 @@ def problem(root: str) -> str:
             conn.close()
     except RecordsLost as exc:
         return str(exc)
+    except UnicodeDecodeError as exc:  # (SQLite's own message for it quotes the damaged text.)
+        return f"its records file is damaged ({exc})"
     except sqlite3.Error as exc:
         return f"its records file is damaged ({exc})" if damaged(exc) else ""
     return "" if found == "ok" else f"its records file is damaged ({found})"
