@@ -124,7 +124,7 @@ def test_on_windows_settings_says_why_agents_write_no_scripts(qtbot: QtBot, tmp_
     qtbot.addWidget(panel)
     told = " ".join(label.text() for label in panel.findChildren(QLabel))
     assert not panel.write_scripts.isEnabled() and not panel.write_scripts.isChecked()
-    assert AgentAccess.WRITE_NOT_HERE in told and "read your files" in told and "network drive" in told
+    assert AgentAccess.WRITE_NOT_HERE in told and "read any of your files" in told and "network drive" in told and "don't limit it" in told
     panel.scripts[str(tmp_path)].setChecked(True)
     panel.save()
     access = read_access(app_folder())

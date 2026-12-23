@@ -34,7 +34,7 @@ and everything below it, now and later?
 
 Results from this folder (numbers, plots, names of folders) go to the AI service your agent uses, unpublished data \
 included. Agents can't change, move or delete anything in it. You can take this back in Settings › Plugins."""
-INTRO = ("Agents (Claude Code, Codex, Claude Desktop) can list, check and analyse runs in the folders below, and nowhere else. "
+INTRO = ("Agents (Claude Code, Codex, Claude Desktop) can have HeLab list, check and analyse runs in the folders below only. "
          "To allow a folder, right-click it in the folder list › " + ALLOW_ACTION + " Results go to the AI service your agent uses.")
 TEXT_WIDTH = 520
 NO_FOLDER = "No folder is allowed yet."
@@ -43,8 +43,9 @@ WRITE_TIP = ("Agents save analysis scripts in a folder of their own and run them
              "operating system. None ever runs in this window.")
 WRITE_NOT_HERE = ("Not on Windows: it can't keep a script nobody has read from your network drives and other files. Agents still run "
                   "HeLab's own analyses, and your script folders ticked below.")
-SCRIPTS_WINDOWS = ("Windows closes these in only partly: a script can read your files, and one that goes around Python could write to a "
-                   "network drive or use the network. Tick a folder only if you know every script in it.")
+SCRIPTS_WINDOWS = ("Windows closes these in only partly: a script can read any of your files, and one that goes around Python could "
+                   "write to a network drive or use the network. The folders allowed above don't limit it. Tick a folder only if you "
+                   "trust every script in it with your other files and the network.")
 SCRIPTS = "Your script folders that agents may run (they see names, settings and error messages, never a file):"
 
 
