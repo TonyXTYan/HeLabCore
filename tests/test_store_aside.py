@@ -209,7 +209,7 @@ def test_damage_sqlite_cant_even_quote_is_found(archived: Path) -> None:
     """A table's name isn't text any more: SQLite's message names the table, and Python can't read the message."""
     database = archived / "records.sqlite"
     whole = database.read_bytes()
-    assert whole.count(b"CREATE TABLE meta") == 1
+    assert b"CREATE TABLE meta" in whole  # (Twice where SQLite moved it and left the old copy.)
     database.write_bytes(whole.replace(b"CREATE TABLE meta", b"CREATE \xffABLE meta").replace(b"tablemeta", b"table\xffeta"))
     before = tree(archived)
     with CacheStore(str(archived)) as store:
