@@ -793,12 +793,35 @@ def _same_dates(one: Manifest, other: Manifest) -> bool:
     return {file.name: file.mtime_ns for file in one.files} == {file.name: file.mtime_ns for file in other.files}
 
 
+def _same_folder(one: str, other: str) -> bool:
+    """Whether two paths name one folder, which need not be there; only folders of the same name are looked up."""
+    first, second = (os.path.normcase(os.path.normpath(path)) for path in (one, other))
+    if first == second:
+        return True
+    if os.path.basename(first) != os.path.basename(second):
+        return False
+    return os.path.normcase(os.path.realpath(first)) == os.path.normcase(os.path.realpath(second))
+
+
+def _note_original(record: Record, app_dir: str, original: str, send: Emit) -> Record:
+    """Write where the original is now in the record of every copy of it, this one first: the name is the folder's, so any
+    of its copies can give it back, also once the others are off the list."""
+    noted = records.save(app_dir, records.load(app_dir, record.id), original=original)
+    _send_state(noted, send)
+    for other in records.load_all(app_dir):
+        if other.id != record.id and other.original != original and _same_folder(other.source, record.source):
+            _send_state(records.save(app_dir, other, original=original), send)
+    return noted
+
+
 def mark(record: Record, app_dir: str, suffix: str, needed: int, send: Emit = emit) -> Record:
     """Rename the original of a finished copy or zip to say it may be deleted: ``run_042 (deletable)``. Nothing is
     deleted, and nothing else in it changes.
 
     Only after, now and not from memory: at least ``needed`` copies of the whole run (this one first) read back whole, have
-    its files' dates and no shots besides, and then the original itself, read again, holds what was copied."""
+    its files' dates and no shots besides, and then the original itself, read again, holds what was copied. The new name is in
+    the records before the folder gets it, so wherever this stops, ``unmark`` finds the folder. One that has that name
+    already (renamed by hand, or its record lost) is only noted, after the same checks."""
     if record.step != "placed" or record.left_out:
         raise TransferError("Only a finished copy of the whole folder lets its original be marked.")
     needed = max(1, needed)
@@ -807,22 +830,47 @@ def mark(record: Record, app_dir: str, suffix: str, needed: int, send: Emit = em
     beat = Heartbeat(send, "mark: original")
     progress = Progress(record, send, len(manifest.files), manifest.size)
     _guard(record.source)
-    if (not os.path.lexists(record.source) and os.path.isdir(target) and not _original_problem(target, manifest, beat)
-            and not _original_unread(target, manifest, progress)):
-        record = records.save(app_dir, record, original=target, error="")  # (It stopped before this was noted.)
-        _send_state(record, send)
-        return record
-    if problem := _original_problem(record.source, manifest, beat):
+    renamed = not os.path.lexists(record.source) and os.path.isdir(target)
+    original = target if renamed else record.source
+    if not os.path.isdir(original):
+        raise TransferError(f"{original} isn't there. If it is on another drive, connect it and try again.")
+    if any(other.original and _same_folder(other.original, original) and not _same_folder(other.source, record.source)
+           for other in records.load_all(app_dir)):
+        raise TransferError(f"{original} is an original that is marked as deletable already.")
+    if problem := _original_problem(original, manifest, beat):
         raise TransferError(problem)
-    if os.path.lexists(target):
+    if not renamed and os.path.lexists(target):
         raise TransferError(f"“{os.path.basename(target)}” already exists beside the original. Rename or remove it first.")
+    _copies_checked(record, app_dir, original, manifest, needed, send)
+    # (Last, so that as little time as can be passes between reading the original and renaming it.)
+    if problem := _original_unread(original, manifest, progress) or _original_problem(original, manifest, beat):
+        raise TransferError(problem)
+    try:
+        noted = _note_original(record, app_dir, target, send)
+        if not renamed:
+            _rename_original(original, target)
+    except (OSError, TransferError) as exc:
+        if os.path.lexists(record.source):  # (With its drive away, nobody knows which name it has: ``unmark`` looks.)
+            try:
+                _note_original(record, app_dir, "", send)
+            except OSError:  # (The records name a folder that isn't there, which ``unmark`` puts right.)
+                pass
+        if isinstance(exc, TransferError):
+            raise
+        raise TransferError(f"HeLab couldn't write down the original's new name first: {_reason(exc)}. "
+                            "The original stays as it is.") from exc
+    return noted
+
+
+def _copies_checked(record: Record, app_dir: str, original: str, manifest: Manifest, needed: int, send: Emit) -> None:
+    """Read the copies back, this one first, until ``needed`` places hold the whole run; raises when they don't."""
     good: set[str] = set()
     others = [other for other in records.load_all(app_dir) if other.id != record.id and other.step == "placed"
               and other.content_id == record.content_id and not other.left_out]
     failed: list[str] = []
     for copy in (record, *others):
         place = os.path.normcase(os.path.realpath(copy.target))
-        if place in good or place == os.path.normcase(os.path.realpath(record.source)):
+        if place in good or place == os.path.normcase(os.path.realpath(original)):
             continue
         try:
             checked = recheck(copy, app_dir, send)
@@ -845,27 +893,28 @@ def mark(record: Record, app_dir: str, suffix: str, needed: int, send: Emit = em
         raise TransferError(f"{needed} checked copies are needed and {len(good)} "
                             f"{'was' if len(good) == 1 else 'were'} found, so the original stays as it is."
                             + (f" Not whole, not readable now, or with other dates or shots: {', '.join(failed)}." if failed else ""))
-    # (Last, so that as little time as can be passes between reading the original and renaming it.)
-    if problem := (_original_unread(record.source, manifest, progress) or _original_problem(record.source, manifest, beat)):
-        raise TransferError(problem)
-    record = records.load(app_dir, record.id)
-    _rename_original(record.source, target)
-    record = records.save(app_dir, record, original=target)
-    _send_state(record, send)
-    return record
 
 
 def unmark(record: Record, app_dir: str, send: Emit = emit) -> Record:
-    """Give a marked original its own name back."""
-    if not record.original:
+    """Give a marked original its own name back, from the record of any of its copies. What the disk has decides, so this
+    also ends a ``mark`` or an ``unmark`` that stopped partway; no file is opened, and nothing but the name changes."""
+    marked, source = record.original, record.source
+    if not marked:
         raise TransferError("This original isn't marked.")
-    _guard(record.original)
-    if os.path.lexists(record.source):
-        raise TransferError(f"“{os.path.basename(record.source)}” exists again, so the original can't have its name back.")
-    _rename_original(record.original, record.source)
-    record = records.save(app_dir, record, original="")
-    _send_state(record, send)
-    return record
+    _guard(marked)
+    _guard(source)
+    if os.path.lexists(marked):
+        if os.path.lexists(source):
+            raise TransferError(f"{source} exists again beside {marked}, so the original can't have its name back. "
+                                "Move one of the two away first.")
+        _rename_original(marked, source)
+    elif not os.path.lexists(source):
+        raise TransferError(f"Neither {marked} nor {source} is there. If they are on another drive, connect it and try again.")
+    try:
+        return _note_original(record, app_dir, "", send)
+    except OSError as exc:
+        raise TransferError(f"The original has its own name, {source}, but HeLab couldn't write that down: {_reason(exc)}. "
+                            "Undo mark again later.") from exc
 
 
 def _rename_original(path: str, target: str) -> None:
@@ -874,7 +923,10 @@ def _rename_original(path: str, target: str) -> None:
     except FileExistsError:
         raise TransferError(f"“{os.path.basename(target)}” already exists beside it.") from None
     except OSError as exc:
-        raise TransferError(f"The original couldn't be renamed: {_reason(exc)}. It is as it was.") from exc
+        there = os.path.lexists(path)
+        if there or not os.path.lexists(target):  # (Otherwise it was renamed all the same: a share can lose the answer.)
+            raise TransferError(f"The original couldn't be renamed: {_reason(exc)}. "
+                                + ("It is as it was." if there else f"{path} can't be seen now: is its drive connected?")) from exc
     _trace("rename", path, "mark: original", to=target)
 
 

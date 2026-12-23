@@ -49,6 +49,7 @@ def doing(record: Record, action: str) -> str:
 
 # A file may be fsynced, or its last block read, for longer than a listing goes without progress.
 TIMEOUT = 300.0
+MARKING = ("mark", "unmark")
 LAST_CHECK = " Before: "  # Between why a check couldn't run and what the one before it found.
 
 
@@ -93,7 +94,7 @@ class FolderCopies(QObject):
         self.records: dict[str, Record] = {record.id: record for record in records.load_all(self.app_dir)}
         self.jobs: dict[str, Job] = {}
         self.benchmark: QObject | None = None  # ``ZipBenchmark``, once asked for.
-        self.said: dict[str, str] = {}  # Why a copy's original couldn't be marked, until something else is done.
+        self.said: dict[str, str] = {}  # What came of marking a copy's original, if not all went well, until the next action.
         self._generations: dict[str, int] = {}
         self.owner = f"copies-{uuid4().hex}"
         self.service.resultReady.connect(self._event)
@@ -133,8 +134,8 @@ class FolderCopies(QObject):
         """Why Live and conversions can't start in ``path`` now: it is being copied or packed ("" if not)."""
         for task, job in self.jobs.items():
             record = self.records[task]
-            if job.action in ("mark", "unmark") and related(record.source, path):
-                return f"{name_of(record.source)} is being marked as deletable: wait"
+            if job.action in MARKING and any(related(folder, path) for folder in (record.source, record.original) if folder):
+                return f"{name_of(record.source)} is being marked as deletable, or getting its name back: wait"
             if job.action == "run" and related(record.source, path):
                 return (f"{name_of(record.source)} is being {'packed' if record.kind == 'pack' else 'copied'}: wait, or "
                         "cancel it in Window › Copies")
@@ -183,15 +184,20 @@ class FolderCopies(QObject):
             return "Not listed any more"
         if task in self.jobs:
             return "It is running: cancel it first"
+        for other, job in self.jobs.items():  # (Marking reads and writes the lines of all copies of one original.)
+            if (action in MARKING or job.action in MARKING) and self._together(record, self.records[other]):
+                return f"{doing(self.records[other], job.action)} runs for a copy of the same folder: wait until it ends"
         if action in ("run", "discard"):
             if not record.unfinished:
                 return "Nothing is unfinished"
+            if action == "run" and record.original:
+                return "Its original is marked as deletable: undo that first"
             return self.in_use(record.source) if action == "run" else OFFLINE_TOOLTIP if self.service.offline else ""
         if action in ("mark", "unmark"):
             if self.service.offline:
                 return OFFLINE_TOOLTIP
             if action == "unmark":
-                return "" if record.original else "The original isn't marked"
+                return (self.in_use(record.original) or self.in_use(record.source)) if record.original else "The original isn't marked"
             if not record.counts:
                 return "Only a finished, whole and unchanged copy lets its original be marked"
             if record.original:
@@ -201,6 +207,16 @@ class FolderCopies(QObject):
             return ("Only a finished copy" if record.step != "placed" else
                     OFFLINE_TOOLTIP if self.service.offline else "")
         return "Resume or discard the unfinished copy first" if record.unfinished else ""
+
+    @staticmethod
+    def _together(one: Record, other: Record) -> bool:
+        """Whether marking one's original has to do with the other: copies of one folder, or of the same contents."""
+        return related(one.source, other.source) or bool(one.content_id) and one.content_id == other.content_id
+
+    def last_to_know(self, record: Record) -> bool:
+        """Whether no other line could give this one's marked original its name back."""
+        return bool(record.original) and not any(other.id != record.id and other.original == record.original
+                                                 for other in self.records.values())
 
     def resume(self, task: str) -> str:
         return self.refusal(task, "run") or self._submit(self.records[task], "run")
@@ -310,13 +326,7 @@ class FolderCopies(QObject):
             job.progress = event
         elif kind == "transfer_state":
             # (Kept by its own id: before an original is marked, its other copies are checked in the same job.)
-            record = records.parse_fields(event["record"])
-            before = self.records.get(record.id)
-            self.records[record.id] = record
-            if record.step == "placed" and (before is None or before.step != "placed"):
-                self.placed.emit(record.target)
-            if before is not None and before.original != record.original:
-                self.placed.emit(record.original or record.source)
+            self._take(records.parse_fields(event["record"]))
         elif kind in ("done", "error", "cancelled"):
             del self.jobs[task]
             self._ended(task, job, kind, str(event.get("message") or ""))
@@ -326,15 +336,35 @@ class FolderCopies(QObject):
             return
         self.changed.emit()
 
+    def _take(self, record: Record) -> None:
+        """A record as the helper wrote it."""
+        before = self.records.get(record.id)
+        self.records[record.id] = record
+        if record.step == "placed" and (before is None or before.step != "placed"):
+            self.placed.emit(record.target)
+        if before is not None and before.original != record.original:
+            self.placed.emit(record.original or record.source)
+
+    def _reread(self) -> None:
+        """What the records on this computer say, after a helper that may have stopped before it said all it wrote."""
+        for record in records.load_all(self.app_dir):
+            if record.id in self.records and record.id not in self.jobs and record != self.records[record.id]:
+                self._take(record)
+
     def _ended(self, task: str, job: Job, kind: str, message: str) -> None:
         record = self.records[task]
         if kind == "cancelled" and not job.started and job.action == "run" and record.updated_at == record.created_at:
             del self.records[task]  # (A new copy cancelled while queued: nothing was written anywhere.)
             return
-        if job.action in ("mark", "unmark"):
+        if job.action in MARKING:
+            self._reread()
+            if kind != "done" and job.action == "mark" and self.records[task].original:
+                self.said[task] = (f"Marking stopped partway{': ' + message if message else '.'} Undo mark gives the original "
+                                   "its own name back, wherever it stopped.")
+            elif kind == "error":
+                self.said[task] = f"The original wasn't marked. {message}" if job.action == "mark" else message
             if kind == "error":
-                self.said[task] = message
-                events.notify(events.COPY_STOPPED, f"{name_of(record.source)}: {message}", title="HeLab: original not marked",
+                events.notify(events.COPY_STOPPED, f"{name_of(record.source)}: {message}", title=f"HeLab: original not {'marked' if job.action == 'mark' else 'given its name back'}",
                               desktop=True, path=record.source)
             return
         if kind == "error" and message and message != record.error:

@@ -79,8 +79,14 @@ Renames `Record.source` to `<name> (deletable)` (`deletable_suffix`), at the use
   the same dates, since `content_id` leaves dates out); every file of the source is read again and hashed (`_original_unread`), with its size,
   date and change time the same before and after; the source is listed once more; the rename.
 - The source is hashed because a correction in place can keep a file's size and date: then only the source has it.
-- `Record.original` says where the original is now; `unmark` renames it back. A stop between the rename and the record is noted the next
-  time `mark` runs.
+- `Record.original` says where the original is now. The mark is the folder's, so `_note_original` writes it in the record of every copy of that
+  source, whatever its step, and `unmark` works from any of them.
+- **The record goes first:** `mark` notes the new name, then renames; `unmark` renames, then clears the notes. So the new name is never on the disk
+  alone, and `unmark` goes by what is there: the marked folder (rename it), only the original name (clear the notes), both or neither (say where).
+  `tests/test_mark_original.py` stops both at every write and at the rename. A source already under the new name with nothing noted (renamed by
+  hand, record removed) is noted by `mark` after the same checks.
+- While a `mark` or `unmark` runs, every action on a copy of a related source or of the same contents is refused (`FolderCopies.refusal`),
+  since its record is written too. The app rereads the records when one ends (`_reread`): a killed helper may not have said what it wrote.
 - A refusal is kept in `FolderCopies.said`, not in the record's `error`: the copy itself is fine.
 - **Default 2** copies besides the original (Tony, 2026-12-21: two verified copies before deletion). Places are counted, not drives; the dialog says
   so. A copy with changed dates (`Record.dates_changed`) or with raw or TXY files added (`shots_added`) doesn't count; one with other files added

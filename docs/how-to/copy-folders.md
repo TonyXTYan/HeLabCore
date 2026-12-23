@@ -51,7 +51,8 @@ HeLab never deletes a run. Once two copies or zips are finished, it can rename t
 HeLab then reads the copies again from their drives, and then every file of the original, and compares the contents, names and dates with what was
 copied. So it takes about as long as copying did. Only if everything matches does it rename the original, for example to `run_042 (deletable)`. If a
 file changed, even one that kept its size and date, was added or can't be read, the original stays as it is and the window says why.
-**Undo mark** gives the folder its name back. Deleting it is up to you, in Finder or Explorer.
+**Undo mark**, on any of the folder's copies in the list, gives the folder its name back. It works after HeLab or the computer stopped partway
+through marking too: the folder is always whole, under one of the two names. Deleting it is up to you, in Finder or Explorer.
 
 HeLab asks for **two** checked copies besides the original, and the window you type the name in says how many there are and where. Copies and
 zips of the whole folder both count, if their drives are connected: each is read back whole at that moment, with its files' dates. Put them on

@@ -446,7 +446,7 @@ def details_text(copies: FolderCopies, record: Record) -> str:
         if record.original:
             lines.append(f"The original is marked as deletable: {record.original}")
         if said := copies.said.get(record.id):
-            lines.append(f"The original wasn't marked. {said}")
+            lines.append(said)
         if record.skipped:
             lines.append(f"{record.skipped:,} system files (.DS_Store, Thumbs.db…) stayed behind.")
     return "\n".join(lines)
@@ -506,6 +506,7 @@ class CopiesWindow(QDialog):
         self.copies = copies
         self.ask_discard: Callable[[Record], bool] = self._ask_discard  # (Replaced in tests.)
         self.ask_mark: Callable[[Record], bool] = self._ask_mark
+        self.ask_forget: Callable[[Record], bool] = self._ask_forget
         self.setWindowTitle("Copies")
         self.setModal(False)
         self.resize(860, 380)
@@ -655,8 +656,22 @@ class CopiesWindow(QDialog):
             self._said(self.copies.recheck(record.id))
 
     def _forget(self) -> None:
-        if (record := self.selected()) is not None:
+        record = self.selected()
+        if record is not None and (not self.copies.last_to_know(record) or self.ask_forget(record)):
             self._said(self.copies.forget(record.id))
+
+    def _ask_forget(self, record: Record) -> bool:
+        box = QMessageBox(QMessageBox.Icon.Question, "Remove from the list?",
+                          f"The original of {name_of(record.source)} is marked as deletable, and no other line here can undo "
+                          "that.", parent=self)
+        box.setInformativeText(f"No folder is touched. The original stays:\n{record.original}\n\nTo give it its name back later, "
+                               f"rename it yourself to “{name_of(record.source)}”.")
+        remove = box.addButton("Remove from list", QMessageBox.ButtonRole.DestructiveRole)
+        cancel = box.addButton(QMessageBox.StandardButton.Cancel)
+        identify_buttons(box, "copies_forget")
+        box.setDefaultButton(cancel)
+        box.exec()
+        return box.clickedButton() is remove
 
     def _show(self) -> None:
         if (record := self.selected()) is not None and record.step == "placed":
