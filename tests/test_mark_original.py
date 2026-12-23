@@ -593,7 +593,9 @@ def test_what_a_stopped_helper_wrote_last_is_read_once_it_is_gone(app: App, qtbo
     qtbot.waitUntil(lambda: not app.copies.jobs, timeout=30_000)
     record = app.record()
     request = IORequest("owner", 0, str(app.source), "archive_copy", {}, 300.0)
-    app.copies._ended(record.id, AppJob("mark", request, started=True), "cancelled", "")
+    job = AppJob("mark", started=True)
+    job.request = request
+    app.copies._ended(record.id, job, "cancelled", "")
     assert not app.record().original and record.id not in app.copies.said
     renamed = str(app.source.with_name("run_1 (deletable)"))
     records.save(app.copies.app_dir, record, original=renamed)  # (It was still going when the cancel was said.)
