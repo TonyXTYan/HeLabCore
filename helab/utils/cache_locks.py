@@ -290,6 +290,8 @@ def lock_for_move(app_dir: str, token: str) -> tuple[FileLock | None, str]:
     if others:
         lock.unlock()
         count = len(others)
-        # Only ``helab convert`` can hold an instance lock beside this app now: one app per computer (Q39.1, Q43.4).
-        return None, f"A HeLab converter (helab convert) is running ({count}). Stop it before moving the cache."
+        # Only ``helab convert`` and a headless session (``helab.headless``; until 5 min after its last run) can hold
+        # an instance lock beside this app now: one app per computer (Q39.1, Q43.4).
+        return None, (f"A HeLab converter (helab convert) or an analysis without a window is running ({count}). Stop it "
+                      "before moving the cache.")
     return lock, ""

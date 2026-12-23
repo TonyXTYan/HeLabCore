@@ -11,7 +11,7 @@ from helab.analysis.dataset_view import DatasetView, revise, view_of
 from helab.utils import events
 
 if TYPE_CHECKING:
-    from helab.utils.folder_cache import Dataset
+    from helab.utils.dataset import Dataset
 
 
 class LiveFeed(QObject):

@@ -68,6 +68,8 @@ import time
 import urllib.parse
 from typing import Any, Callable, Iterable, Literal, Mapping, TypeVar, overload
 
+from helab.utils.sqlite_read import connect_read_only
+
 # The tag (``profile.NAME_TAG``: a built-in's, or ``u`` and hex digits, up to 33 characters, Q23.6) and the
 # shot as HeLab writes them: ASCII digits, no leading zeros (``txy_name``). Groups ``tag`` and ``shot``.
 _NAME = r"d_txy_helab_(?P<tag>[a-z][a-z0-9]{1,32})_(?P<shot>0|[1-9][0-9]*)"
@@ -582,6 +584,28 @@ def read_shots(root: str, folder: str, *, tag: str = "", shots: Iterable[int] | 
         return {}
     index.close()
     return rows
+
+
+def read_shots_only(root: str, folder: str, *, tag: str = "",
+                    shots: Iterable[int] | None = None) -> dict[tuple[str, int], Provenance]:
+    """``read_shots`` for a reader that must change nothing: the index is opened ``mode=ro``, and one that is
+    there but can't be read (busy, damaged, another schema) is ``IndexUnavailable``, never "no shots". Nothing
+    when there is no index."""
+    path = os.path.join(root, INDEX_NAME)
+    if not os.path.isfile(path):
+        return {}
+    conn: sqlite3.Connection | None = None
+    try:
+        conn = connect_read_only(_uri(os.path.abspath(path)), BUSY_SECONDS)
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+        if version != SCHEMA:
+            raise IndexUnavailable(f"HeLab's TXY index is of another HeLab (schema {version}, this one reads {SCHEMA})")
+        return TxyIndex(conn, path).shots(folder, tag=tag, shots=shots)
+    except sqlite3.Error as error:
+        raise IndexUnavailable(f"HeLab's TXY index couldn't be read ({error})") from error
+    finally:
+        if conn is not None:
+            conn.close()
 
 
 def fence_of(root: str) -> str:

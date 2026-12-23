@@ -55,7 +55,7 @@ from helab.utils import txy_sources
 from helab.utils.file_kinds import raw_times as parse_raw_times
 
 if TYPE_CHECKING:
-    from helab.utils.folder_cache import Dataset
+    from helab.utils.dataset import Dataset
 
 Events = npt.NDArray[np.float64]
 """Events as an (n, 3) float64 array of T, X and Y: T in s since the trigger, X and Y in m."""

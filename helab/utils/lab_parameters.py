@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from PyQt6.QtCore import QSettings
 
-from helab.analysis.constant_layers import clean_layer
+from helab.analysis.constant_layers import clean_layer, unusable
 from helab.analysis.physics import CONSTANTS, Constant
 from helab.utils.settings_defaults import read_setting
 
@@ -31,13 +31,18 @@ def setting_key(key: str) -> str:
 def read_lab_constants(settings: QSettings) -> dict[str, float]:
     """The lab values set in ``settings``: editable lab rows with finite, positive numbers (any
     other saved value, e.g. text or a newer HeLab's key, is ignored)."""
-    keys = [constant.key for constant in lab_rows() if editable(constant)]
-    saved: dict[str, object] = {}
-    for key in keys:
-        value = read_setting(settings, setting_key(key))
-        if value is not None:
-            saved[key] = value
-    return clean_layer(saved, keys)
+    return clean_layer(_saved(settings))
+
+
+def _saved(settings: QSettings) -> dict[str, object]:
+    """The editable lab rows' values as saved."""
+    found = {constant.key: read_setting(settings, setting_key(constant.key)) for constant in lab_rows() if editable(constant)}
+    return {key: value for key, value in found.items() if value is not None}
+
+
+def unusable_lab_constants(settings: QSettings) -> tuple[str, ...]:
+    """The lab constants whose saved value can't be used, which ``read_lab_constants`` leaves out."""
+    return unusable(_saved(settings))
 
 
 def write_lab_constants(settings: QSettings, values: dict[str, float]) -> None:

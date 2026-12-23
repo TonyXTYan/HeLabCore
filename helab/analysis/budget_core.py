@@ -19,7 +19,7 @@ from helab.utils.ram_buffers import Buffers, buffers
 from helab.utils.ram_limits import analysis_refused as analysis_refused, estimate_over as estimate_over
 
 if TYPE_CHECKING:
-    from helab.utils.folder_cache import Dataset
+    from helab.utils.dataset import Dataset
 
 # The shares of the budget (the status bar from ``status``, the biggest-plots window at ``window``, plots
 # released above ``release``, a plot's memory warning from ``estimate_warn``) are settings:

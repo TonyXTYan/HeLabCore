@@ -151,7 +151,8 @@ def ask_clear_old_stores(parent: QWidget, cache: FolderCache, confirm: Callable[
     running = (others or (lambda: other_instances(app_folder())))()
     if running:
         QMessageBox.information(parent, "Clear old stores",
-                                "A HeLab converter (helab convert) is running. Stop it before clearing old stores.")
+                                "A HeLab converter (helab convert) or an analysis without a window is running. "
+                                "Stop it before clearing old stores.")
         return ""
     if cache.clear_refused:
         QMessageBox.information(parent, "Clear old stores", cache.clear_refused)

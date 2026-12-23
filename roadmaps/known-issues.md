@@ -497,9 +497,10 @@ How to use it:
   passed; `test_convert_helab.py::test_a_hung_backend_stops_sending_heartbeats` reran twice;
   `test_correlations.py::test_g2_zero_error_matches_its_scatter` reran after worker gw3 crashed;
   `test_live_plots.py::test_a_following_correlations_plot_counts_only_new_shots_and_skips_its_bootstrap`
-  reran 5× and then **failed** (reason lost). The two heartbeat tests' cause was found and fixed
+  reran 5× and then **failed** (reason lost; cause found and fixed 2026-12-23: an earlier test of the same
+  worker had closed a Correlations plot with the same number, so nothing was kept for this one). The two heartbeat tests' cause was found and fixed
   later (Quick Fixes 5, Fixed below); the packaging floor then moved the compiled backends to
-  their own job, after which macOS tests took 4–11 min again. The other three: cause not found.
+  their own job, after which macOS tests took 4–11 min again. The other two: cause not found.
   For `test_another_library…`, also in the 2026-10-28 run below, a slow runner building
   matplotlib's font cache is likely.
 - [ ] `test_live_testdata.py::test_convert_watch_converts_a_run_as_it_arrives`: the watcher stopped converting,

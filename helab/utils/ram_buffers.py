@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any, Iterable, Iterator, Mapping
 import numpy as np
 
 if TYPE_CHECKING:
-    from helab.utils.folder_cache import Dataset
+    from helab.utils.dataset import Dataset
 
 # The memory a set of arrays uses: an identifier of each buffer → its size in bytes.
 Buffers = dict[int, int]

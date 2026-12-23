@@ -40,7 +40,8 @@ LAST_USED_STEP = 3600.0
 # The app's options in a load's payload (``txy``): ``source`` (txy_sources.SOURCES), ``profile_hash``
 # and ``profile_tag`` (the profile asked for; "": any, in HeLab's folders only), ``profile`` (its name,
 # version and calibrated, for TXY beside the raw files that have no record here), ``cache_base`` (the
-# cache folder's parent, as convert's base; "" when the cache is off) and ``temps`` (HeLab's temp folder).
+# cache folder's parent, as convert's base; "" when the cache is off), ``temps`` (HeLab's temp folder) and
+# ``reading`` (a headless run's: the index is opened read only, and one that can't be read is an error).
 
 
 @dataclass(frozen=True)
@@ -218,7 +219,8 @@ def find(path: str, options: Mapping[str, Any], key: str, beside: Mapping[int, o
         if not look:
             continue
         root, name = os.path.dirname(folder), os.path.basename(folder)
-        records = provenance.read_shots(root, name, tag=wanted_tag, shots={shot for _, shot in look})
+        records = (provenance.read_shots_only if options.get("reading") else provenance.read_shots)(
+            root, name, tag=wanted_tag, shots={shot for _, shot in look})
         took = False
         for tag, shot in look:
             if shot in found and not found[shot].profile:
@@ -240,7 +242,7 @@ def find(path: str, options: Mapping[str, Any], key: str, beside: Mapping[int, o
                                         {"name": record.profile_name, "version": record.profile_version,
                                          "calibrated": record.profile_calibrated}, record.converted_at)
                 took = True
-        if took:
+        if took and not options.get("reading"):  # (A headless run changes nothing, not even the last use.)
             _mark_used(root, name)
     return found
 

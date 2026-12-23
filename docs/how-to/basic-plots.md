@@ -150,7 +150,9 @@ it. It then lists:
 - the shots used, the analysis and its version, and whether the result came from the disk cache;
 - the settings in short;
 - the data's TXY;
-- the full record: the data root, the signature, the shots covered, and every parameter.
+- the full record: the data root, the signature, the shots covered, and every parameter;
+- the **result ID** and the start of the **SHA-256** of its numbers. The ID stands for the shots, the settings,
+  the constants and the analysis; two results with the same ID and SHA-256 are the same numbers.
 
 Long folder names wrap, and a long record scrolls.
 

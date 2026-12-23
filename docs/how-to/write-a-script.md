@@ -264,6 +264,25 @@ What each part does:
     Helper modules are in `sys.modules`, under a longer name of their folder's own: use `import` or
     `importlib.import_module("calibration")` rather than looking there.
 
+## Give the numbers, not only the plot
+
+The plot is for people in front of HeLab. To let anything else read what your script found (an analysis run
+without a window, an AI agent), add `result_outputs`. It gives named columns with their SI units:
+
+```python
+from helab.analysis.outputs import Column, PlotHint, ResultTable
+
+
+def result_outputs(self, action_name, data):
+    return [ResultTable("mean_t", (Column("shot", data.shots), Column("mean_t", data.mean_t, "s", "mean arrival time")),
+                        meaning="One row per shot", plot=PlotHint("shot", ("mean_t",)))]
+```
+
+Beside tables there are images on a grid (`ResultGrid`), interactive figures in
+[Plotly's figure format](https://plotly.com/python/figure-structure/) (`ResultFigure`) and any other plain values
+under a type name of your own (`ResultValue`). `quickplot` gives its series by itself. See
+[outputs](../reference/api/outputs.md).
+
 ## Threads and shared data
 
 - **`compute` runs on HeLab's analysis worker thread.** Don't create or touch Qt widgets there,
@@ -307,6 +326,7 @@ The [API for script writers](../reference/api/index.md) documents every hook and
   optional hooks, such as `describe_run` (the plot's source lines), `minimum_size` and
   `parameter_warnings`;
 - [the dataset view](../reference/api/dataset-view.md): `DatasetView` and its shot times;
+- [outputs](../reference/api/outputs.md): `ResultTable`, `ResultGrid`, `ResultFigure` and `ResultValue`;
 - [run context and results](../reference/api/results.md): `AnalysisContext` and `AnalysisResult`;
 - [parameters](../reference/api/parameters.md): `ParameterSpec`, including SI units and
   settings that show only under one choice;

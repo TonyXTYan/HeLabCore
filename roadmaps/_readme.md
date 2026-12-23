@@ -18,6 +18,9 @@ How to use it:
 
 ## Ideas under discussion
 
+- 2026-12-23 · [Agent server, the first plugin](agent-server.md): headless runs with the window's numbers, a
+  one-command plugin interface, and a local server for AI agents that can write its own scripts. Agreed; being
+  built in four pull requests.
 - 2026-12-21 · [Run archives](archives.md): index a run, pack it into zip in the app, copy or move it
   to archive drives with verification, point to it, and read zip, tar, 7z, ISO, rar and DMG as folders.
   Building since 2026-12-23 ([status](archives.md#status)).

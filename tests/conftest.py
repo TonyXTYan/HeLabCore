@@ -530,11 +530,12 @@ def temporary_data_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 
     def open_seeded(root: str, source_paths: list[str] | None = None, *,
                     local_lane: bool = False, allow_unrooted: bool = False,
-                    verified_volumes: list[list[str]] | None = None, offline: bool = False) -> CacheStore:
-        for source in source_paths or ():
+                    verified_volumes: list[list[str]] | None = None, offline: bool = False,
+                    reading: bool = False) -> CacheStore:
+        for source in source_paths or () if not reading else ():  # (A headless run's store is only read.)
             seed(root, source)
         return original(root, source_paths, local_lane=local_lane, allow_unrooted=allow_unrooted,
-                        verified_volumes=verified_volumes, offline=offline)
+                        verified_volumes=verified_volumes, offline=offline, reading=reading)
 
     monkeypatch.setattr(stores, "_cache_store", open_seeded)
     yield

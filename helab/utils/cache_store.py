@@ -35,6 +35,7 @@ import uuid
 from helab.io_ops.events import PresetRowFields, ResultCountField, UsageFields
 from helab.utils import store_aside, store_v4
 from helab.utils.legacy_store import LegacyStore, LegacyUnavailable
+from helab.utils.sqlite_read import connect_read_only
 
 LAYOUT_VERSION = 3
 STORE_DIRNAME = "store-v3"
@@ -1056,7 +1057,10 @@ class CacheStore:
     def __init__(self, root: str, *, busy_timeout: float | None = None,
                  path_key: Callable[[str], str] | None = None,
                  source_path: Callable[[str], str] | None = None,
-                 root_mode: bool = False, maker: dict[str, Any] | None = None) -> None:
+                 root_mode: bool = False, maker: dict[str, Any] | None = None, reading: bool = False) -> None:
+        # ``reading``: opened for a reader that must change nothing (a headless run): never made, migrated or
+        # written, whoever made it. (``read_only`` alone is also a newer HeLab's store opened by this one.)
+        self.reading = reading
         busy_timeout = BUSY_TIMEOUT if busy_timeout is None else busy_timeout
         self._busy_timeout = busy_timeout
         self.root = root
@@ -1131,9 +1135,30 @@ class CacheStore:
         conn.execute(f"PRAGMA busy_timeout = {int(busy_timeout * 1000)}")
         return conn
 
+    def _open_reading(self, busy_timeout: float) -> sqlite3.Connection:
+        """The store as it is, ``mode=ro``: no folder, table or row is made. One that isn't there, or an older
+        HeLab's still without this one's tables, is an error (starting HeLab makes or updates it)."""
+        if not os.path.isfile(self.database):
+            raise sqlite3.OperationalError("there is no disk cache yet (HeLab makes it when it starts)")
+        conn = connect_read_only(pathlib.Path(os.path.abspath(self.database)).as_uri(), busy_timeout)
+        try:
+            conn.execute(f"PRAGMA busy_timeout = {int(busy_timeout * 1000)}")
+            version = _layout_version(conn)
+            if version is None or version < self._expected_layout:
+                raise sqlite3.DatabaseError(f"unsupported layout version {version}")
+            if version >= store_v4.LAYOUT and not all(_has_table(conn, name) for name in ("txy_views", "folder_constants")):
+                raise sqlite3.DatabaseError("made by an older HeLab: start HeLab once to update it")
+        except BaseException:
+            conn.close()
+            raise
+        self.read_only = True
+        return conn
+
     def _open(self, busy_timeout: float) -> sqlite3.Connection:
         """The store's connection, its records read once; a store whose records are lost is set aside first (again
-        for one another helper was just setting aside, up to ``OPEN_ATTEMPTS`` times)."""
+        for one another helper was just setting aside, up to ``OPEN_ATTEMPTS`` times). Not one opened to be read only: nothing of it is changed."""
+        if self.reading:
+            return self._open_reading(busy_timeout)
         for attempt in range(OPEN_ATTEMPTS):
             conn: sqlite3.Connection | None = None
             try:
@@ -1951,7 +1976,8 @@ class CacheStore:
                 self._depth -= 1
             return
         if write and self.read_only:
-            raise StoreReadOnly("This disk cache was written by a newer HeLab and is read-only")
+            raise StoreReadOnly("This disk cache was opened to be read only" if self.reading else
+                                "This disk cache was written by a newer HeLab and is read-only")
         try:
             self._conn.execute("BEGIN IMMEDIATE" if write else "BEGIN")
         except sqlite3.Error as exc:
@@ -2140,7 +2166,10 @@ class CacheStore:
                     for key, record, set_at in self._conn.execute(
                             f"SELECT path, record, set_at FROM folder_constants "
                             f"WHERE path IN ({','.join('?' * len(chunk))})", chunk):
-                        rows[key] = {"values": _constant_values(json.loads(record)), "set_at": float(set_at)}
+                        saved = json.loads(record)
+                        rows[key] = {"values": _constant_values(saved), "set_at": float(set_at)}
+                        if self.reading and (lost := sorted(set(saved or {}) - set(rows[key]["values"]))):
+                            rows[key]["lost"] = lost  # (Not numbers: a headless run says so, see ``read_folder``.)
         except (sqlite3.Error, StoreError, ValueError) as exc:
             failure: Read[dict[str, Any]] = _error(f"Disk cache could not be read: {exc}")
             return {path: failure for path in keys}

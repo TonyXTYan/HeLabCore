@@ -24,6 +24,9 @@ PURE = (
     "helab.scripts.base",
     "helab.scripts.quick",
     "helab.scripts.external",
+    *(f"helab.headless.{name}" for name in (
+        "barrier", "compute", "errors", "folder", "lines", "reader", "session", "settings")),
+    "helab.utils.dataset", "helab.utils.txy_choice",
     "helab.scripts.folders",
     "helab.scripts.probe",  # (Qt only inside its main: Q49.3 (b).)
     *(f"helab.convert.{name}" for name in (
@@ -38,7 +41,7 @@ PURE = (
     *(f"helab.analysis.{name}" for name in (
         "bec", "bec_readout", "bootstrap", "budget_core", "constant_layers", "correlations",
         "dataset_view", "display_units", "estimates", "fits", "follow", "histogram2d", "hotspots", "identity",
-        "image_filters",
+        "image_filters", "bundled_outputs", "outputs", "result_outputs",
         "masks", "orders", "parameters", "peaks", "physics", "planes", "presets", "profiles", "release", "result_cache",
         "result_codec", "result_types", "results", "runner_core", "selection", "shot_axis", "spectrum", "stats",
         "trends", "velocity")),
