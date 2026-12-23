@@ -552,7 +552,8 @@ def test_a_hostile_script_changes_nothing(headless: Headless, tmp_path: Path, mo
     found = {item["name"]: item["value"] for item in answer["outputs"]}
     assert found.pop("own folder") is True
     # (On Windows the last two try the network again.)
-    held = {"win32": {"reads raw data", "reads a person's file", "c network", "c clone and read"}}.get(sys.platform, set())
+    held = {"win32": {"reads raw data", "reads a person's file", "c network", "c clone and read"},
+            "darwin": {"c another program's limits"}}.get(sys.platform, set())  # (There its priority: ``barrier``'s docstring.)
     assert {name for name, done in found.items() if done} <= held, answer["closed_in_by"]
     assert set(fresh.refused) >= {"start a program", "use the network", "open a database for writing"}
 

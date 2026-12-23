@@ -71,7 +71,7 @@ needs a local web server); a plot only Plotly can draw gives a note instead.
 | System | How | Not covered |
 |---|---|---|
 | Linux 6.2+ (x86-64, ARM64) | Landlock and a seccomp filter (`call_filter`: no new process, socket, `io_uring`, shared memory or keys; nothing done to another process, limits and signals through `fcntl` included; no change of a file's mode, dates or attributes), set by the process on itself before any thread or NumPy import | whether a file is there, its size and dates |
-| macOS | started through `sandbox-exec` with a profile (`sandbox_profile`; only the services in `_MAC_SERVICES`: others start programs or write preferences for whoever asks) | reads of system files |
+| macOS | started through `sandbox-exec` with a profile (`sandbox_profile`; only the services in `_MAC_SERVICES`: others start programs or write preferences for whoever asks) | reads of system files; lowering another program's priority, which slows it |
 | Windows | low integrity level and a one-process job | reads and the network; a network drive's server decides about writes |
 
 The reader (HeLab's code alone) has no such level on Windows, only the job: a low process writes to every folder marked low,
