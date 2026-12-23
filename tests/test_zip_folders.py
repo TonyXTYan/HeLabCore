@@ -370,3 +370,30 @@ def test_the_app_refuses_live_beside_a_marker_and_a_copy(tmp_path: Path) -> None
     assert not offered and "zip" in why
     copies: Any = SimpleNamespace(service=SimpleNamespace(offline=False))
     assert "zip" in FolderCopies.in_use(copies, path)
+
+
+def test_a_large_zstandard_file_is_read_in_blocks(tmp_path: Path) -> None:
+    """Its packed bytes may be larger than memory: only blocks are held, also with two files read in turns."""
+    import tracemalloc
+    source = tmp_path / "run"
+    source.mkdir()
+    for shot in (1, 2):
+        (source / f"d{shot}.txt").write_bytes(os.urandom(24 * 1024 * 1024))
+    archive = ZipArchive(str(zstd_zip(source, tmp_path / "run.zip")))
+    names_ = [next(name for name in archive.files if name.endswith(f"d{shot}.txt")) for shot in (1, 2)]
+    digests = [hashlib.sha256(), hashlib.sha256()]
+    tracemalloc.start()
+    try:
+        files = [archive.open(name) for name in names_]
+        while blocks := [file.read(1024 * 1024) for file in files]:
+            for digest, block in zip(digests, blocks):
+                digest.update(block)
+            if not any(blocks):
+                break
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+        archive.close()
+    assert [digest.hexdigest() for digest in digests] == [
+        hashlib.sha256((source / f"d{shot}.txt").read_bytes()).hexdigest() for shot in (1, 2)]
+    assert peak < 12 * 1024 * 1024
