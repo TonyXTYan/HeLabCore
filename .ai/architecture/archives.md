@@ -75,7 +75,8 @@ the run any more: nothing that relies on a copy may go by the contents alone.
   size it gives too, the NTFS extra field, the Unix one, zip's own
   (2 s, local time, taken as this computer's).
 - **Fail, never guess:** each read ends with the CRC-32, and a mismatch is an `ArchiveError`, which a load counts as an unread shot with its
-  reason. Two entries of one name, a file and a folder of one name, encryption and unknown methods are refused. `__MACOSX` and links are left out.
+  reason. Two entries of one name, a file and a folder of one name, encryption and unknown methods are refused. `__MACOSX` (unless the zip has HeLab's index at its
+  top) and links are left out.
 - **No name leads outside the zip.** Every name in a path passes `names.usable_part` before anything is joined: `..` and zero bytes never pass,
   and on Windows neither do drives, devices, reserved characters or a trailing dot or space (`os.path` would turn `C:` or `NUL`
   into another place). Such an entry is left out, but a raw or TXY file under one refuses the zip, so no shot goes missing unsaid. New code that makes

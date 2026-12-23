@@ -227,6 +227,8 @@ class ZipArchive:
 
     def _index(self) -> None:
         infos: dict[str, zipfile.ZipInfo] = {}
+        # macOS's own zips hold its companion files beside the real ones, under this name. HeLab's hold only the run's.
+        companions = "" if MANIFEST_NAME in self.zip.NameToInfo else "__MACOSX"
         for info in self.zip.infolist():
             name, usable = _name(info)
             if not usable:
@@ -235,8 +237,8 @@ class ZipArchive:
                     raise ArchiveError(f"It holds {name!r}, a path this computer can't use as one inside the zip, so that shot "
                                        "would be missing. Pack the run again without that name", self.path)
                 continue
-            if not name or name == "__MACOSX" or name.startswith("__MACOSX/"):
-                continue  # (macOS's companion files, which its own zips hold beside the real ones.)
+            if not name or name.partition("/")[0] == companions:
+                continue
             if info.is_dir() or info.filename.endswith("\\"):
                 self._folder(name)
                 continue
