@@ -86,7 +86,7 @@ import threading
 import time
 from typing import Any, Callable, Iterable, Mapping, NotRequired, TypedDict, TYPE_CHECKING
 
-from helab.io_ops import fingerprints, stores
+from helab.io_ops import archives, fingerprints, stores
 from helab.io_ops.events import ConvertProfile, ConvertSeconds, HelperEvent, ShotUnconvertibleEvent
 from helab.io_ops.infra import (Emit, Heartbeat, Pause, _entry_stat, _guard, _isdir, _scandir, _trace, _traced_error,
                                 emit)
@@ -367,7 +367,9 @@ def _places(path: str, request: ConvertRequest) -> _Places:
         problem = "the disk cache is off this session"
     fallback = ""
     beside = bool(request.get("beside_confirmed")) or bool(request.get("beside")) and flag
-    if request.get("beside") and not beside:
+    if beside and archives.find(path) is not None:
+        beside, fallback = False, "HeLab never writes into a zip file"
+    elif request.get("beside") and not beside:
         fallback = (flag_problem or "writing beside the raw files is off for this folder" if not problem
                     else f"writing beside the raw files needs the folder's flag, and {problem}")
     if output == "cache" and (not key or not_cached):
@@ -395,8 +397,8 @@ def _read_raw(shot: _Shot, beat: Heartbeat) -> bytes | str:
     from helab.convert.raw import CHANGED
     _guard(shot.path)
     try:
-        with open(shot.path, "rb") as stream:
-            before = os.fstat(stream.fileno())
+        with archives.SourceFile(shot.path) as stream:
+            before = stream.stat()
             if (before.st_size, before.st_mtime_ns) != (shot.size, shot.mtime_ns):
                 _trace("read", shot.path, "convert: raw", bytes=0, changed=True)
                 return CHANGED
@@ -404,7 +406,7 @@ def _read_raw(shot: _Shot, beat: Heartbeat) -> bytes | str:
             while block := stream.read(READ_BLOCK):
                 blocks.append(block)
                 beat(0)
-            after = os.fstat(stream.fileno())
+            after = stream.stat()
     except OSError as exc:
         _traced_error("read", shot.path, "convert: raw", exc)
         raise

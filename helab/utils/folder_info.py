@@ -16,6 +16,7 @@ import os
 from typing import Any, Collection, Mapping, Sequence
 
 from helab.analysis.physics import CONSTANTS
+from helab.archive import names as archive_names
 from helab.utils.number_format import byte_size
 from helab.utils.time_format import relative_age
 
@@ -25,6 +26,11 @@ ONLY_COPY_TOOLTIP = ("Only copy: the source files are gone. HeLab keeps these in
                      "files for them weren't there when HeLab last listed the folder{looked}. HeLab learns a file is "
                      "gone only when it lists the folder; if the files are back, Retry / Refresh lists it again and "
                      "clears this.")
+# What every Clear of cached data does before it removes any (``io_ops.clearing``), for the question that starts it.
+LOOKS_FIRST = ("HeLab first looks for the files in their folders. Runs it can't find them for are listed, and kept "
+               "unless you tick them.")
+CLEAR_OFFLINE = ("Work Offline is on, so HeLab can't look for the files this data came from. Turn it off to clear "
+                 "cached data.")
 NOT_READ = "Not read: see above"
 READING = "Reading…"
 STORE_V4_ONLY = "Shown for store-v4 only"
@@ -349,8 +355,9 @@ def _store(event: Mapping[str, Any] | None, memory: Memory, now: float, error: s
            clear: Action) -> Section:
     rooted = memory.root is not None and not memory.pending_root
     actions = (Action("clear_data", "Clear loaded data cache",
-                      "Remove this folder's cached data, TXY layers and raw pulses whose files are there (only copies "
-                      "stay), as the right-click's Clear loaded data cache does" if rooted else NEEDS_ROOT, rooted),
+                      NEEDS_ROOT if not rooted else CLEAR_OFFLINE if memory.offline else
+                      "Remove this folder's cached data, TXY layers and raw pulses whose files are there (the rest is "
+                      "listed first), as the right-click's Clear loaded data cache does", rooted and not memory.offline),
                clear,
                Action("settings_cache", "Settings › Cache…", "Clear cached data, analysis and converted TXY of every "
                                                              "folder, by kind"))
@@ -468,6 +475,7 @@ def _results(event: Mapping[str, Any] | None, memory: Memory, now: float, error:
 
 def _flags(event: Mapping[str, Any] | None, memory: Memory) -> Section:
     rooted = memory.root is not None and not memory.pending_root
+    zipped = bool(archive_names.within(memory.path))
     saved = (event or {}).get("prefs") or {}
     beside = (event or {}).get("convert_prefs") or {}
     rows = []
@@ -485,8 +493,9 @@ def _flags(event: Mapping[str, Any] | None, memory: Memory) -> Section:
     actions = (Action("flag_no_cache", "Don't cache", tip, rooted, bool(memory.flags.get("no_cache"))),
                Action("flag_no_auto_load", "Don't auto-load", tip, rooted, bool(memory.flags.get("no_auto_load"))),
                Action("flag_write_beside", "Write TXY beside",
+                      "HeLab never writes into a zip file" if zipped else
                       "Write HeLab's TXY beside the raw files in this folder (asked first)" if rooted else NEEDS_ROOT,
-                      rooted, memory.write_beside))
+                      rooted and not zipped, memory.write_beside))
     return Section("flags", "Flags", tuple(rows), actions)
 
 
@@ -654,6 +663,8 @@ def _clear_action(event: Mapping[str, Any] | None, part: str, memory: Memory, cl
     rooted = memory.root is not None and not memory.pending_root
     if part in clearing:
         return Action(ident, label, REMOVING, False)
+    if part != "results" and memory.offline:
+        return Action(ident, label, CLEAR_OFFLINE, False)  # (It looks for the files in the folder first.)
     if part != "converted" and not rooted:
         return Action(ident, label, NEEDS_ROOT, False)
     if event is None:
@@ -699,7 +710,7 @@ def clear_question(event: Mapping[str, Any] | None, ident: str, path: str, now: 
         text = (f"Remove HeLab's cached raw pulses of {name} ({size(raw['bytes'])})? Your d files aren't touched. "
                 + _raw_again(memory)
                 + (f"\n\n{only:,} of them are the only copy: their raw files are gone from the folder, so they can't "
-                   "be read again." if only else ""))
+                   "be read again." if only else "") + f"\n\n{LOOKS_FIRST}")
         return Question("Clear raw pulses of this folder", text, "Remove cached raw pulses", warn=bool(only))
     if part == "results":
         results = event.get("results") or {}
@@ -725,7 +736,7 @@ def clear_question(event: Mapping[str, Any] | None, ident: str, path: str, now: 
             + (f"\n\n{only:,} of them ({size(totals['only_copy_bytes'])}) are the only copy of that TXY: their d files "
                f"were gone when HeLab last looked ({when(looked, now) if looked else 'unknown'}), so they can't be "
                f"converted from them again. {known}" if only else f"\n\nNone of them is known to be the only copy. "
-                                                                  f"{known}"))
+                                                                  f"{known}") + f"\n\n{LOOKS_FIRST}")
     return Question("Clear this folder's converted TXY", text, "Remove converted TXY", warn=bool(only))
 
 
@@ -739,8 +750,11 @@ def _raw_again(memory: Memory | None) -> str:
     return "They're cached again the next time this folder loads."
 
 
-def cleared(ident: str, now: float) -> Row:
-    """The header's line once a per-folder Clear worked."""
+def cleared(ident: str, now: float, kept: bool = False) -> Row:
+    """The header's line once a per-folder Clear worked; ``kept``: some stayed, as its files weren't found."""
+    if kept:
+        return Row(f"Kept {_CLEARED.get(CLEARS.get(ident, ''), 'data')} whose files HeLab didn't find · {when(now, now)}",
+                   "The rest was removed; the lines below are read again and show what is left.")
     return Row(f"Removed {_CLEARED.get(CLEARS.get(ident, ''), 'it')} · {when(now, now)}",
                "Removed after you confirmed; the lines below are read again and show what is left.")
 

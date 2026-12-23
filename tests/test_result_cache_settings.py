@@ -33,7 +33,8 @@ def frozen_cache(monkeypatch: pytest.MonkeyPatch) -> tuple[IOService, FolderCach
 
 
 def admin_request(service: IOService, action: str) -> IORequest:
-    return next(r for r in reversed(service.pending) if r.operation == "cache_admin" and r.payload["action"] == action)
+    return next(r for r in reversed(service.pending) if r.operation in ("cache_admin", "cache_clear")
+                and r.payload["action"] == action)
 
 
 def finish(service: IOService, request: IORequest, *events: dict[str, Any]) -> None:

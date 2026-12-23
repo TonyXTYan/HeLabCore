@@ -310,7 +310,8 @@ def _recover_in_helper(settings: QSettings, token: str) -> tuple[str, bool]:
     quitting: list[bool] = []
     if service.submit("startup-recovery", 0, app_dir, "cache_move", {"move": move}, timeout=math.inf):
         box = startup_box("Finishing an interrupted cache move…",
-                          "Quit ends HeLab now; the move is finished at the next start.", quitting)
+                          "HeLab reads the copy again before it deletes the old folder, which can take a while for a "
+                          "large cache. Quit ends HeLab now; the move is finished at the next start.", quitting)
         box.finished.connect(loop.quit)
         box.show()
         loop.exec()

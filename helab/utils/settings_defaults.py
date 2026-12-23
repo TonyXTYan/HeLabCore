@@ -58,6 +58,7 @@ LIVE_AUTOSAVE_SETTING = "live_autosave_shots"
 PLOT_AUTO_RELOAD_SETTING = "plot_auto_reload"
 # A new key off by default (Q27.1): saves of the old ``result_reuse`` (on) no longer turn it on.
 RESULT_REUSE_SETTING = "reuse_saved_results"
+KEPT_CACHES_TOLD_SETTING = "kept_caches_told"
 # File › Work Offline (cache-only browsing): remembered across restarts (Tony, 2026-10-26: D2).
 WORK_OFFLINE_SETTING = "work_offline"
 LOG_KEEP_SETTING = "log_files_keep"
@@ -91,6 +92,15 @@ MAIN_SPLIT_SETTING = "main_window_split"
 ACTIVITY_SIZE_SETTING = "activity_window_size"
 # The Folder info window's size (Q64.7; helab/views/FolderInfoWindow.py).
 FOLDER_INFO_SIZE_SETTING = "folder_info_window_size"
+# Copying run folders (roadmaps/archives.md; helab/views/CopiesWindow.py).
+COPY_DESTINATION_SETTING = "copy_destination"
+COPY_RECENT_MINUTES_SETTING = "copy_recent_change_minutes"
+COPIES_NEEDED_SETTING = "copies_before_deletable"
+DELETABLE_SUFFIX_SETTING = "deletable_suffix"
+ZIP_COMPRESSION_SETTING = "zip_compression"
+ZIP_PRESET_SETTING = "zip_preset"
+ZIP_PRESETS_SETTING = "zip_presets"
+ZIP_SCRATCH_SETTING = "zip_benchmark_scratch"
 # Caching v2's store (Q28.3): developers only, off until stage 2 and Tony's go; no Settings control.
 STORE_V4_SETTING = "store_v4"
 CACHE_POLICY_SETTING = "cache_policy"
@@ -172,6 +182,9 @@ SETTINGS: tuple[Setting, ...] = (
             "for the same data, script and settings instead of computing it again, and save new ones; off: "
             "neither (Settings → Cache). Off by default until the plots are polished and saved results "
             "carry store-v4's versioning (Q27.1)."),
+    Setting(KEPT_CACHES_TOLD_SETTING, str, "",
+            "The folders of caches set aside because their records were lost (store-v4.kept-<date>…) that a notice "
+            "has named, comma separated: each is said once."),
     Setting(WORK_OFFLINE_SETTING, bool, False,
             "File › Work Offline: browse and analyse cached data only, reading no source folder and no "
             "server, until turned off (also at the next start)."),
@@ -179,6 +192,28 @@ SETTINGS: tuple[Setting, ...] = (
             "Log files to keep, every session's helab-<pid>.log files and their rotated copies counted; "
             "at startup the oldest beyond it are deleted, never a running HeLab's, 1 to 100,000 "
             "(Settings → General)."),
+    Setting(COPY_DESTINATION_SETTING, str, "",
+            "The folder the last copy or zip went into, offered again by Copy to… and Pack into zip… (right-click a "
+            "folder)."),
+    Setting(COPY_RECENT_MINUTES_SETTING, int, 10,
+            "Copy to… and Pack into zip… warn when a file in the folder changed within this many minutes, as something may still be "
+            "writing there; 0: never. No control in Settings."),
+    Setting(COPIES_NEEDED_SETTING, int, 2,
+            "How many copies or zips of a whole folder, besides the original, must be read back whole before the original can be marked as "
+            "deletable (Window › Copies); never fewer than 1. No control in Settings."),
+    Setting(DELETABLE_SUFFIX_SETTING, str, " (deletable)",
+            "What marking an original as deletable adds to its folder's name. No control in Settings."),
+    Setting(ZIP_COMPRESSION_SETTING, str, "deflate:6",
+            "How Pack into zip… compresses, as last chosen there: store, or a method and its level (deflate:1 to 9, "
+            "zstd:1 to 19, bzip2:1 to 9, lzma:0 to 9)."),
+    Setting(ZIP_PRESET_SETTING, str, "",
+            "The preset Pack into zip… uses: smallest, fastest_pack or fastest_read (of zip_presets), or empty for "
+            "zip_compression."),
+    Setting(ZIP_PRESETS_SETTING, str, "",
+            "The three presets and the measurements they come from (Compare zip settings…), as JSON; empty: not measured."),
+    Setting(ZIP_SCRATCH_SETTING, str, "",
+            "The test zips' folder of a comparison that hasn't said it is deleted (JSON: place, id), deleted when "
+            "the window next opens; empty: none."),
     Setting(CONVERT_OUTPUT_SETTING, str, "cache",
             "Where HeLab's own TXY files (d_txy_helab_<tag>_<N>.txt) go: cache (the disk cache's folder, keyed by "
             "the folder's data root; a folder without one goes to temp) or temp (HeLab's temp folder). "

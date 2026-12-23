@@ -113,7 +113,9 @@ Each rule names the area file with the detail.
 - HeLab writes nothing into source folders except the user's `.helab-root` markers and, where
   the user turns it on per folder or asks for it on the command line (Q12.4: a typed command overrides the folder's setting), converted
   `d_txy_helab_<tag>_<N>.txt` (`<tag>` the profile's, Q18.4; temporary name, then rename; Q9.7,
-  Q18.6). Never modify raw `d*.txt` or an existing TXY.
+  Q18.6). Never modify raw `d*.txt` or an existing TXY. Copy to… (Tony, 2026-12-23) writes only a new
+  folder the user named, through its own staging folder beside it, and never replaces anything
+  ([archives](.ai/architecture/archives.md)).
 - Rendering never reads disk or submits I/O: models, badges, tooltips and summaries read memory
   only (`SnapshotFileSystemModel`).
 - Never let the GUI thread wait on cancellation, deadlines or a helper. Queues and concurrency
@@ -163,8 +165,10 @@ Each rule names the area file with the detail.
   `SCHEMA`.
 - **HeLab never removes the user's data, cached datasets, records, folder flags, constants or
   presets without asking.** Housekeeping is the exception, and only what is listed here:
-  - the sweep deletes retired dataset and layer files, and store files no row names (store-v4's
-    `raw/` and `txy/` too) once over an hour old;
+  - the sweep deletes retired dataset and layer files, and what a save that never finished left (`tmp-` files, and
+    files still with their `unsaved-` mark; store-v4's `raw/` and `txy/` too) once over an hour old. Any other file no row
+    names stays: its row may be what was lost. A store whose records are missing, empty or damaged is renamed whole
+    to `store-v<N>.kept-<date>-<time>-<4 hex>` (`store_aside`), which HeLab never removes;
   - pending saves and results expire after `PENDING_MAX_AGE` (1 h);
   - startup deletes the old diskcache folders and log files beyond the kept count;
   - session-only lists drop their oldest entries;
@@ -177,6 +181,8 @@ Each rule names the area file with the detail.
   - a beside conversion deletes its own leftover temporary TXY in that source folder, names
     matching exactly `io_ops.convert.partial()` (`.d_txy_helab_<tag>_<N>.txt.<16 hex>.partial`),
     regular files over an hour old, never through a link (Q12.7, Q18.6);
+  - resuming or discarding a folder copy deletes only inside that copy's own staging folder
+    (`.<name>.helab-moving` holding its `.helab-move-<id>` mark; `io_ops.transfer.owned`);
   - every conversion with shots to convert deletes, by the same rules, its own leftovers in
     HeLab's `converted-txy/` folder (under the cache or temp folder): `io_ops.convert.own_partial()`
     (the TXY's temporaries, and those old builds gave their JSON records and `folder.json`). The
@@ -267,6 +273,7 @@ that needs Python uses `weakref.finalize` (`tests/test_destroyed_connections.py`
 |---|---|---|
 | `helab/main.py`, `helab/__main__.py`, `helab/entry.py` | entry; frozen helper dispatch first; `entry.main` is what the installed `helab` runs | [release-and-ci](.ai/architecture/release-and-ci.md) |
 | `helab/io_helper.py`, `helab/io_ops/` | helper process: browse, scanning, loading, save_held, live, convert (`helab_txy`: HeLab's TXY in loads; `txy_cache`: a load's disk cache, store-v3's dataset or store-v4's views and TXY layers, and store-v4's convert on read), raw_fill (caching v2), icons, markers, admin, results, listings, trace_check; `infra`, `stores`, `fingerprints`, `metadata`, `summary`, `identity`, `events` | [io-and-browsing](.ai/architecture/io-and-browsing.md) |
+| `helab/archive/`, `helab/io_ops/transfer.py`; `helab/views/folder_copies.py`, `CopiesWindow.py` | copying run folders: the index (SHA-256), reading back from the disk, task records; the helper's staged copy; the app's copies, Copy to… and Window › Copies | [archives](.ai/architecture/archives.md) |
 | `helab/updates/` | update check, the updater (`updater.py`, standard library only), checkout and pip installs (`install.py`), `github.py`'s `REPOSITORIES` | [release-and-ci](.ai/architecture/release-and-ci.md) |
 | `helab/convert_cli.py`, `helab/cache_cli.py` | `helab convert --watch` (headless converter); `helab cache dump\|export` (caching v2's `.hlb` files and TXY layers, read only; [format](docs/hlb-format.md)) | [converter](.ai/architecture/converter.md), [cache-store](.ai/architecture/cache-store.md) |
 | `helab/utils/io_service.py` | `IOService`: lanes, slots, pausing, offline gate | [io-and-browsing](.ai/architecture/io-and-browsing.md) |

@@ -144,7 +144,10 @@ def folder_key(folder: str) -> str:
 def _read_only(database: pathlib.Path) -> sqlite3.Connection:
     if not database.is_file():
         raise CliError(f"no store-v4 at {database.parent} (the store_v4 switch is off, or nothing cached yet)")
-    from helab.utils.sqlite_read import connect_read_only
+    from helab.utils.sqlite_read import connect_read_only, empty
+    if empty(database):
+        raise CliError(f"the store at {database.parent} has lost its records (start HeLab: it keeps the store and begins "
+                       "a new one)")
     return connect_read_only(database.resolve().as_uri(), timeout=5)
 
 
