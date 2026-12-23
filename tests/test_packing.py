@@ -404,7 +404,8 @@ def test_a_subfolder_with_the_indexs_name_is_said_before_anything_is_packed(job:
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows has no such names")
 @pytest.mark.parametrize("name, words", [("a\\b.txt", "backslash"), pytest.param(
-    os.fsdecode(b"bad\xff.txt"), "no zip can hold", marks=pytest.mark.skipif(sys.platform == "darwin", reason="nor macOS"))])
+    "bad\udcff.txt", "no zip can hold", marks=pytest.mark.skipif(sys.platform == "darwin", reason="nor macOS"))],
+                         ids=["backslash", "not text"])
 def test_names_a_zip_cant_give_back_are_said_before_anything_is_packed(job: Pack, name: str, words: str) -> None:
     assert words in unpackable(job, name)
 
