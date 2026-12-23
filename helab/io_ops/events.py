@@ -893,7 +893,7 @@ class RepointedRun(TypedDict):
     """What became of one run whose cached data was to move to another folder (``io_ops.repoint``): ``key`` its old folder as
     stored, ``path`` as the user knows it, ``new`` the folder it was pointed at (``new_key``: as stored, once moved). ``refused``: nothing of it changed, and
     ``reason`` says why: ``differs`` (``files``: the first of the ``differ`` that do; ``matched`` do match), ``not_there``,
-    ``no_root``, ``same``, ``waiting``, ``occupied``, ``original_there``, ``unsettled``, ``changed``, ``failed`` or ``nothing``, with ``detail`` in
+    ``no_root``, ``same``, ``waiting``, ``occupied``, ``original_there``, ``no_cache``, ``unsettled``, ``changed``, ``failed`` or ``nothing``, with ``detail`` in
     words. Its cached shots and bytes."""
     key: str
     path: str
@@ -920,6 +920,8 @@ class RepointedEvent(UsageFields):
     new: str
     runs: list[RepointedRun]
     settings: list[list[str]]
+    # What the new folders keep as set there, the old ones having other: the new folder and which (``repoint.SETTINGS``).
+    settings_left: list[list[str]]
     store: NotRequired[str]
     next_deadline: float | None
 

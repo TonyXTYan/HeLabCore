@@ -2,6 +2,7 @@
 against the files there; anything else changes nothing and says what differs. Temp stores and folders only."""
 from __future__ import annotations
 
+from dataclasses import replace
 import json
 import os
 from pathlib import Path
@@ -200,14 +201,78 @@ def test_what_the_new_folder_already_has_stays(tmp_path: Path) -> None:
     run_load(new, tmp_path, archive.options)
     with opened(archive.options, archive.drive) as store:
         kept = {layer: row.segments for layer, row in (store.txy_layers(str(new)).value or {}).items()}
-        store.set_prefs(str(old), False, True, 5.0)
-        store.set_prefs(str(new), True, False, 9.0)
-    [run] = move(archive, old, new)
+        store.set_prefs(str(old), True, False, 9.0)
+        store.set_prefs(str(new), False, True, 5.0)
+        done = repoint(store, str(old), str(new), lambda event: None)
+    [run] = done.runs
     assert run["outcome"] == "moved" and cached(archive, new) == (2, 2, 1) and cached(archive, old) == (0, 0, 0)
+    assert done.settings_left == [[str(new), "folder flags"]]
     with opened(archive.options, archive.drive) as store:
         assert {layer: row.segments for layer, row in (store.txy_layers(str(new)).value or {}).items()} == kept
-        prefs = store.read_prefs([str(new)])[str(new)].value or {}
-        assert prefs["no_cache"] and not prefs["no_auto_load"]  # (The newer choice.)
+        prefs = {path: read.value or {} for path, read in store.read_prefs([str(old), str(new)]).items()}
+        assert prefs[str(new)]["no_auto_load"] and not prefs[str(new)]["no_cache"]
+        assert prefs[str(old)]["no_cache"]  # (Neither choice was removed.)
+
+
+@pytest.mark.parametrize("cleared", [True, False], ids=["cleared there", "others there"])
+def test_no_folder_constants_are_lost(tmp_path: Path, cleared: bool) -> None:
+    archive = Archive(tmp_path, "day/a")
+    day, new = archive.drive / "day", archive.drive / "archived day"
+    shutil.move(day, new)
+    there = {} if cleared else {"trap_axial": 45.0}
+    with opened(archive.options, archive.drive) as store:
+        for path in (day, day / "a" / "data" / "run"):
+            store.set_constants(str(path), {"trap_axial": 40.0}, 5.0)
+        for path in (new, new / "a" / "data" / "run"):
+            store.set_constants(str(path), {"trap_axial": 1.0}, 6.0)
+            store.set_constants(str(path), there, 7.0)
+        done = repoint(store, str(day), str(new), lambda event: None)
+        assert done.runs[0]["outcome"] == "moved"
+        for before, after in ((day, new), (day / "a" / "data" / "run", new / "a" / "data" / "run")):
+            values = [(store.read_constants([str(path)])[str(path)].value or {}).get("values") for path in (before, after)]
+            assert values == ([None, {"trap_axial": 40.0}] if cleared else [{"trap_axial": 40.0}, there])
+        assert len(done.settings_left) == (0 if cleared else 2)
+
+
+def test_a_new_folder_set_to_dont_cache_gets_nothing(tmp_path: Path) -> None:
+    archive = Archive(tmp_path, "run")
+    new = run_moved(archive, "run", "archive")
+    with opened(archive.options, archive.drive) as store:
+        store.set_prefs(str(new), True, False, 5.0)
+    [run] = move(archive, archive.folders["run"], new)
+    assert (run["outcome"], run["reason"]) == ("refused", "no_cache") and cached(archive, new) == (0, 0, 0)
+    assert cached(archive, archive.folders["run"]) == (2, 2, 1)
+
+
+def test_a_layer_whose_view_the_new_folder_doesnt_take_isnt_passed_off_as_this_readers(tmp_path: Path) -> None:
+    """The new folder's view, of HeLab's TXY, has as many shots and stays; the old one's MATLAB layer is an older reader's."""
+    archive = Archive(tmp_path, "run")
+    old, new = archive.folders["run"], archive.drive / "archive"
+    new.mkdir()
+    for name in ("d1.txt", "d2.txt"):
+        shutil.copy2(old / name, new / name)
+    with opened(archive.options, archive.drive) as store:
+        [(source, tag, info)] = store._conn.execute("SELECT source, tag, info FROM txy_views").fetchall()
+        store._conn.execute("UPDATE txy_views SET info = ?", (json.dumps(
+            {name: value for name, value in json.loads(info).items() if name != "txy_reader"}),))
+        stats = {shot: (new / f"d{shot}.txt").stat() for shot in (1, 2)}
+        layer = txy_part(store, "helab:abc", {1: 3, 2: 3}, kind="raw")
+        layer = replace(layer, shots=tuple(replace(shot, size=stats[shot.shot].st_size, mtime_ns=stats[shot.shot].st_mtime_ns)
+                                           for shot in layer.shots))
+        view: Any = {**txy_view({1: 3, 2: 3}, "helab:abc"), "info": json.loads(info)}
+        store.save_txy(str(new), str(source), str(tag), [layer], view, store.start_txy_job(str(new)))
+    for name in ("d_txy_forc1.txt", "d_txy_forc2.txt"):
+        shutil.copy2(old / name, new / name)
+    shutil.rmtree(old)
+    [run] = move(archive, old, new)
+    assert run["outcome"] == "moved"
+
+    def entries() -> str:
+        with opened(archive.options, archive.drive) as store:
+            return str(store._conn.execute("SELECT entries FROM txy_layers WHERE layer = 'matlab'").fetchone()[0])
+    before = entries()
+    run_load(new, tmp_path, archive.options)
+    assert entries() != before  # (Read again, and saved in its place.)
 
 
 def test_a_new_folder_with_a_cache_of_other_files_is_refused(tmp_path: Path) -> None:

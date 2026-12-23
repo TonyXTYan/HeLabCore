@@ -72,6 +72,7 @@ class Repointed(NamedTuple):
     constants and choices moved along."""
     runs: list[RepointedRun]
     settings: list[list[str]] = []
+    settings_left: list[list[str]] = []  # The new folder and what of ``SETTINGS`` it keeps, as the old one's differs.
 
 
 def repoint(store: CacheStore, old: str, new: str, send: Emit = emit, *, only: Collection[str] | None = None,
@@ -110,7 +111,7 @@ def repoint(store: CacheStore, old: str, new: str, send: Emit = emit, *, only: C
         if run["outcome"] == "moved":
             run["constants_above"] = [shown_path(store, key) for key in store.constants_above(run["key"])
                                       if not _below(run["new_key"], key)]
-    return Repointed(runs, mover.settings)
+    return Repointed(runs, mover.settings, mover.settings_left)
 
 
 def cache_repoint(cache_options: dict[str, Any], old: str, new: str, send: Emit = emit, *,
@@ -130,18 +131,23 @@ def cache_repoint(cache_options: dict[str, Any], old: str, new: str, send: Emit 
             store = stores._cache_store(cache_options["directory"], [new])
     except UnresolvedRemotePath as exc:
         # (As ``repoint`` says it: the app knows no data root there.)
-        event: RepointedEvent = {"kind": "repointed", "old": old, "new": new, "next_deadline": None, "settings": [], "runs": [
+        event: RepointedEvent = {"kind": "repointed", "old": old, "new": new, "next_deadline": None, "settings": [], "settings_left": [],
+                                 "runs": [
             _refused(old, old, new, "no_root", NO_ROOT if isinstance(exc, NoDataRoot) else str(exc))]}
         send(event)
         return
     with store:
         done = repoint(store, old, new, send, only=only, original=original, temps=temps)
         event = {"kind": "repointed", "old": old, "new": new, "runs": done.runs, "settings": done.settings,
+                 "settings_left": done.settings_left,
                  "next_deadline": stores._deadline(store),
                  **_store_fields(store), **_usage(store)}
         send(event)
 
 
+NO_CACHE = "The new folder is set to Don't cache"
+SETTINGS = {"folder_prefs": "folder flags", "convert_prefs": "converter choice", "folder_constants": "folder constants",
+            "cache_policy": "cache policy", "txy_source_prefs": "TXY choice"}
 NO_ROOT = "It isn't in a data root, so HeLab caches nothing of it"
 
 
@@ -151,6 +157,7 @@ class _Mover:
         self.looker = Looker(store, send, temps=temps)
         self.beat = Heartbeat(send, "comparing the files")
         self.settings: list[list[str]] = []
+        self.settings_left: list[list[str]] = []
         self._options = {"cache_base": os.path.dirname(os.path.abspath(store.root)), "temps": temps}
 
     def move(self, key: str, path: str) -> RepointedRun:
@@ -167,6 +174,11 @@ class _Mover:
             return _refused(key, shown, path, "no_root", NO_ROOT, held)
         if new_key == key:
             return _refused(key, shown, path, "same", "It is the folder it was read from", held)
+        flags = store.read_prefs([path])[path]
+        if flags.failed:
+            raise ValueError(flags.error)
+        if (flags.value or {}).get("no_cache"):
+            return _refused(key, shown, path, "no_cache", NO_CACHE, held)
         there = store.held(new_key, PURGE_KINDS)
         if store.results_waiting(key) or any(
                 item.kind == "waiting" for one in (held, there) if one is not None for item in one.items):
@@ -192,15 +204,19 @@ class _Mover:
             if held.split(self.looker.there[key])[1] is None:
                 return _refused(key, shown, path, "original_there", "Its files are still in the old folder too", held)
         # (Comparing may have taken long: they must still be the files compared.)
-        again = self.looker.look(new_key)
-        if again.state != "there" or any(again.raw.get(shot) != found.raw.get(shot) for shot in match.raw) or any(
+        self.looker.look(new_key)
+        again = self.looker.fresh(new_key)
+        if again.state != "there" or self.looker.stale(new_key) or any(again.raw.get(shot) != found.raw.get(shot) for shot in match.raw) or any(
                 again.matlab.get(shot) != found.matlab.get(shot) for shot in match.matlab):
             return _refused(key, shown, path, "changed", "Its files there changed while HeLab compared them", held)
         try:
-            store.repoint(key, new_key, token=held.token(), new_token="" if there is None else there.token(),
+            left = store.repoint(key, new_key, token=held.token(), new_token="" if there is None else there.token(),
                           raw=match.raw, matlab=match.matlab, unmade=match.unmade)
         except SaveRejected as exc:
+            if exc.reason == "no_cache":
+                return _refused(key, shown, path, "no_cache", NO_CACHE, held)
             return _refused(key, shown, path, "changed", str(exc), held)
+        self.settings_left += [[path, SETTINGS[table]] for table in left]
         self._move_converted(key, new_key, path, match, converted)
         self.forget(key)
         return {**_refused(key, shown, path, "", "", held), "outcome": "moved", "new_key": new_key,
@@ -219,7 +235,8 @@ class _Mover:
                 continue
             try:
                 if _isdir(path, "repoint: folder"):
-                    self.store.repoint_settings(key, self.store._path_key(path))
+                    left = self.store.repoint_settings(key, self.store._path_key(path))
+                    self.settings_left += [[path, SETTINGS[table]] for table in left]
                     self.settings.append([self.store._source_path(key), path])
             except (OSError, UnresolvedRemotePath):
                 continue

@@ -41,7 +41,7 @@ def repoint_request(service: IOService) -> IORequest:
 
 
 def finished(service: IOService, *runs: dict[str, Any]) -> None:
-    finish(service, repoint_request(service), {"kind": "repointed", "old": "", "new": "", "runs": list(runs), "settings": [],
+    finish(service, repoint_request(service), {"kind": "repointed", "old": "", "new": "", "runs": list(runs), "settings": [], "settings_left": [],
                                                "next_deadline": None})
 
 
@@ -62,6 +62,8 @@ def picked(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 def test_an_outcome_says_what_moved_and_which_files_differ() -> None:
     assert outcome_text([outcome("a")]) == ("The cached data of 1 run moved to its new folder", "All 4 files matched.")
     assert "constants set on /data/2026 no longer apply" in outcome_text([outcome("a", constants_above=["/data/2026"])])[1]
+    kept = outcome_text([outcome("a")], [["/archive/a", "folder flags"], ["/archive/a", "folder constants"]])[1]
+    assert "a keeps its own folder flags and folder constants" in kept
     differs = outcome("b", "differs", differ=2, matched=2, files=[
         {"name": "d2.txt", "why": "missing"}, {"name": "d1.txt", "why": "contents"}])
     assert refusal_text(differs) == "2 of 4 files don't match: d2.txt isn't there, d1.txt has other contents"
@@ -158,6 +160,7 @@ def test_an_error_says_so_and_moves_nothing(qtbot: QtBot, monkeypatch: pytest.Mo
         repointing.start("/data/a", "Which folder is a now?")
         assert len(picked) == 1  # (Not even asked for a folder.)
     finally:
+        cache.set_offline(False)  # (The switch is the module's: the next tests aren't offline.)
         service.shutdown()
 
 

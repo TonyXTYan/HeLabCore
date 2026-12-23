@@ -64,15 +64,25 @@ def constants_text(runs: Sequence[Mapping[str, Any]]) -> str:
             "apply to what moved. If its analyses need them, set them on the new folder.")
 
 
-def outcome_text(runs: Sequence[Mapping[str, Any]]) -> tuple[str, str]:
-    """What became of the runs: a headline, and why the others didn't move."""
+def left_text(left: Sequence[Sequence[str]]) -> str:
+    """The new folders that keep flags, constants or choices of their own, as the old ones' differ ("": none)."""
+    folders: dict[str, list[str]] = {}
+    for path, what in left:
+        folders.setdefault(path, []).append(what)
+    lines = [f"{_name(path)} keeps its own {' and '.join(whats)}: the old folder's differ, and stay with the old folder."
+             for path, whats in list(folders.items())[:NAMED]]
+    return "\n".join([*lines, *([f"… and {len(folders) - NAMED:,} more folders"] if len(folders) > NAMED else [])])
+
+
+def outcome_text(runs: Sequence[Mapping[str, Any]], left: Sequence[Sequence[str]] = ()) -> tuple[str, str]:
+    """What became of the runs: a headline, and why the others didn't move; and the settings that stayed (``left``)."""
     moved = [run for run in runs if run["outcome"] == "moved"]
     refused = [run for run in runs if run["outcome"] != "moved"]
     if not refused:
         files = sum(int(run["matched"]) for run in moved)
         return (f"The cached data of {_count(len(moved), 'run')} moved to its new folder" if len(moved) == 1 else
                 f"The cached data of {_count(len(moved), 'run')} moved to their new folders",
-                "\n\n".join(filter(None, [f"All {_count(files, 'file')} matched.", constants_text(moved)])))
+                "\n\n".join(filter(None, [f"All {_count(files, 'file')} matched.", constants_text(moved), left_text(left)])))
     lines = [f"• {_name(str(run['path']))}: {refusal_text(run)}" for run in refused[:NAMED]]
     if len(refused) > NAMED:
         lines.append(f"… and {len(refused) - NAMED:,} more (Show Details)")
@@ -80,7 +90,7 @@ def outcome_text(runs: Sequence[Mapping[str, Any]]) -> tuple[str, str]:
             "Nothing was moved")
     return head, "\n".join([*lines, "", "HeLab still has what it cached of "
                             f"{'it' if len(refused) == 1 else 'them'}, under the old folder.",
-                            *(["", note] if (note := constants_text(moved)) else [])])
+                            *(line for note in (constants_text(moved), left_text(left)) if note for line in ("", note))])
 
 
 class Repointing(QObject):
@@ -97,6 +107,7 @@ class Repointing(QObject):
         self._owner = ""
         self._asked: tuple[str, str] = "", ""
         self._runs: list[Mapping[str, Any]] = []
+        self._left: list[Sequence[str]] = []
         cache.repointed.connect(self._repointed)
         cache.cacheAdminDone.connect(self._done)
 
@@ -117,7 +128,7 @@ class Repointing(QObject):
             self._send(old, new, only, original=False)
 
     def _send(self, old: str, new: str, only: Sequence[str] | None, *, original: bool) -> None:
-        self._asked, self._runs = (old, new), []
+        self._asked, self._runs, self._left = (old, new), [], []
         self._owner = self.cache.repoint(old, new, only, original=original)
         if not self._owner:
             self._say("Nothing was moved", self.refused() or "HeLab's queue is full. Try again in a moment.")
@@ -125,7 +136,7 @@ class Repointing(QObject):
 
     def _repointed(self, owner: str, event: object) -> None:
         if owner == self._owner and isinstance(event, Mapping):
-            self._runs = list(event["runs"])
+            self._runs, self._left = list(event["runs"]), list(event["settings_left"])
 
     def _done(self, owner: str, action: str, message: str) -> None:
         if owner and owner == self._owner:
@@ -147,7 +158,7 @@ class Repointing(QObject):
         if still and len(still) == len(runs) - len(moved):
             self._ask_original(still, len(moved))
         else:
-            head, text = outcome_text(runs)
+            head, text = outcome_text(runs, self._left)
             refused = [run for run in runs if run["outcome"] != "moved"]
             self._say(head, text, details_text(refused), failed=bool(refused))
 
@@ -204,4 +215,4 @@ def common_folder(keys: Sequence[str]) -> str:
     return "/".join(shared) if len(shared) > 2 else root
 
 
-__all__ = ["ACTION", "TOOLTIP", "Repointing", "common_folder", "details_text", "outcome_text", "refusal_text"]
+__all__ = ["ACTION", "TOOLTIP", "Repointing", "common_folder", "details_text", "left_text", "outcome_text", "refusal_text"]
