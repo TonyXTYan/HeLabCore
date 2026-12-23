@@ -140,8 +140,100 @@ How to use it:
     `crash_file.exit_after` ends a hung teardown).
   - Saving an arrangement preset kept plot 19's unsaved Log Y. Possibly intended; Tony to judge.
 
+- [ ] **A changed raw file's old hits can be cached as the new file's** (2026-12-22, any OS, HeLab's own conversions).
+  A save keys a shot by its raw file's size and date at save time (`txy_cache.entry_keys`), not by those the hits
+  came from. So if a `d<N>.txt` grows or is replaced between a read and the save (the writer pauses over 5 s at a
+  line end during a shot, or a shot number is reused in one folder), the old hits are kept under the new file's
+  key, and later sessions show them as checked, after Refresh too. Raw files written once and never changed, as
+  they should be, aren't affected, nor is MATLAB's TXY. Workaround: right-click the folder › **Clear loaded data
+  cache**, then load it. Fix: key a shot by the raw version its hits were read from, else leave it unsettled.
+- [ ] **"Re-centre each shot" makes a false g² peak on a scattering halo** (2026-12-22; Correlations, off by
+  default, though its tip and the baseline note suggest it). The centre of n atoms on a shell of radius R has an
+  error R/√(3n) per axis, which smears the pairs between shots but not those within one: uncorrelated atoms then read
+  g²(0) ≈ √(1 + R²/(3 n w²)) for a shell of rms thickness w (simulated, R = 30 mm/s, w = 2 mm/s: 1.66 ± 0.03 for 40
+  atoms a shot, 1.04 ± 0.01 for 1,000). Back-to-back it can hide a real peak. Workaround: leave it off for halos; it
+  suits a single dense cloud. Fix: say so in the tip and note, or centre on a fitted sphere.
+- [ ] **Refresh within 10 s of a check, after changing the TXY priority, keeps the old choice's data**, marked as checked
+  (2026-12-22, any OS; also the reload after Convert this folder). `FolderCache` answers from RAM inside its
+  freshness window without comparing the choice. Workaround: wait 10 s, then Refresh. Fix: never answer from RAM when
+  the choice differs or a conversion has ended since.
+- [ ] **"g²(0)" is the height of the fitted peak wherever its centre is** (2026-12-22, Correlations). Pairs from a
+  source moving at 5 mm/s give "g²(0) = 2.29" where g² at 0 is 0.93 and the peak is at +9.9 mm/s, and noise at a few
+  accidental pairs per bin can be reported as a peak. Workaround: read the drawn curve and the record's fitted centre
+  before quoting the title. Fix: hold a collinear peak's centre at 0 (g² is even there), print a back-to-back one's,
+  and report a peak only where it beats a flat line.
+- [ ] **The g² peak fit reads high with few pairs per bin** (2026-12-22, Correlations). Bins are weighted by their own
+  observed errors, which favours the low ones: at about 8 accidental pairs per bin a true 1.95 reads 2.2 to 2.3 and the
+  baseline 0.86 to 0.90 (simulated); from about 30 it is unbiased. Workaround: fewer bins or more shots. Fix: weight by the
+  expected counts, iterated.
+- [ ] **The error on g²(0) can print as 10⁹ or more** (2026-12-22, Correlations, sparse data). It is the plain SD
+  over resampled shots of (b + A)/b, so one resample whose baseline b fits near 0 dominates it. Workaround: more
+  shots or fewer bins. Fix: half the 16 to 84 % range.
+- [ ] **"Bimodal TF + Bose" can drop a clear condensate and print the thermal fit's temperature with a small error**
+  (2026-12-22, Basic plots; not a default model). The check of μ/k_BT uses the trap frequencies and QE, unconfirmed by
+  default: with a trap of 25/15 Hz read as 500/50 Hz, a 50 nK cloud with N0/N = 0.41 prints 7.5 nK (simulated; amber
+  notes, reduced χ² near 80). Workaround: set the folder's trap frequencies and the QE first, and don't use a
+  temperature whose fit has a large χ². Fix: withhold it, or show both fits, when the decision is unsure.
+- [ ] **X and Y temperatures read low once the cloud reaches the detector's edge** (2026-12-22). The Gaussian fit
+  doesn't know the plate cuts the profile: on an 80 mm plate 1 µK reads 0.89 µK and 2 µK reads 1.34 (simulated), with no
+  warning at 1 µK. Workaround: use T, which is right. Fix: a detector radius constant and a note, later a
+  truncated profile.
+- [ ] **A plot's own TXY choice is lost at a restart and in arrangement presets** (2026-12-22, any OS):
+  `arrangement.capture` leaves out `txy` and `txy_keep`, so the plot reopens on the tab's TXY with no note.
+  Workaround: choose it again after a restart; script presets keep it. Fix: copy the whole saved plot.
+- [ ] **After a plot's own TXY fails to load, its data line and Rerun name the new choice over the old data**
+  (2026-12-22, any OS). The record (Plot info, the tooltip) is right. Workaround: check Plot info, or choose the TXY again.
+  Fix: label the data shown, and have Rerun load the chosen TXY first.
+- [ ] **An update killed while it rebuilds the environment leaves new code on the old packages** (2026-12-22, git
+  checkouts, only when `requirements.lock` or `setup.py` changed). The next start doesn't say so, and the updater answers
+  "already on that version". Workaround: `uv pip install -r requirements.lock -e .` in the checkout. Fix: build before
+  moving the code, with a marker that makes the next start finish it.
+- [ ] **HeLab's TXY written beside the raw files counts as current by date alone** (2026-12-22; only folders set to
+  write there). A raw file replaced by one with an older date keeps the old hits. The date rule is deliberate
+  (Q18.4). Workaround: delete that shot's `d_txy_helab_…` file and convert again. Fix: where this computer converted it,
+  compare the raw file's size and date too.
+- [ ] **Updating drops packages you added to HeLab's environment** (2026-12-22): in a checkout without saying so; in
+  a pip install, one installed as editable, though the update page says it is kept. Workaround: install them
+  again after the update. Fix: keep the editable ones, and name the dropped ones before updating.
+- [ ] **A folder constant, flag or TXY choice saved while the computer's clock was ahead beats every later one**
+  (2026-12-22, rare). The newest `set_at` wins, so the dialog takes the new value but the store keeps the old one until
+  the clock passes it. Workaround: none in HeLab before then. Fix: stamp a choice just after the one it replaces, as
+  presets do.
+- [ ] **The folder load limit doesn't count the save's peak** (2026-12-22): packing a folder for the disk cache takes
+  about 4 times its TXY (356 MB peaked at 1,434 MB), so a load allowed at 25 % of the RAM could need about all of it
+  (extrapolated). Workaround: a lower **Folder never loads above**, or Don't cache for very large folders. Fix: compress in
+  chunks.
+- [ ] **Moving the cache to another disk deletes the old copy before the new one is flushed** (2026-12-22, any OS; by
+  reading and a trace, no power cut tried). A power cut in the seconds after a move could lose the cache, presets
+  included. Workaround: don't switch off or unplug the drive just after a move. Fix: `fsync` the copy before the
+  deletion.
+- [ ] **Clear all, Make room and a data root's Clear cached data… know only the only copies a listing has marked**
+  (2026-12-22, any OS). A run folder archived whole since HeLab last listed it isn't marked, so the question doesn't count
+  its raw pulses and TXY. The purges of TXY data and raw pulses by age look for the files first (`cache_purge`);
+  these, and the purge of store-v4's older datasets, don't. Workaround:
+  don't clear a data root whose archived runs you may still want from the cache. Fix: the same check.
+- [ ] **A share that hangs stops a purge by age** (2026-12-22, inferred): `cache_purge` lists the folders one after
+  another, so a server that stops answering ends the purge at the no-progress timeout before anything is removed. Workaround:
+  disconnect that share and run it again. Fix: skip a folder that times out.
+- [ ] **One raw or TXY file too big for memory stops its whole folder** (2026-12-22, `helab convert` and Convert this
+  folder): with a 3 GB `d5.txt` among four good shots, none is converted. Workaround: move that file out. Fix: a size
+  limit, and fail only its shot.
+- [ ] **An open Plotly plot fills the log in about 17 hours** (2026-12-22, any OS): its local server logs every
+  request, so the older lines, a freeze's among them, are rotated away. Workaround: close Plotly plots
+  overnight. Fix: log only that server's warnings.
+- [ ] **Live mixes MATLAB's and HeLab's TXY shot by shot without a warning when they differ** (2026-12-22). The per-shot
+  rule is documented (Q50.1), but where the MATLAB converter in use isn't the one HeLab's profile follows, counts step by
+  13 to 16 % between such shots. Workaround: set the folder's TXY to one source only. Fix: an amber "mixed TXY" note.
+- [ ] **The question after choosing "TXY only" can hold up loading until it is answered** (2026-12-22, Settings ›
+  Cache): it opens inside a helper's delivery, so nothing else is delivered meanwhile. Workaround: answer it. Fix:
+  `gui_delivery.outside`.
+
 ## Tests and CI
 
+- [ ] **`test_activity_actions.py::test_iosevice_reports_each_requests_end_once` needed a RERUN** (2026-12-22,
+  Windows, PR #27's CI). It passed on the second try. Cause unknown.
+- [ ] **A test process crashed in `test_pyqtgraph_and_matplotlib_draw_at_most_their_dots[every bin-Matplotlib]`**
+  (2026-12-22, Windows, main's CI for `ad52b63`). It passed on the second try, and the log shows no cause.
 - [ ] **`tests/test_basic_plots_v2_hist2d.py` prints "RuntimeError: wrapped C/C++ object of type FigureCanvasQTAgg
   has been deleted"** (2026-11-09, macOS, local; the tests pass, no RERUN). Matplotlib's queued `_draw_idle`
   fires after qtbot deleted a `MatplotlibPane` that `update` had just redrawn

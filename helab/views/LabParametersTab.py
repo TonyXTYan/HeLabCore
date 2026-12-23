@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 from PyQt6.QtCore import QSettings, Qt
-from PyQt6.QtWidgets import QGridLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QComboBox, QGridLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
 
 from helab.analysis.constant_layers import LIMITS, SI_UNITS, fixed_prefix, limits
 from helab.analysis.parameter_tree import UnitSpinBox
@@ -19,7 +19,7 @@ from helab.utils.accessible import identify
 from helab.utils.colours import AMBER
 from helab.utils.lab_parameters import editable, lab_rows, read_lab_constants, write_lab_constants
 
-__all__ = ["AMBER", "LabParametersTab", "UNCONFIRMED", "UNCONFIRMED_TIP", "constant_editor", "name_label", "number"]
+__all__ = ["AMBER", "LabParametersTab", "PresetCombo", "UNCONFIRMED", "UNCONFIRMED_TIP", "constant_editor", "name_label", "number"]
 UNCONFIRMED = "unconfirmed"
 UNCONFIRMED_TIP = "A value borrowed from the legacy code, not yet checked on the current setup"
 
@@ -47,6 +47,31 @@ def constant_editor(constant: Constant, value: float) -> UnitSpinBox:
     fit_width(box)
     box.sigValueChanged.connect(lambda *_: fit_width(box))
     return box
+
+
+OTHER_VALUE = "other"
+
+
+class PresetCombo(QComboBox):
+    """Names for a constant's usual values beside its box (the He* mass: He-4, He-3, other): choosing one
+    sets the box, and ``show_box`` shows which one the box holds."""
+
+    def __init__(self, constant: Constant, box: UnitSpinBox) -> None:
+        super().__init__()
+        self.constant, self.box = constant, box
+        identify(self, f"preset_{constant.key}", f"{constant.title}, by atom")
+        self.addItems([*constant.presets, OTHER_VALUE])
+        self.activated.connect(self._chosen)
+        box.sigValueChanged.connect(lambda *_: self.show_box())
+        self.show_box()
+
+    def show_box(self) -> None:
+        self.setCurrentText(self.constant.preset(number(self.box)) or OTHER_VALUE)
+
+    def _chosen(self) -> None:
+        value = self.constant.presets.get(self.currentText())
+        if value is not None:
+            self.box.setValue(value)
 
 
 # The status column's narrowest: its longest line before "unconfirmed" wraps under it.

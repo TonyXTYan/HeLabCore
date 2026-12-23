@@ -338,7 +338,8 @@ def _plain(parameters: Mapping[str, Any]) -> str:
 
 class RamResults:
     """Results of this session, least recently used dropped first beyond ``limit``; results
-    a plot dock shows are pinned and never dropped."""
+    a plot dock shows are pinned and never dropped. A plot discards each result once another
+    takes its place, so in practice only the ones shown stay."""
 
     def __init__(self, limit: int = 64) -> None:
         self.limit = limit
@@ -370,7 +371,7 @@ class RamResults:
             return self._results.get(job_id)
 
     def discard(self, job_id: str) -> None:
-        """Forget a result (its plot was released or closed: nothing reads it again)."""
+        """Forget a result (its plot shows another, or was released or closed: nothing reads it again)."""
         with self._lock:
             self._pinned.discard(job_id)
             self._results.pop(job_id, None)

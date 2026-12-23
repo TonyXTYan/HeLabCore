@@ -50,7 +50,7 @@ Parameters are `ParameterSpec`s (`helab/analysis/parameters.py`: float, int, boo
 
 ## Results
 
-Results stay in RAM (`RamResults`, R1; a released plot's result keeps its record without data, `RamResults.released`).
+Results stay in RAM (`RamResults`, R1) only while a plot shows them: `AnalysisInstance` discards each once another takes its place, or if it is never shown (`_forget_run`; a Live plot kept its last 64 before). (A released plot's result keeps its record without data, `RamResults.released`).
 
 ## Presets and reopening
 

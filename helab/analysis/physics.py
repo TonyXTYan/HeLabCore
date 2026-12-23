@@ -46,6 +46,9 @@ LAYERS: tuple[Origin, ...] = ("lab", "folder", "plot")
 # The He-4 atomic mass (AME2020, 4.002 603 254 13(6) u); helium's standard atomic weight,
 # 4.002602, is a different number. The metastable state's ~20 eV/c² is negligible (2e-8).
 HE4_MASS_U = 4.00260325413
+# The He-3 atomic mass (AME2020, 3.016 029 321 97(6) u). A temperature or recoil from a He-3 cloud needs it: with
+# He-4's, T = m σ_v² / k_B reads 4.0026/3.0160 = 1.327 times too high and ħk/m 0.754 times too low.
+HE3_MASS_U = 3.01602932197
 # He* 2³S₁ → 2³P₂ (Hz): the cooling and Bragg line whose wavelength sets the recoil unit.
 HE_LINE_FREQUENCY = 276.7321865e12
 # A fall time set by hand that differs from √(2h/g) by more than this (relative) is noted.
@@ -71,6 +74,9 @@ class Constant:
     choices: Mapping[float, str] = field(default_factory=lambda: MappingProxyType({}))
     optional: bool = False  # no default: unset, a run detects it from the data (origin "detected")
     signed: bool = False  # any finite value (a position); otherwise positive only
+    per_folder: bool = False  # a lab row that a folder may set too (which atom its data are)
+    # Named values to choose by name rather than type (the two isotopes' masses).
+    presets: Mapping[str, float] = field(default_factory=lambda: MappingProxyType({}))
 
     @property
     def derived(self) -> bool:
@@ -87,6 +93,10 @@ class Constant:
         """A coded row's label for ``value`` ("" for other rows or an unknown code)."""
         return self.choices.get(value, "")
 
+    def preset(self, value: float) -> str:
+        """The name of the preset ``value`` is (within 1e-6 of it), or ""."""
+        return next((name for name, known in self.presets.items() if math.isclose(value, known, rel_tol=1e-6)), "")
+
 
 CONSTANTS: tuple[Constant, ...] = (
     Constant("hbar", "Reduced Planck constant ħ", "J s", codata.hbar, "CODATA (scipy.constants)", "lab",
@@ -95,8 +105,10 @@ CONSTANTS: tuple[Constant, ...] = (
     Constant("u", "Atomic mass constant u", "kg", codata.atomic_mass, "CODATA (scipy.constants)", "lab",
              codata=True),
     Constant("mass", "He* mass", "kg", HE4_MASS_U * codata.atomic_mass,
-             f"He-4 atomic mass, {HE4_MASS_U} u (AME2020) × CODATA u. The legacy front panel had 6.6464e-27 kg",
-             "lab"),
+             f"He-4 atomic mass, {HE4_MASS_U} u (AME2020) × CODATA u. The legacy front panel had 6.6464e-27 kg. "
+             f"For He-3 ({HE3_MASS_U} u) set it for the folder or the plot. The Bose, Thomas–Fermi and BEC models are "
+             "for bosons: with He-3 use the Gaussian fit", "lab", per_folder=True,
+             presets=MappingProxyType({"He-4": HE4_MASS_U * codata.atomic_mass, "He-3": HE3_MASS_U * codata.atomic_mass})),
     Constant("g", "Gravitational acceleration g", "m/s²", 9.79602,
              "Canberra, Core hebec_constants (9.7960207 − 78e-8, GGMplus at the ANU)", "lab"),
     Constant("scattering_length", "He* scattering length a", "m", 7.512e-9,

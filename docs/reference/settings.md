@@ -52,7 +52,7 @@ wavelength in nm.
 | Reduced Planck constant ħ | CODATA | Read only |
 | Boltzmann constant k_B | CODATA | Read only |
 | Atomic mass constant u | CODATA | Read only |
-| He* mass | 6.6465 × 10⁻²⁷ kg (the He-4 atomic mass × u) | |
+| He* mass | 6.6465 × 10⁻²⁷ kg (the He-4 atomic mass × u) | For He-3 set it where its data are, see below |
 | Gravitational acceleration g | 9.79602 m/s² | |
 | He* scattering length a | 7.512 nm | |
 | Recoil wavelength λ | 1,083.331 nm | Unconfirmed |
@@ -61,6 +61,12 @@ wavelength in nm.
 | DLD acquisition | 2,000 ms | Unconfirmed; shown only, as above |
 
 Every editable value must be positive.
+
+**He-3 data:** right-click its folder › **Folder constants…**, tick **Set here** beside **He\* mass** and
+choose **He-3** (5.0082 × 10⁻²⁷ kg). Subfolders follow. For one plot, such as the He-3 cloud of a folder
+with both, choose **He-3** for **He\* mass** in the plot's Constants. Temperatures (T = m σ_v² / k_B) and the recoil
+unit ħk/m follow: with the He-4 mass a He-3 cloud reads 1.327 times too hot. The Bose, Thomas–Fermi and
+BEC models are for bosons: use the Gaussian fit for He-3.
 
 ## TXY converter
 

@@ -1,5 +1,5 @@
-"""Right-click › Folder constants…: the values a folder sets for the analyses (fall distance and
-time, trap frequencies, release time and trap origin), kept in HeLab's store by the folder's data
+"""Right-click › Folder constants…: the values a folder sets for the analyses (the atom's mass, fall distance
+and time, trap frequencies, release time and trap origin), kept in HeLab's store by the folder's data
 root, never next to the data.
 
 A folder's values apply to it and to its subfolders that don't set their own, up to its data
@@ -15,8 +15,8 @@ import math
 import os
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QFrame, QGridLayout, QLabel, QPushButton,
-                             QScrollArea, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QFrame, QGridLayout, QHBoxLayout, QLabel,
+                             QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
 from helab.analysis.constant_layers import folder_layer
 from helab.analysis.parameter_tree import UnitSpinBox
@@ -26,9 +26,10 @@ from helab.utils.folder_cache import FolderCache
 from helab.utils.wheel_guard import guard_wheel
 from helab.utils.colours import AMBER as AMBER
 from helab.views.ElidedLabel import ElidedLabel
-from helab.views.LabParametersTab import CENTRED, UNCONFIRMED_TIP, constant_editor, name_label, number
+from helab.views.LabParametersTab import CENTRED, UNCONFIRMED_TIP, PresetCombo, constant_editor, name_label, number
 
-FOLDER_ROWS: tuple[Constant, ...] = tuple(constant for constant in CONSTANTS if constant.level == "folder")
+FOLDER_ROWS: tuple[Constant, ...] = tuple(constant for constant in CONSTANTS if constant.level == "folder"
+                                         or constant.per_folder)
 INHERITANCE_NOTE = ("A folder's values apply to it and to its subfolders that don't set their own, up to its "
                     "data root. Plots can still override any value in their own settings.")
 DERIVED = "derived, √(2h/g)"
@@ -69,6 +70,7 @@ class FolderConstantsDialog(QDialog):
         grid.setColumnStretch(0, 1)
         self.set_here: dict[str, QCheckBox] = {}
         self.editors: dict[str, UnitSpinBox] = {}
+        self.presets: dict[str, PresetCombo] = {}
         self.sources: dict[str, QLabel] = {}
         self.restore_buttons: dict[str, QPushButton] = {}
         own = cache.folder_constants(path)
@@ -93,7 +95,14 @@ class FolderConstantsDialog(QDialog):
             box.sigValueChanged.connect(lambda *_, key=constant.key: self._typed.add(key))
             self.editors[constant.key] = box
             grid.addWidget(check, row, 1)
-            grid.addWidget(box, row, 2, CENTRED)
+            if constant.presets:
+                self.presets[constant.key] = combo = PresetCombo(constant, box)
+                pair = QHBoxLayout()
+                pair.addWidget(combo)
+                pair.addWidget(box, 1)
+                grid.addLayout(pair, row, 2, CENTRED)
+            else:
+                grid.addWidget(box, row, 2, CENTRED)
             source = QLabel()
             self.sources[constant.key] = source
             grid.addWidget(source, row, 3)
@@ -209,6 +218,9 @@ class FolderConstantsDialog(QDialog):
                 box.blockSignals(True)
                 box.setValue(value if math.isfinite(value) else 0.0)
                 box.blockSignals(False)
+            if key in self.presets:
+                self.presets[key].setEnabled(check.isChecked())
+                self.presets[key].show_box()
         resolved = self.resolved()
         for key, check in self.set_here.items():
             source = self.source_text(key)

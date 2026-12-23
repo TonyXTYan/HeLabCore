@@ -128,10 +128,11 @@ def bec_constants_used(values: Mapping[str, Any]) -> bool:
 # Y temperatures use the fall time; the arrival-time model on T uses g and the effective fall
 # distance, ½ g t_f² when the fall time is set by hand (else h), so its v = 0 arrives t_f after release.
 # With BEC properties or a bimodal fit on, the trap's constants too (``bec_constants_used``).
-FALL_KEYS = ("fall_distance", "fall_time")
+# The mass may be the plot's own too, for a folder with both He-4 and He-3 clouds.
+OWN_KEYS = ("fall_distance", "fall_time", "mass")
 BEC_OVERRIDES = ("detector_qe", "trap_radial", "trap_axial", "trap_axial_axis", "scattering_length")
-CONSTANTS = [spec if spec.name.split(".")[1] in FALL_KEYS else replace(spec, shown_with=bec_constants_used)
-             for spec in constants_specs((*FALL_KEYS, *BEC_OVERRIDES), page=FITS_PAGE)]
+CONSTANTS = [spec if spec.name.split(".")[1] in OWN_KEYS else replace(spec, shown_with=bec_constants_used)
+             for spec in constants_specs((*OWN_KEYS, *BEC_OVERRIDES), page=FITS_PAGE)]
 # What the fits use, so a lab or folder change of any of them marks the plot: always, and with
 # ``bec_constants_used``, the trap's (``TxyHistograms.run_constant_keys``).
 FIT_KEYS = ("fall_distance", "fall_time", "g", "mass", "k_B")
