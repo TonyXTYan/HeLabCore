@@ -131,6 +131,16 @@ the release job still validates). Build jobs may target an older tagged SHA duri
 the normal test jobs still check the current workflow commit, and recovery builds
 add Python 3.13 tests of the tagged commit on each OS.
 
+**The token's rights:** `dev-cicd.yml`'s jobs get `contents: read`; two name `contents: write`: `release` (the tag, the
+draft and its files) and `main-drafts`. GitHub lists drafts only to a token that can write, and `get-version` must know
+main's: with a read token a finished, unpublished draft would look missing, and every push to `main` until it was
+published would build its tag again instead of the new commit. So `main-drafts`, one `gh api` call with no checkout
+and no package, lists them on `main` and passes them on (`HELAB_DRAFT_RELEASES`: names, files' digests and the notes' asset
+manifest) to `python -m helab.release` (`GitHubReleases(…, drafts)`), whose own read token lists the published ones; no
+list is an error, never "no drafts". In other runs the job does nothing, but it runs: a skipped job would skip those
+that need it. A new job reads only unless it names more (`tests/test_release_recovery.py`). `docs-site.yml` (gh-pages)
+and `dependency-graph.yml` (the submission API) each have one job, which needs its write.
+
 **The release notes** (A59.1, Quick Fixes 10; `ca0bd61`, `be2f0e5`, `9e06bcb`, landed `20dd672`):
 `release_draft.main` writes a new draft's notes (`release_body`): `## Release [<tag>](…/tree/<tag>)`, the date,
 the commit link and the Workflow Run link (`--run-url`, built from `github.server_url`, `github.repository` and
@@ -149,7 +159,7 @@ chosen), with a `::warning::`; if the commit's history can't be read (`Subproces
 nothing is in it, so no previous tag, with a warning. If GitHub's notes fail, the draft is made without them, with a warning: the draft matters more than its
 notes. `publish_draft` takes the body as a string or a callable, called only when it creates the draft, so a
 resumed draft or a published release keeps its notes and never asks GitHub for new ones; bodies are still written
-only while drafts (`_guard`). The release job installs `packaging` first (unpinned, as get-version's; A60.2), since
+only while drafts (`_guard`). The release job installs `packaging` first (at `requirements.lock`'s version, as get-version does; A60.2), since
 `release_draft` imports it. The job's first real run is v0.0.9's release.
 
 **The Docs job** (A54.1, A54.2; landed `b0e3aac`): one Ubuntu job in `dev-cicd.yml` (10 min), beside the
@@ -234,7 +244,8 @@ Landed `ba22460` (the App Updates floor; Q65.1 (b), Q65.3, Q68.1–Q68.12; [plan
   HeLab's cwd on relaunch; no git there). The updater (`plan_pip`, `fetch_pip`, `build_pip_venv`) fetches the tag and
   `main` into its own bare repo `updates/source-<token>.git` (deleted at the end), checks tag on `main` and = the
   checked commit, then `uv venv --relocatable --seed` + `uv pip install -r requirements-<token>.txt -c
-  constraints-<token>.txt` (the tag's `helab @ git+https://github.com/<repo>@<tag>`, the old venv's packages HeLab
+  constraints-<token>.txt` (`helab @ git+https://github.com/<repo>@<commit>`, the commit just checked and never the tag's
+  name, which uv would look up again, so `requested_revision` is the commit too; the old venv's packages HeLab
   doesn't need kept at their versions (`INSPECT`; one from a local `file:` URL keeps that URL, and `missing_local`
   refuses the update when the file is gone), the tag's `requirements.lock` as constraints), verifies the new
   venv's `direct_url.json` names that commit, repo and version and imports HeLab from itself, then the same swap,
@@ -247,7 +258,8 @@ Landed `ba22460` (the App Updates floor; Q65.1 (b), Q65.3, Q68.1–Q68.12; [plan
   `tests/test_updates_updater.py`'s `Lab` (bare remote, `insteadOf`, empty global config, `GIT_ALLOW_PROTOCOL=file`,
   fake uv, fake HeLab); `FAKE_UV_PAUSE` (the fake uv stops in `pip install` until that file is deleted).
   `tests/test_updates_updater_pip.py`'s `PipLab` (the remote's GitHub URL rewritten in the global config; a fake uv
-  that installs the tag into site-packages with a `direct_url.json`; `FAKE_UV_REF` installs another ref).
+  that installs the revision into site-packages with a `direct_url.json`; `FAKE_UV_REF` installs another ref, `FAKE_UV_MOVE`
+  moves a remote tag as the install starts).
 
 ## The manual's site
 

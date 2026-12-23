@@ -21,6 +21,7 @@ from helab.utils.number_format import byte_size
 from helab.views.CacheDialogs import CacheDialogs, legacy_text, room_items, room_text
 
 from test_cache_tab import admin_request, finish, frozen_cache, inventory, make_tab, pending, hold
+from clearing_helpers import clear_answered
 
 MB = 10**6
 pytestmark = [pytest.mark.no_auto_data_root, pytest.mark.usefixtures("v0_0_8_read_through")]
@@ -78,7 +79,7 @@ def test_the_admin_answers_with_the_new_state_and_says_what_it_removed(tmp_path:
     cache_admin(options, "legacy_choice", events.append, choice="ignore")
     assert events[-1]["kind"] == "admin_result" and events[-1]["legacy"]["choice"] == "ignore"
     events.clear()
-    cache_admin(options, "clear_legacy", events.append)
+    clear_answered(options, "clear_legacy", events.append)
     [removed] = [event for event in events if event["kind"] == "removed"]
     assert removed["kinds"] == ["legacy"] and removed["paths"] is None and removed["bytes"] > 5000
     assert events[-1]["legacy"]["present"] is False
@@ -154,7 +155,7 @@ def test_make_room_names_raw_pulses_and_only_copies_and_removes_exactly_them() -
             "raw_paths": ["/data/b"], "only_copy_paths": ["/data/c"], "raw_bytes": 30 * MB}
     text = room_text(room)
     assert "cached data for 1 folder (100 MB)" in text and "raw pulses of 1 folder" in text
-    assert "only copy: their raw files are gone from c" in text
+    assert "only copy: it didn't find their raw files for c" in text
     assert f"({byte_size(30 * MB, 'disk')} of raw pulses in all.) Your d files aren't touched." in text
     assert room_items(room) == ["/data/a", "raw:/data/b", "raw-only:/data/c"]
     assert legacy_text(LEGACY) == "6.0 MB · not answered yet: kept"
@@ -223,6 +224,28 @@ def test_the_tab_shows_raw_pulses_and_the_older_store_only_with_store_v4(
         service.shutdown()
 
 
+def test_the_tab_shows_caches_kept_aside(qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    service, cache = frozen_cache(monkeypatch)
+    shown: list[str] = []
+    monkeypatch.setattr("helab.utils.file_manager.show", shown.append)
+    try:
+        tab, _ = make_tab(qtbot, cache, tmp_path)
+        tab.inventory = v4_inventory()
+        tab._update()
+        assert not tab.kept_button.isVisibleTo(tab) and not tab.kept_label.isVisibleTo(tab)
+        tab.inventory = v4_inventory(lost_rows={"count": 2, "bytes": 3 * MB})
+        tab._update()
+        assert tab.kept_label.text() == "2 files without a record (3.0 MB)" and tab.kept_button.isVisibleTo(tab)
+        name = "store-v4.kept-20270101-000000-abcd"
+        tab.inventory = v4_inventory(kept_stores=[{"name": name, "path": str(tmp_path / name), "bytes": 6 * MB}])
+        tab._update()
+        assert tab.kept_button.isVisibleTo(tab) and tab.kept_label.text() == f"6.0 MB · {name}"
+        tab.kept_button.click()
+        assert shown == ["/"]  # (The folder of the inventory's ``root``.)
+    finally:
+        service.shutdown()
+
+
 def test_the_tab_wont_clear_the_older_store_while_another_helab_runs(
         qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     service, cache = frozen_cache(monkeypatch)
@@ -284,7 +307,7 @@ def test_what_a_clear_cut_short_leaves_is_shown_and_removed_only_when_asked(
                 (rmtree(full) if os.path.isdir(full) else os.unlink(full))
     monkeypatch.setattr(shutil, "rmtree", held_open)
     events: list[Any] = []
-    cache_admin(options, "clear_legacy", events.append)
+    clear_answered(options, "clear_legacy", events.append)
     [leftover] = [name for name in os.listdir(caches) if name.startswith("store-v3.clearing-")]
     kept = os.path.getsize(caches / leftover / "records.sqlite")
     result = events[-1]
@@ -312,6 +335,6 @@ def test_what_a_clear_cut_short_leaves_is_shown_and_removed_only_when_asked(
     finally:
         service.shutdown()
     events.clear()
-    cache_admin(options, "clear_legacy", events.append)
+    clear_answered(options, "clear_legacy", events.append)
     assert not (caches / leftover).exists() and events[-1]["bytes"] == kept
     assert "leftover" not in events[-1]["legacy"]

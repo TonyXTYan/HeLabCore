@@ -114,6 +114,10 @@ Cached analysis, Raw pulses and TXY data. **Clear all…** clears all of them ex
 analysis. Folder preferences, HeLab's converted TXY and Presets (**Presets…** lists, renames,
 duplicates and deletes them) have their own rows, and Clear all keeps them. An older HeLab's
 cache, if one is in the cache folder, has a row of its own, where you can ignore it or clear it.
+Clears of cached data, raw pulses, TXY data and converted TXY, and a lower budget, look for the files
+first and [list the runs they can't find](../explanation/cache.md#runs-whose-files-helab-cant-find), so they don't
+run while **File › Work Offline** is on. **Find moved runs…** shows that list with nothing to clear, to
+[point a moved run's cache at its new folder](../explanation/cache.md#when-you-move-a-run-folder).
 
 ### Remove old entries
 
@@ -122,7 +126,7 @@ window opens): cached data, TXY data, HeLab's cached raw pulses, folder records,
 or everything. **Include scan failures (automatic checks will try those folders again)** also
 forgets folders whose scan failed. These choices aren't saved.
 
-TXY data and raw pulses go only once HeLab has found their files in their folders, so what may be the
+Cached data, TXY data and raw pulses go only once HeLab has found their files in their folders, so what may be the
 only copy stays, and so does what is on a drive that isn't connected. This reads the data folders, so it
 doesn't run while **File › Work Offline** is on.
 

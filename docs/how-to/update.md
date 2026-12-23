@@ -96,9 +96,9 @@ uv pip install "helab @ git+{repo_url}@v0.0.13a1" -c {repo_url}/raw/v0.0.13a1/re
 ```
 
 updates the same way, from release to release, with **Update and restart…** and **Quit and update**. HeLab
-knows it was installed this way from what pip and uv record in the venv (the repository, the tag and its
-commit); there is nothing to set. Each update builds a new venv beside the old one (a few minutes, so `uv`
-must be installed): the new release, pinned to the versions in its own `requirements.lock`, and any other
+knows it was installed this way from what pip and uv record in the venv (the repository and the commit, and the
+tag you asked for); there is nothing to set. Each update builds a new venv beside the old one (a few minutes, so `uv`
+must be installed): the new release, installed by the commit HeLab checked, pinned to the versions in its own `requirements.lock`, and any other
 package you installed into the venv, at the version it has (one you installed from a wheel or folder on
 this PC is installed again from that file). HeLab checks that the new venv holds exactly
 the release it found before it swaps it in, keeps the old venv for Restore, and starts again from the

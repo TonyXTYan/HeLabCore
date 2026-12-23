@@ -18,6 +18,7 @@ from typing import Any, Iterator
 
 import pytest
 
+from helab.io_ops.clearing import cache_clear
 from helab.analysis import result_cache
 from helab.analysis.dataset_view import build_view
 from helab.analysis.identity import AnalysisIdentity
@@ -32,6 +33,8 @@ from helab.io_ops.convert import folder_for
 from helab.utils import cache_store, scan_history
 from helab.utils.cache_store import CacheStore, RawEntry, TxyPart, TxyShot
 from helab.utils.folder_cache import Dataset, store_options
+from helab.utils.cache_store import Look
+from clearing_helpers import clear_answered
 
 MTIME = 1_700_000_000_000_000_000
 HELAB = txy_layer.helab_layer("abc123")
@@ -303,7 +306,7 @@ def test_make_rooms_groups_are_unchanged_by_the_shared_rule(tmp_path: Path) -> N
     """``_txy_groups`` through ``layer_group`` gives what its own rule gave (C~1): the rule as it was, inline."""
     x = seed(tmp_path)
     with opened(x) as store, store.transaction(write=False):
-        groups = store._txy_groups(None)
+        groups = store._txy_groups(None, Look())
         expected: dict[str, list[tuple[str, str]]] = {"rebuildable": [], "seen": [], "only": []}
         for key, layer, entries, gone_at in store._conn.execute(
                 "SELECT path, layer, entries, gone_at FROM txy_layers ORDER BY last_used, path, layer").fetchall():
@@ -350,9 +353,17 @@ def test_the_app_asks_on_the_local_lane_and_hears_the_answer_by_owner(monkeypatc
 
 def clear(action: str, **params: Any) -> list[dict[str, Any]]:
     sent: list[dict[str, Any]] = []
-    cache_admin(store_options(), action, sent.append, **params)  # type: ignore[arg-type]
+    if action == "clear_results":
+        cache_admin(store_options(), action, sent.append, **params)  # type: ignore[arg-type]
+    else:  # (It looks for the files first; every run it asks about is ticked.)
+        clear_answered(store_options(), action, sent.append, **params)
     assert sent[-1]["kind"] == "admin_result" and sent[-1]["action"] == action
     return sent
+
+
+def only_listed(calls: list[str]) -> bool:
+    """A Clear looks for the files in their folder: it lists it and reads its ``.helab-root``, no file of a run."""
+    return all(not call.startswith("open ") or call.endswith(".helab-root") for call in calls)
 
 
 def other_folder(tmp_path: Path) -> Path:
@@ -392,7 +403,7 @@ def test_clear_raw_pulses_takes_this_folders_only_and_names_its_only_copies(tmp_
     assert counts(x) == (0, 3, 3) and counts(y) == (2, 0, 1)  # (Its layers and results stay; y untouched.)
     with opened(x) as store, pytest.raises(cache_store.SaveRejected):
         store.save_raw_batch(str(x), [raw_entry(store, 4)], running)  # (Fenced: it can't bring them back.)
-    assert untouched == []
+    assert only_listed(untouched)
 
 
 def test_clear_saved_results_takes_this_folders_only(tmp_path: Path) -> None:
@@ -467,7 +478,7 @@ def test_clear_converted_txy_takes_this_folders_only_never_beside_and_names_only
     finally:
         index.close()
     assert fence_of(root) != before  # (Fenced: a conversion running into this base writes no TXY after it.)
-    assert untouched == []  # (The source folder, where beside TXY are, is never looked at.)
+    assert only_listed(untouched)  # (Of the source folder, where beside TXY are, only its names are read.)
 
 
 def test_a_refused_or_failed_clear_says_so_and_removes_nothing(usb: tuple[Path, list[str]], tmp_path: Path,
@@ -481,14 +492,15 @@ def test_a_refused_or_failed_clear_says_so_and_removes_nothing(usb: tuple[Path, 
     for action, params in (("clear_raw", {"paths": [str(run)]}), ("clear_results", {"paths": [str(run)]}),
                            ("clear_converted_txy", {"path": str(run), "temps": temps})):
         with pytest.raises(VolumeUnverified):
-            cache_admin(store_options(), action, lambda event: None, verified_volumes=[], **params)
+            (cache_admin if action == "clear_results" else cache_clear)(
+                store_options(), action, lambda event: None, verified_volumes=[], **params)
     assert counts(run) == (2, 0, 1) and os.listdir(by_path) == ["d_txy_helab_m19v1_1.txt"]
 
     def failing(self: CacheStore, *args: Any, **kwargs: Any) -> Any:
         raise cache_store.StoreError("Disk cache could not be written: disk I/O error")
     with monkeypatch.context() as patched, pytest.raises(cache_store.StoreError, match="disk I/O error"):
-        patched.setattr(cache_store.CacheStore, "remove_raw", failing)
-        cache_admin(store_options(), "clear_raw", lambda event: None, paths=[str(run)], verified_volumes=[verified])
+        patched.setattr(cache_store.CacheStore, "remove_held", failing)
+        clear_answered(store_options(), "clear_raw", lambda event: None, paths=[str(run)], verified_volumes=[verified])
     assert counts(run) == (2, 0, 1)
     clear("clear_raw", paths=[str(run)], verified_volumes=[verified])  # (Verified: it clears.)
     assert counts(run) == (0, 0, 1)
@@ -509,7 +521,7 @@ def test_the_app_clears_one_folder_on_the_local_lane_with_its_verified_volumes(m
             ("clear_raw", {"paths": ["/data/x"]}), ("clear_results", {"paths": ["/data/x"]}),
             ("clear_converted_txy", {"path": "/data/x"})]
         assert all("verified_volumes" in payload["params"] for payload in sent.values())
-        assert sent["converted"]["params"]["temps"]
+        assert sent["converted"]["temps"]
         with pytest.raises(ValueError):
             cache.clear_folder("/data/x", "everything")
     finally:
