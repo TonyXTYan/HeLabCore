@@ -28,7 +28,7 @@ from helab.utils import file_manager
 from helab.utils.accessible import identify, identify_buttons
 from helab.utils.colours import AMBER
 from helab.utils.number_format import byte_size
-from helab.utils.settings_defaults import (COPY_DESTINATION_SETTING, COPY_RECENT_MINUTES_SETTING,
+from helab.utils.settings_defaults import (COPY_DESTINATION_SETTING, COPY_RECENT_MINUTES_SETTING, DELETABLE_SUFFIX_SETTING,
                                            ZIP_COMPRESSION_SETTING, ZIP_PRESET_SETTING, read_setting, setting)
 from helab.utils.settings_store import app_settings
 from helab.utils.time_format import span
@@ -434,9 +434,46 @@ def details_text(copies: FolderCopies, record: Record) -> str:
         if not record.dates_exact:
             lines.append("That drive keeps files' dates more coarsely, so HeLab reads the copy afresh rather than "
                          "using data cached for the original, and shot times may be up to 2 s off.")
+        if record.original:
+            lines.append(f"The original is marked as deletable: {record.original}")
+        if said := copies.said.get(record.id):
+            lines.append(f"The original wasn't marked. {said}")
         if record.skipped:
             lines.append(f"{record.skipped:,} system files (.DS_Store, Thumbs.db…) stayed behind.")
     return "\n".join(lines)
+
+
+class MarkDialog(QDialog):
+    """Asks for the folder's name before its original is renamed to say it may be deleted."""
+
+    def __init__(self, copies: FolderCopies, record: Record, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.wanted = name_of(record.source)
+        suffix = str(read_setting(app_settings(), DELETABLE_SUFFIX_SETTING))
+        self.setWindowTitle("Mark the original as deletable?")
+        layout = QVBoxLayout(self)
+        places = "\n".join(f"{other.target} (checked {when(other.verified_at)})" for other in copies.copies_of(record))
+        text = QLabel(f"HeLab reads the copy again and compares the original's files with it. Only if all is well, it renames the "
+                      f"original:\n\n{record.source}\nto “{self.wanted}{suffix}”\n\n{record.files:,} files, "
+                      f"{byte_size(record.bytes, 'disk')}. Nothing is deleted: that stays yours to do. Copies:\n{places}")
+        text.setWordWrap(True)
+        text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        layout.addWidget(text)
+        self.typed = identify(QLineEdit(), "mark_original_name", "Folder's name", "Type the folder's name to confirm")
+        form = QFormLayout()
+        form.addRow(f"Type {self.wanted} to confirm", self.typed)
+        layout.addLayout(form)
+        self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        identify_buttons(self.buttons, "mark_original")
+        ok = self.buttons.button(QDialogButtonBox.StandardButton.Ok)
+        assert ok is not None
+        self.ok = ok
+        self.ok.setText("Check, then rename")
+        self.ok.setEnabled(False)
+        self.typed.textChanged.connect(lambda name: self.ok.setEnabled(name == self.wanted))
+        self.buttons.accepted.connect(self.accept)
+        self.buttons.rejected.connect(self.reject)
+        layout.addWidget(self.buttons)
 
 
 class CopiesWindow(QDialog):
@@ -447,6 +484,7 @@ class CopiesWindow(QDialog):
         super().__init__(parent)
         self.copies = copies
         self.ask_discard: Callable[[Record], bool] = self._ask_discard  # (Replaced in tests.)
+        self.ask_mark: Callable[[Record], bool] = self._ask_mark
         self.setWindowTitle("Copies")
         self.setModal(False)
         self.resize(860, 380)
@@ -477,6 +515,8 @@ class CopiesWindow(QDialog):
                                      self._discard)
         self.check_button = button("check", "Check again", "Read the copy's files again and compare them with what was "
                                    "copied", self._recheck)
+        self.mark_button = button("mark", "Mark original…", "Rename the original to say it may be deleted, after "
+                                  "everything is checked again; nothing is deleted", self._mark)
         self.show_button = button("show", SHOW, "Open the copy's folder, or the folder a zip is in", self._show)
         self.forget_button = button("forget", "Remove from list", "Take this line off the list; no folder is touched",
                                     self._forget)
@@ -556,7 +596,26 @@ class CopiesWindow(QDialog):
         for action, made in (("run", self.resume_button), ("discard", self.discard_button),
                              ("recheck", self.check_button), ("forget", self.forget_button)):
             made.setEnabled(record is not None and not self.copies.refusal(record.id, action))
+        marked = record is not None and bool(record.original)
+        self.mark_button.setText("Undo mark" if marked else "Mark original…")
+        why = self.copies.refusal(record.id, "unmark" if marked else "mark") if record is not None else "Nothing selected"
+        self.mark_button.setEnabled(not why)
+        self.mark_button.setToolTip(f"Not now: {why}" if why else "Give the original its own name back" if marked else
+                                    "Rename the original to say it may be deleted, after everything is checked again; "
+                                    "nothing is deleted")
         self.show_button.setEnabled(record is not None and record.step == "placed")
+
+    def _mark(self) -> None:
+        record = self.selected()
+        if record is None:
+            return
+        if record.original:
+            self._said(self.copies.unmark(record.id))
+        elif self.ask_mark(record):
+            self._said(self.copies.mark(record.id))
+
+    def _ask_mark(self, record: Record) -> bool:
+        return MarkDialog(self.copies, record, self).exec() == QDialog.DialogCode.Accepted
 
     def _said(self, why: str) -> None:
         if why:
@@ -600,4 +659,4 @@ class CopiesWindow(QDialog):
         return box.clickedButton() is discard
 
 
-__all__ = ["CopiesWindow", "CopyFolderDialog", "PackFolderDialog", "details_text", "found_text", "recent_text", "state_text"]
+__all__ = ["CopiesWindow", "CopyFolderDialog", "MarkDialog", "PackFolderDialog", "details_text", "found_text", "recent_text", "state_text"]

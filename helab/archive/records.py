@@ -52,6 +52,7 @@ class Record:
     options: dict[str, Any] = field(default_factory=dict)
     packed_bytes: int = 0
     left_out: int = 0
+    original: str = ""  # Where the original is since the user marked it deletable ("": still ``source``).
     error: str = ""  # Why it last stopped.
     version: int = VERSION
     extra: dict[str, Any] = field(default_factory=dict)  # Fields a newer HeLab wrote, kept as they are.

@@ -538,6 +538,13 @@ def pack_folder(cache: FolderCache, path: Path) -> QWidget:
     return PackFolderDialog(FolderCopies(cache, str(path / "app")), str(path))
 
 
+def mark_original(cache: FolderCache, path: Path) -> QWidget:
+    from helab.archive import records
+    from helab.views.CopiesWindow import MarkDialog
+    from helab.views.folder_copies import FolderCopies
+    return MarkDialog(FolderCopies(cache, str(path / "app")), records.new("copy", str(path), str(path / "copy")))
+
+
 def zip_benchmark(cache: FolderCache, path: Path) -> QWidget:
     from helab.views.ZipBenchmark import ZipBenchmarkDialog
     from helab.views.folder_copies import FolderCopies
@@ -644,6 +651,7 @@ DIALOGS: dict[str, tuple[Callable[[FolderCache, Path], QWidget], tuple[str, ...]
     "copy folder": (copy_folder, ("CopyFolderDialog",)),
     "pack folder": (pack_folder, ("PackFolderDialog",)),
     "zip benchmark": (zip_benchmark, ("ZipBenchmarkDialog",)),
+    "mark original": (mark_original, ("MarkDialog",)),
     "copies": (copies_window, ("CopiesWindow",)),
     "update window": (update_window, ()),  # (helab/updates, outside the guarded packages: walked anyway.)
 }

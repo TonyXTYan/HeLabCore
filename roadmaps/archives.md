@@ -14,6 +14,7 @@ number or behaviour estimated, not measured on lab data).
 |---|---|
 | Index with SHA-256, staged and resumable copy, read back from the disk, Live block | built (2026-12-23): [how it works](../.ai/architecture/archives.md) |
 | **Copy to…** for plain folders, Window › Copies | built (2026-12-23) |
+| Mark an original as deletable (rename, never delete) | built (2026-12-23) |
 | **Move to…**, with the cached data following | next |
 | Read a zip as a run folder | built (2026-12-23). Not yet: reusing the original folder's cached data (§6) |
 | **Pack into zip…**, five methods, resumable | built (2026-12-23) |
@@ -28,6 +29,8 @@ number or behaviour estimated, not measured on lab data).
 - An unfinished copy waits for the user's Resume; nothing goes on by itself at a start.
 - A folder holding a link is refused.
 - `archive.recent_change_warning` is `copy_recent_change_minutes`.
+- `archive.copies_before_removal` and `archive.deletable_suffix` are `copies_before_deletable` and `deletable_suffix`. Marking works for
+  any finished copy or zip, checks everything again first, and can be undone. No delete step is built.
 - A zip's index is its last file, not its first, and there is no sidecar file: HeLab's app folder has the index too.
 - Zstandard zips are written and read on every Python, with the `zstandard` package.
 

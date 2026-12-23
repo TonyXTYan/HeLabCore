@@ -94,6 +94,8 @@ FOLDER_INFO_SIZE_SETTING = "folder_info_window_size"
 # Copying run folders (roadmaps/archives.md; helab/views/CopiesWindow.py).
 COPY_DESTINATION_SETTING = "copy_destination"
 COPY_RECENT_MINUTES_SETTING = "copy_recent_change_minutes"
+COPIES_NEEDED_SETTING = "copies_before_deletable"
+DELETABLE_SUFFIX_SETTING = "deletable_suffix"
 ZIP_COMPRESSION_SETTING = "zip_compression"
 ZIP_PRESET_SETTING = "zip_preset"
 ZIP_PRESETS_SETTING = "zip_presets"
@@ -192,6 +194,11 @@ SETTINGS: tuple[Setting, ...] = (
     Setting(COPY_RECENT_MINUTES_SETTING, int, 10,
             "Copy to… and Pack into zip… warn when a file in the folder changed within this many minutes, as something may still be "
             "writing there; 0: never. No control in Settings."),
+    Setting(COPIES_NEEDED_SETTING, int, 1,
+            "How many copies or zips of a whole folder must be read back whole before its original can be marked as "
+            "deletable (Window › Copies); never fewer than 1. No control in Settings."),
+    Setting(DELETABLE_SUFFIX_SETTING, str, " (deletable)",
+            "What marking an original as deletable adds to its folder's name. No control in Settings."),
     Setting(ZIP_COMPRESSION_SETTING, str, "deflate:6",
             "How Pack into zip… compresses, as last chosen there: store, or a method and its level (deflate:1 to 9, "
             "zstd:1 to 19, bzip2:1 to 9, lzma:0 to 9)."),

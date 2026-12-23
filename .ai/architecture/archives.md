@@ -20,7 +20,7 @@ Reference detail for agents. The plan and Tony's decisions: [roadmap](../../road
 | `helab/io_ops/archives.py` | the source calls of `infra` for paths in archives |
 | `helab/io_ops/packing.py` | a record of kind `pack`: `pack`, `verify`, `recheck` |
 | `helab/io_ops/zip_benchmark.py` | the `zip_benchmark` operation: `measure`, `clean` |
-| `helab/io_ops/transfer.py` | the helper's operations: `archive_check` (`check`), `archive_copy` (`run`, `discard`, `recheck`) |
+| `helab/io_ops/transfer.py` | the helper's operations: `archive_check` (`check`), `archive_copy` (`run`, `discard`, `recheck`, `mark`, `unmark`) |
 | `helab/views/folder_copies.py` | `FolderCopies`, one per app (`FolderCache.folder_copies`): records and jobs in memory, the Live block |
 | `helab/views/CopiesWindow.py` | `CopyFolderDialog`, `PackFolderDialog`, `CopiesWindow` |
 | `helab/views/ZipBenchmark.py` | `ZipBenchmark` (one per app, `FolderCopies.benchmark`), `ZipBenchmarkDialog` |
@@ -61,6 +61,19 @@ accepted and recorded (`dates_exact` false: cached data won't match the copy); m
 - **The Live block** (Tony, 2026-12-21: refused, not warned): `FolderCopies.in_use` (Live or a conversion on the folder, inside it or
   above it, in any tab) stops a copy; `copying` stops `live_unavailable` and `convert_unavailable`. Paths compare by text.
 - `placed` lists the destination's parent again in tabs showing it. `events.COPY_DONE` and `COPY_STOPPED` notify.
+
+## Marking an original (`transfer.mark`)
+
+Renames `Record.source` to `<name> (deletable)` (`deletable_suffix`), at the user's typed word. Nothing in HeLab deletes a source folder.
+
+- Checked at that moment, never from the record: the source lists as its manifest says (names, sizes, dates), this copy reads back whole,
+  and `copies_before_deletable` distinct places in all do (records with the same `content_id`, `left_out` 0). The source is listed once more
+  just before the rename.
+- `Record.original` says where the original is now; `unmark` renames it back. A stop between the rename and the record is noted the next
+  time `mark` runs.
+- A refusal is kept in `FolderCopies.said`, not in the record's `error`: the copy itself is fine.
+- **Default 1** is the merged roadmap's (`archive.copies_before_removal`). Tony's words on 2026-12-21 were two verified copies before
+  *deletion*, which HeLab doesn't do.
 
 ## Packing (`packing.pack`)
 

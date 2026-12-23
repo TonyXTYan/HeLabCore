@@ -40,6 +40,21 @@ unplugged drive or a crash leaves an unfinished one:
 For a finished copy, **Check again** reads all its files and compares them with what was copied, which shows if a drive
 has gone bad since. **Remove from list** touches no folder.
 
+## Mark the original as deletable
+
+HeLab never deletes a run. Once a copy or a zip is finished, it can rename the original so that you know it may go:
+
+1. In **Window › Copies**, select the copy and press **Mark original…**.
+2. Type the folder's name to confirm.
+
+HeLab then reads the copy again from its drive and compares the original with what was copied, file by file. Only if everything matches does it rename the
+original, for example to `run_042 (deletable)`. If a file changed, was added or can't be read, the original stays as it is and the window says why.
+**Undo mark** gives the folder its name back. Deleting it is up to you, in Finder or Explorer.
+
+One checked copy is enough unless you ask for more: the setting `copies_before_deletable` is how many must be read back whole at that moment. Copies and
+zips of the whole folder both count, wherever they are, if their drives are connected. A zip that leaves out a kind of file never
+counts.
+
 ## When it isn't offered
 
 A folder can't be copied while Live follows it, or while it is being converted, in any tab. This includes

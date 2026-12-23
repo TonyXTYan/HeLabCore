@@ -671,8 +671,107 @@ def recheck(record: Record, app_dir: str, send: Emit = emit) -> Record:
     return record
 
 
+def marked_name(source: str, suffix: str) -> str:
+    """The name an original gets when the user marks it as deletable."""
+    if not suffix.strip() or any(char in '<>:"/\\|?*' or ord(char) < 32 for char in suffix) or suffix.endswith((".", " ")):
+        raise TransferError(f"The setting for what is added to a deletable folder's name can't be used: {suffix!r}.")
+    return os.path.normpath(source) + suffix
+
+
+def _original_problem(folder: str, manifest: Manifest, beat: Heartbeat) -> str:
+    """How ``folder`` differs from what was copied ("" if it doesn't): every file's name, size and date."""
+    listing = list_run(folder, beat, "mark: original")
+    now = {file.name: (file.size, file.mtime_ns) for file in listing.files}
+    then = {file.name: (file.size, file.mtime_ns) for file in manifest.files}
+    different = sorted(name for name in now.keys() | then.keys() if now.get(name) != then.get(name)
+                       and name != manifests.MANIFEST_NAME)
+    if different:
+        return (f"The original isn't what was copied any more ({len(different):,} files differ, such as {different[0]}). "
+                "Copy it again first.")
+    if gained := sorted({name for name, _ in listing.folders} - set(manifest.folders)):
+        return f"The original has a folder that wasn't copied ({gained[0]}). Copy it again first."
+    return ""
+
+
+def mark(record: Record, app_dir: str, suffix: str, needed: int, send: Emit = emit) -> Record:
+    """Rename the original of a finished copy or zip to say it may be deleted: ``run_042 (deletable)``. Nothing is
+    deleted, and nothing else in it changes.
+
+    Only after, now and not from memory: the original is, file by file, what was copied, and at least ``needed``
+    copies of the whole run (this one first) read back whole."""
+    if record.step != "placed" or record.left_out:
+        raise TransferError("Only a finished copy of the whole folder lets its original be marked.")
+    needed = max(1, needed)
+    target = marked_name(record.source, suffix)
+    manifest = records.load_manifest(app_dir, record.id)
+    beat = Heartbeat(send, "mark: original")
+    _guard(record.source)
+    if not os.path.lexists(record.source) and os.path.isdir(target) and not _original_problem(target, manifest, beat):
+        record = records.save(app_dir, record, original=target, error="")  # (It stopped before this was noted.)
+        _send_state(record, send)
+        return record
+    if problem := _original_problem(record.source, manifest, beat):
+        raise TransferError(problem)
+    if os.path.lexists(target):
+        raise TransferError(f"“{os.path.basename(target)}” already exists beside the original. Rename or remove it first.")
+    good: set[str] = set()
+    others = [other for other in records.load_all(app_dir) if other.id != record.id and other.step == "placed"
+              and other.content_id == record.content_id and not other.left_out]
+    failed: list[str] = []
+    for copy in (record, *others):
+        place = os.path.normcase(os.path.realpath(copy.target))
+        if place in good or place == os.path.normcase(os.path.realpath(record.source)):
+            continue
+        try:
+            checked = recheck(copy, app_dir, send)
+        except (TransferError, OSError, ValueError):
+            checked = None  # (Not there now, or its index is lost: it doesn't count.)
+        if checked is not None and not checked.error:
+            good.add(place)
+        else:
+            failed.append(copy.target)
+            if copy is record:
+                raise TransferError(f"{copy.target} can't be read back whole now, so the original stays as it is.")
+        if len(good) >= needed:
+            break
+    if len(good) < needed:
+        raise TransferError(f"{needed} checked copies are needed and {len(good)} "
+                            f"{'was' if len(good) == 1 else 'were'} found, so the original stays as it is."
+                            + (f" Not readable now: {', '.join(failed)}." if failed else ""))
+    if problem := _original_problem(record.source, manifest, beat):
+        raise TransferError(problem)
+    record = records.load(app_dir, record.id)
+    _rename_original(record.source, target)
+    record = records.save(app_dir, record, original=target)
+    _send_state(record, send)
+    return record
+
+
+def unmark(record: Record, app_dir: str, send: Emit = emit) -> Record:
+    """Give a marked original its own name back."""
+    if not record.original:
+        raise TransferError("This original isn't marked.")
+    _guard(record.original)
+    if os.path.lexists(record.source):
+        raise TransferError(f"“{os.path.basename(record.source)}” exists again, so the original can't have its name back.")
+    _rename_original(record.original, record.source)
+    record = records.save(app_dir, record, original="")
+    _send_state(record, send)
+    return record
+
+
+def _rename_original(path: str, target: str) -> None:
+    if os.path.lexists(target):
+        raise TransferError(f"“{os.path.basename(target)}” already exists beside it.")
+    try:
+        os.rename(path, target)
+    except OSError as exc:
+        raise TransferError(f"The original couldn't be renamed: {_reason(exc)}. It is as it was.") from exc
+    _trace("rename", path, "mark: original", to=target)
+
+
 def archive_copy(request: Mapping[str, Any], send: Emit = emit) -> None:
-    """The ``archive_copy`` operation: ``action`` is run, discard or recheck."""
+    """The ``archive_copy`` operation: ``action`` is run, discard, recheck, mark or unmark."""
     action, app_dir = str(request["action"]), str(request["app_dir"])
     record = records.parse_fields(request["record"])
     try:  # The record on disk is ahead of the app's when a helper died before saying so.
@@ -688,6 +787,10 @@ def archive_copy(request: Mapping[str, Any], send: Emit = emit) -> None:
         discard(record, app_dir, send)
     elif action == "recheck":
         recheck(record, app_dir, send)
+    elif action == "mark":
+        mark(record, app_dir, str(request["suffix"]), int(request["needed"]), send)
+    elif action == "unmark":
+        unmark(record, app_dir, send)
     else:
         raise ValueError(f"Unknown action: {action}")
 

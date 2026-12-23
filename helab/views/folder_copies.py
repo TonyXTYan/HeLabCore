@@ -29,6 +29,8 @@ from helab.utils.activity import Progress
 from helab.utils.constants import app_folder
 from helab.utils.folder_cache import OFFLINE_TOOLTIP, FolderCache
 from helab.utils.number_format import byte_size
+from helab.utils.settings_defaults import COPIES_NEEDED_SETTING, DELETABLE_SUFFIX_SETTING, read_setting, setting
+from helab.utils.settings_store import app_settings
 
 if TYPE_CHECKING:
     from helab.utils.io_service import IORequest
@@ -41,6 +43,7 @@ def doing(record: Record, action: str) -> str:
     """What an action is called while it is queued or runs."""
     pack = record.kind == "pack"
     return {"run": "Packing" if pack else "Copying", "recheck": "Checking again",
+            "mark": "Checking before the original is marked", "unmark": "Giving the original its name back",
             "discard": f"Discarding the unfinished {'zip' if pack else 'copy'}"}[action]
 
 
@@ -50,6 +53,14 @@ TIMEOUT = 300.0
 
 def name_of(path: str) -> str:
     return os.path.basename(path.rstrip("/\\")) or path
+
+
+def copies_needed() -> int:
+    """How many checked copies an original needs before it can be marked as deletable (``COPIES_NEEDED_SETTING``)."""
+    try:
+        return max(1, int(read_setting(app_settings(), COPIES_NEEDED_SETTING)))
+    except (TypeError, ValueError):
+        return int(setting(COPIES_NEEDED_SETTING).default)
 
 
 def related(one: str, other: str) -> bool:
@@ -81,6 +92,7 @@ class FolderCopies(QObject):
         self.records: dict[str, Record] = {record.id: record for record in records.load_all(self.app_dir)}
         self.jobs: dict[str, Job] = {}
         self.benchmark: QObject | None = None  # ``ZipBenchmark``, once asked for.
+        self.said: dict[str, str] = {}  # Why a copy's original couldn't be marked, until something else is done.
         self._generations: dict[str, int] = {}
         self.owner = f"copies-{uuid4().hex}"
         self.service.resultReady.connect(self._event)
@@ -120,6 +132,8 @@ class FolderCopies(QObject):
         """Why Live and conversions can't start in ``path`` now: it is being copied or packed ("" if not)."""
         for task, job in self.jobs.items():
             record = self.records[task]
+            if job.action in ("mark", "unmark") and related(record.source, path):
+                return f"{name_of(record.source)} is being marked as deletable: wait"
             if job.action == "run" and related(record.source, path):
                 return (f"{name_of(record.source)} is being {'packed' if record.kind == 'pack' else 'copied'}: wait, or "
                         "cancel it in Window › Copies")
@@ -171,6 +185,19 @@ class FolderCopies(QObject):
             if not record.unfinished:
                 return "Nothing is unfinished"
             return self.in_use(record.source) if action == "run" else OFFLINE_TOOLTIP if self.service.offline else ""
+        if action in ("mark", "unmark"):
+            if self.service.offline:
+                return OFFLINE_TOOLTIP
+            if action == "unmark":
+                return "" if record.original else "The original isn't marked"
+            if record.step != "placed" or record.left_out or record.error:
+                return "Only a finished, whole and undamaged copy lets its original be marked"
+            if record.original:
+                return "The original is marked already"
+            if len(self.copies_of(record)) < copies_needed():
+                return (f"{copies_needed()} checked copies are needed (a setting), and there "
+                        f"{'is' if len(self.copies_of(record)) == 1 else 'are'} {len(self.copies_of(record))}")
+            return self.in_use(record.source)
         if action == "recheck":
             return ("Only a finished copy" if record.step != "placed" else
                     OFFLINE_TOOLTIP if self.service.offline else "")
@@ -184,6 +211,22 @@ class FolderCopies(QObject):
 
     def recheck(self, task: str) -> str:
         return self.refusal(task, "recheck") or self._submit(self.records[task], "recheck")
+
+    def copies_of(self, record: Record) -> list[Record]:
+        """The finished copies and zips of the same whole folder, this one first (each checked again before it counts)."""
+        found = {os.path.normcase(other.target): other for other in reversed(self.ordered())
+                 if other.step == "placed" and other.content_id == record.content_id and not other.left_out
+                 and not other.error}
+        return sorted(found.values(), key=lambda other: other.id != record.id)
+
+    def mark(self, task: str) -> str:
+        """Rename a copy's original to say it may be deleted, once the helper has checked everything again."""
+        return self.refusal(task, "mark") or self._submit(
+            self.records[task], "mark", suffix=str(read_setting(app_settings(), DELETABLE_SUFFIX_SETTING)),
+            needed=copies_needed())
+
+    def unmark(self, task: str) -> str:
+        return self.refusal(task, "unmark") or self._submit(self.records[task], "unmark")
 
     def forget(self, task: str) -> str:
         """Take a finished or discarded copy off the list; the folders aren't touched."""
@@ -226,15 +269,16 @@ class FolderCopies(QObject):
     def _owner(self, task: str) -> str:
         return f"{self.owner}:task:{task}"
 
-    def _submit(self, record: Record, action: str) -> str:
+    def _submit(self, record: Record, action: str, **fields: Any) -> str:
         # A stopped helper's key again, so this one waits for its confirmed exit (``IOService.blocker``); a new key
         # only after one that ended by itself, whose request may still be listed.
         owner = self._owner(record.id)
         if any(request.owner == owner for request in self.service.active):
             self._generations[record.id] = self._generations.get(record.id, 0) + 1
         self.jobs[record.id] = Job(action)
+        self.said.pop(record.id, None)
         if not self.service.submit(owner, self._generations.get(record.id, 0), record.source, "archive_copy",
-                                   {"action": action, "app_dir": self.app_dir, "record": asdict(record)},
+                                   {"action": action, "app_dir": self.app_dir, "record": asdict(record), **fields},
                                    timeout=TIMEOUT):
             self.jobs.pop(record.id, None)
             return "HeLab's work queue is full. Try again in a moment."
@@ -265,6 +309,8 @@ class FolderCopies(QObject):
             record = self.records[task] = records.parse_fields(event["record"])
             if record.step == "placed" and (before is None or before.step != "placed"):
                 self.placed.emit(record.target)
+            if before is not None and before.original != record.original:
+                self.placed.emit(record.original or record.source)
         elif kind in ("done", "error", "cancelled"):
             del self.jobs[task]
             self._ended(task, job, kind, str(event.get("message") or ""))
@@ -278,6 +324,12 @@ class FolderCopies(QObject):
         record = self.records[task]
         if kind == "cancelled" and not job.started and job.action == "run" and record.updated_at == record.created_at:
             del self.records[task]  # (A new copy cancelled while queued: nothing was written anywhere.)
+            return
+        if job.action in ("mark", "unmark"):
+            if kind == "error":
+                self.said[task] = message
+                events.notify(events.COPY_STOPPED, f"{name_of(record.source)}: {message}", title="HeLab: original not marked",
+                              desktop=True, path=record.source)
             return
         if kind == "error" and not record.error:
             # (It died or timed out before it could write why.)
@@ -317,4 +369,4 @@ def copying(cache: FolderCache, path: str) -> str:
     return found.copying(path) if isinstance(found, FolderCopies) else ""
 
 
-__all__ = ["FolderCopies", "Job", "copying", "doing", "folder_copies", "name_of", "related"]
+__all__ = ["FolderCopies", "Job", "copies_needed", "copying", "doing", "folder_copies", "name_of", "related"]
