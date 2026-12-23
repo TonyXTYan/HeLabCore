@@ -132,7 +132,9 @@ All three folders are in `<app folder>/plugins/agent/`.
   before each reply and each second, so taking a folder away stops its job and drops its kept results. A damaged file allows
   nothing.
 - **A run is `<folder ID>/<name>`**, looked up by `helab/headless/browse.py` in the reader, one listed level at a time: a path,
-  `..`, a link, a junction, a mount point or a hidden folder matches nothing, and the root's UUID must be the allowed one. A
+  `..`, a link, a junction, a mount point or a hidden folder matches nothing, and the root's UUID must be the allowed one, with no link, junction or mount between the root and the allowed folder. All of it
+  is looked at again once the run is read, before anything is answered. What is allowed is a place: another folder of the
+  person's own under the same name there is allowed too. A
   name that could mislead (control or direction characters, over 120 long, `#`) is told cleaned, with a hash to ask by.
   A name that isn't a single one (an archive's `C:`) is passed over (`one_name`). A run that is the allowed folder itself goes
   by the person's label for it, not by the folder's name.

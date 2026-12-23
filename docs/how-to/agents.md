@@ -22,7 +22,8 @@ phone can't use it: it never opens a port.
     ```
 
 2. Start HeLab. In Settings › **Plugins**, tick **agent** and press **Save**.
-3. Right-click a folder in the folder list › **Allow agents to read…**. Give it a name: agents see that, never where it is.
+3. Right-click a folder in the folder list › **Allow agents to read…**. Give it a name: agents see that, never where it is. Links aren't
+   followed, in it or on the way to it: allow the folder itself.
    The folder needs a [`.helab-root`](data-root.md) at or above it.
 4. In a terminal, try it. This also prints the command for the next step:
 
