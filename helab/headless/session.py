@@ -444,7 +444,7 @@ class Headless:
                     child.end()
             self._reader = self._compute = None
             if self._home:
-                shutil.rmtree(self._home, ignore_errors=True)
+                _remove(self._home)
                 self._home = ""
             if self._instance is not None:
                 self._instance.unlock()
@@ -536,12 +536,16 @@ class Headless:
 
 def _remove(folder: str) -> None:
     """Remove ``folder``, or what a script put in its place, never what a link leads to."""
-    shutil.rmtree(folder, ignore_errors=True)  # (Refuses a link.)
-    for remove in (os.unlink, os.rmdir):  # (A link; a junction.)
-        try:
-            remove(folder)
-        except OSError:
-            pass
+    for _ in range(20):
+        shutil.rmtree(folder, ignore_errors=True)  # (Refuses a link.)
+        for remove in (os.unlink, os.rmdir):  # (A link; a junction.)
+            try:
+                remove(folder)
+            except OSError:
+                pass
+        if sys.platform != "win32" or not os.path.lexists(folder):
+            return
+        time.sleep(0.1)  # (Windows can keep a file a moment longer than the process that had it open.)
 
 
 def _databases(settings: RunSettings) -> tuple[str, ...]:
