@@ -234,7 +234,8 @@ Landed `ba22460` (the App Updates floor; Q65.1 (b), Q65.3, Q68.1–Q68.12; [plan
   HeLab's cwd on relaunch; no git there). The updater (`plan_pip`, `fetch_pip`, `build_pip_venv`) fetches the tag and
   `main` into its own bare repo `updates/source-<token>.git` (deleted at the end), checks tag on `main` and = the
   checked commit, then `uv venv --relocatable --seed` + `uv pip install -r requirements-<token>.txt -c
-  constraints-<token>.txt` (the tag's `helab @ git+https://github.com/<repo>@<tag>`, the old venv's packages HeLab
+  constraints-<token>.txt` (`helab @ git+https://github.com/<repo>@<commit>`, the commit just checked and never the tag's
+  name, which uv would look up again, so `requested_revision` is the commit too; the old venv's packages HeLab
   doesn't need kept at their versions (`INSPECT`; one from a local `file:` URL keeps that URL, and `missing_local`
   refuses the update when the file is gone), the tag's `requirements.lock` as constraints), verifies the new
   venv's `direct_url.json` names that commit, repo and version and imports HeLab from itself, then the same swap,
@@ -247,7 +248,8 @@ Landed `ba22460` (the App Updates floor; Q65.1 (b), Q65.3, Q68.1–Q68.12; [plan
   `tests/test_updates_updater.py`'s `Lab` (bare remote, `insteadOf`, empty global config, `GIT_ALLOW_PROTOCOL=file`,
   fake uv, fake HeLab); `FAKE_UV_PAUSE` (the fake uv stops in `pip install` until that file is deleted).
   `tests/test_updates_updater_pip.py`'s `PipLab` (the remote's GitHub URL rewritten in the global config; a fake uv
-  that installs the tag into site-packages with a `direct_url.json`; `FAKE_UV_REF` installs another ref).
+  that installs the revision into site-packages with a `direct_url.json`; `FAKE_UV_REF` installs another ref, `FAKE_UV_MOVE`
+  moves a remote tag as the install starts).
 
 ## The manual's site
 

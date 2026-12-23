@@ -248,7 +248,7 @@ repo into its own venv (`helab @ git+https://github.com/TonyXTYan/HeLabCore@v0.0
   a check set to another repo is refused (switching repos is a reinstall by hand).
 - **Same safety as a checkout.** The updater runs from its copy outside the venv; it fetches the tag and `main`
   into its own bare repo, checks the tag is on `main` and is the commit the check found; builds a new venv beside
-  the old one with the tag pinned to its own lock (other packages in the venv that HeLab doesn't need are kept at
+  the old one from that commit (by its hash, not the tag's name), pinned to its own lock (other packages in the venv that HeLab doesn't need are kept at
   their versions, and one installed from a local wheel or folder is installed again from that file, never from an
   index; the update is refused if the file is gone); refuses the swap unless the new venv's `direct_url.json` names that commit and version and it
   imports HeLab from itself; then swaps, relaunches, rolls back if the new version doesn't start, and keeps the
