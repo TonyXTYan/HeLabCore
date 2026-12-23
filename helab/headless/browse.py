@@ -38,17 +38,17 @@ def _mark(name: str) -> str:
 
 def _junction(entry: os.DirEntry[str]) -> bool:
     """A Windows folder junction, which ``is_symlink`` doesn't count (``os.path.isjunction`` is from Python 3.12)."""
-    return sys.platform == "win32" and entry.stat(follow_symlinks=False).st_reparse_tag == stat.IO_REPARSE_TAG_MOUNT_POINT
+    return sys.platform == "win32" and getattr(entry.stat(follow_symlinks=False), "st_reparse_tag", 0) == stat.IO_REPARSE_TAG_MOUNT_POINT
 
 
 def _folders(path: str) -> list[os.DirEntry[str]]:
     """The folders in ``path`` that may be followed: no link, no mounted folder, nothing hidden (a staging folder of a
     move is), in name order."""
-    from helab.io_ops.infra import _scandir
+    from helab.io_ops.infra import _is_dir, _scandir
     try:
         with _scandir(path, "headless: runs") as entries:
             found = [entry for entry in entries if not entry.name.startswith(".") and not entry.is_symlink()
-                     and entry.is_dir(follow_symlinks=False) and not _junction(entry)
+                     and _is_dir(entry) and not _junction(entry)
                      and not os.path.ismount(entry.path)]
     except OSError as error:
         raise HeadlessError("not_found", f"This folder can't be read: {error.strerror or type(error).__name__}") from error
@@ -94,7 +94,7 @@ def runs(within: Mapping[str, str], under: str, page: int) -> dict[str, Any]:
 
 
 def _described(path: str, name: str) -> dict[str, Any]:
-    from helab.io_ops.infra import _scandir
+    from helab.io_ops.infra import _is_dir, _scandir
     from helab.utils import file_kinds
     kinds: dict[str, dict[int, str]] = {}
     folders = 0
@@ -104,7 +104,7 @@ def _described(path: str, name: str) -> dict[str, Any]:
             for file in inside:
                 if matched := file_kinds.match(file.name):
                     kinds.setdefault(matched[0].name, {})[matched[1]] = file.path
-                elif not file.name.startswith(".") and file.is_dir(follow_symlinks=False):
+                elif not file.name.startswith(".") and not file.is_symlink() and _is_dir(file):
                     folders += 1
     except OSError as error:
         item["problem"] = f"can't be read: {error.strerror or type(error).__name__}"
@@ -125,8 +125,10 @@ def deletable(path: str) -> bool:
 
 def _written(path: str) -> str:
     from datetime import datetime
+
+    from helab.io_ops.infra import _stat
     try:
-        return datetime.fromtimestamp(os.stat(path, follow_symlinks=False).st_mtime).astimezone().isoformat(timespec="seconds")
+        return datetime.fromtimestamp(_stat(path, "headless: runs", follow_symlinks=False).st_mtime).astimezone().isoformat(timespec="seconds")
     except (OSError, ValueError, OverflowError):
         return ""
 
