@@ -136,6 +136,7 @@ class Child:
         self.number = 0
         self.refused: list[str] = []
         self.barrier = ""
+        self._group_ended = False
         path = os.path.join(temp, f"config-{secrets.token_hex(4)}.json")
         with open(path, "x", encoding="utf-8") as file:
             json.dump({**config, "temp": temp, "runs": runs}, file)
@@ -175,8 +176,11 @@ class Child:
         self.answers.put(None)
 
     def alive(self) -> bool:
-        """Whether the process runs."""
-        return self.process.poll() is None
+        """Whether the process runs. One that has ended takes what it started with it."""
+        if self.process.poll() is None:
+            return True
+        self._end_group()
+        return False
 
     def request(self, message: Mapping[str, Any], seconds: float, quiet: float, cancel: threading.Event | None,
                 progress: Callable[[Mapping[str, Any]], None] | None = None) -> dict[str, Any]:
@@ -206,26 +210,25 @@ class Child:
             try:
                 answer = self.answers.get(timeout=0.1)
             except queue.Empty:
-                now = time.monotonic()
-                if cancel is not None and cancel.is_set():
-                    raise HeadlessError("cancelled", "The run was cancelled.") from None
-                if now - started > seconds:
-                    raise HeadlessError("timed_out", f"The run was stopped after {seconds:,.0f} s.") from None
-                if now - heard > quiet:
-                    raise HeadlessError("timed_out", f"Nothing was heard for {quiet:,.0f} s, so the run was stopped. Is its "
-                                                     "drive connected?") from None
-                if self.most and self._ram() > self.most:
-                    raise HeadlessError("out_of_memory", f"The run was stopped: it used over {self.share:.0%} of this "
-                                                         "computer's RAM.") from None
-                if self.kind == "compute" and now - measured > 1:
-                    measured = now
-                    if _size(self.temp) > MAX_LEFT_BYTES:
-                        raise HeadlessError("too_large", f"The run was stopped: it wrote over {MAX_LEFT_BYTES // 2 ** 30} GiB."
-                                            ) from None
-                continue
+                answer = {}
+            # (Looked at whatever came: a process that never stops talking has the same limits.)
+            now = time.monotonic()
+            if cancel is not None and cancel.is_set():
+                raise HeadlessError("cancelled", "The run was cancelled.")
+            if now - started > seconds:
+                raise HeadlessError("timed_out", f"The run was stopped after {seconds:,.0f} s.")
             if answer is None:
                 raise HeadlessError("crashed", "The process ended by itself.", {"ended": self.last_words()})
-            heard = time.monotonic()
+            if not answer and now - heard > quiet:
+                raise HeadlessError("timed_out", f"Nothing was heard for {quiet:,.0f} s, so the run was stopped. Is its drive "
+                                                 "connected?")
+            all_of_it = now - measured > 1.0
+            if all_of_it or not answer:
+                self._measure(all_of_it)
+                measured = now if all_of_it else measured
+            if not answer:
+                continue
+            heard = now
             if number is not None and answer.get("id") != number:
                 continue
             if "progress" in answer:
@@ -234,12 +237,24 @@ class Child:
                 continue
             return answer
 
-    def _ram(self) -> int:
+    def _measure(self, all_of_it: bool) -> None:
+        """Stop a process that uses too much RAM or, looked at once a second (``all_of_it``), disk or RAM with whatever
+        it started."""
+        if self.most and self._ram(all_of_it) > self.most:
+            raise HeadlessError("out_of_memory", f"The run was stopped: it used over {self.share:.0%} of this computer's RAM.")
+        if all_of_it and self.kind == "compute" and _size(self.temp) > MAX_LEFT_BYTES:
+            raise HeadlessError("too_large", f"The run was stopped: it wrote over {MAX_LEFT_BYTES // 2 ** 30} GiB.")
+
+    def _ram(self, with_children: bool) -> int:
         import psutil
+        total = 0
         try:
-            return int(psutil.Process(self.process.pid).memory_info().rss)
+            process = psutil.Process(self.process.pid)
+            for one in (process, *(process.children(recursive=True) if with_children else ())):
+                total += int(one.memory_info().rss)
         except psutil.Error:
-            return 0
+            pass
+        return total
 
     def last_words(self) -> str:
         """The end of what it wrote to standard error, for the log."""
@@ -251,17 +266,23 @@ class Child:
         except (OSError, ValueError):
             return ""
 
+    def _end_group(self) -> None:
+        """End whatever is in the process's own group: on Linux a script can start a program past Python's guard, and it
+        outlives the process, even one that has already ended by itself. Once: the number can belong to others later."""
+        if sys.platform == "win32" or self._group_ended:
+            return
+        import signal
+        self._group_ended = True
+        try:
+            os.killpg(self.process.pid, signal.SIGKILL)
+        except OSError:
+            pass  # (Nothing is left.)
+
     def end(self) -> None:
         """End the process (it holds nothing that needs tidying) and wait until it is gone."""
+        self._end_group()
         if self.process.poll() is None:
-            if sys.platform != "win32":
-                import signal
-                try:
-                    os.killpg(self.process.pid, signal.SIGKILL)  # (With whatever it started, where that isn't refused.)
-                except OSError:
-                    self.process.kill()
-            else:
-                self.process.kill()
+            self.process.kill()
         self.process.wait()
         deadline = time.monotonic() + 2.0
         while self.listener.is_alive() and time.monotonic() < deadline:  # (It may wait for room to put a last line.)

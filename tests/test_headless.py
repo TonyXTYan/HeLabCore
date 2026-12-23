@@ -20,8 +20,9 @@ import pytest
 from headless_data import cloud_run, snapshot
 from helab.headless import barrier
 from helab.headless.errors import HeadlessError
-from helab.headless.session import Headless, Limits, RunRequest, remove_left
+from helab.headless.session import Child, Headless, Limits, RunRequest, remove_left
 from helab.headless.settings import read_run_settings
+from helab.io_ops import stores
 from helab.utils.lab_parameters import write_lab_constants
 from helab.utils.settings_defaults import WORK_OFFLINE_SETTING
 from helab.utils.settings_store import app_settings
@@ -166,6 +167,35 @@ def test_settings_that_would_change_the_physics_unseen_stop_the_run(headless: He
     assert caught.value.code == "cache" and "constants" in caught.value.message
 
 
+def test_a_saved_constant_that_cant_be_used_stops_the_run(headless: Headless, tmp_path: Path) -> None:
+    run = cloud_run(tmp_path / "run", shots=1)
+    settings = app_settings()
+    settings.setValue("lab_constants/g", "about ten")
+    settings.sync()
+    with pytest.raises(HeadlessError) as caught:
+        headless.run(RunRequest(str(run), COUNTS))
+    assert caught.value.code == "settings" and "for g in" in caught.value.message
+    settings.remove("lab_constants/g")
+    settings.sync()
+    store = read_run_settings().store
+    with stores._cache_store(store, [str(run)]) as opened:
+        opened.set_constants(str(run), {"fall_distance": 0.85}, 1.0)
+    with sqlite3.connect(Path(store) / "records.sqlite") as database:
+        [(text,)] = database.execute("SELECT record FROM folder_constants").fetchall()
+        database.execute("UPDATE folder_constants SET record = ?", (text.replace("0.85", '"far"'),))
+    with pytest.raises(HeadlessError) as caught:
+        headless.run(RunRequest(str(run), COUNTS))
+    assert caught.value.code == "cache" and "fall_distance" in caught.value.message
+
+
+def test_a_grid_too_large_to_draw_still_gives_its_numbers(headless: Headless, tmp_path: Path) -> None:
+    run = cloud_run(tmp_path / "run", shots=2)
+    outcome = headless.run(RunRequest(str(run), "helab.density_images", "Plot", settings={"bins": 1000}))
+    [grid] = [item for item in outcome.answer["outputs"] if item["kind"] == "grid"]
+    assert outcome.arrays[grid["z"]["array"]].shape == (1000, 1000) and outcome.figures == ()
+    assert any("too many points" in note for note in outcome.answer["notes"])
+
+
 # What stays as it is
 
 
@@ -261,7 +291,27 @@ def test_a_scripts_mistake_names_its_line(headless: Headless, tmp_path: Path) ->
     (folder / "broken.py").write_text("import nothing_like_this\n")
     [problem] = headless.catalogue(str(folder))["errors"]
     assert problem["file"] == "broken.py" and "nothing_like_this" in problem["message"] + problem["details"]
+    # And one of the older kind, which draws in the window only: named, and the others are still listed.
+    (folder / "broken.py").write_text(OLDER)
+    found = headless.catalogue(str(folder))
+    assert [error["file"] for error in found["errors"]] == ["broken.py"] and "window" in found["errors"][0]["message"]
+    assert "mine.test" in {item["analysis"] for item in found["analyses"]}
 
+
+OLDER = '''
+from helab.scripts.base import HelabAnalysisScript
+
+
+class Older(HelabAnalysisScript):
+    def get_metadata(self):
+        return self.create_metadata("Older", "older", "Tests", __file__)
+
+    def get_actions(self):
+        return ["Run"]
+
+    def execute_action(self, action_name, **kwargs):
+        return None
+'''
 
 HOSTILE = '''
     import ctypes, os, socket, sqlite3, subprocess, sys
@@ -488,6 +538,54 @@ def test_a_run_is_cancelled_and_leaves_nothing(tmp_path: Path) -> None:
     assert home.parent == Path(constants.DIR_TEMPS) / "headless" and home.is_dir()
     headless.close()
     assert not home.exists()
+
+
+def test_a_process_that_never_stops_talking_has_the_same_limits(tmp_path: Path) -> None:
+    child = object.__new__(Child)
+    child.kind, child.temp, child.most, child.limits, child.share = "reader", str(tmp_path), 0, Limits(), 0.5
+
+    class Talking:
+        def get(self, timeout: float) -> dict[str, Any]:
+            return {"id": 1, "progress": {"read": 1, "files": 2}}
+    child.answers = Talking()  # type: ignore[assignment]
+    started = time.monotonic()
+    with pytest.raises(HeadlessError) as caught:
+        child._wait(1, 0.2, 60, None)
+    assert caught.value.code == "timed_out" and time.monotonic() - started < 5
+    cancel = threading.Event()
+    cancel.set()
+    with pytest.raises(HeadlessError) as caught:
+        child._wait(1, 60, 60, cancel)
+    assert caught.value.code == "cancelled"
+
+
+@needs_barrier
+@pytest.mark.skipif(sys.platform != "linux", reason="elsewhere the system lets it start nothing")
+@pytest.mark.parametrize("last", ["os._exit(3)", "return {'a': 1}"])
+def test_a_program_a_script_started_past_the_guard_ends_with_it(tmp_path: Path, last: str) -> None:
+    run = cloud_run(tmp_path / "run", shots=1)
+    folder = script(tmp_path / "scripts", f"""
+        import ctypes, os
+        if ctypes.CDLL(None).fork() == 0:
+            ctypes.CDLL(None).execl(b"/bin/sleep", b"sleep", b"{(marker := str(500 + os.getpid()))}", None)
+            os._exit(1)
+        import time
+        time.sleep(1)
+        {last}
+        """)
+
+    def left() -> bool:
+        return any(process.info["cmdline"] == ["sleep", marker] for process in psutil.process_iter(["cmdline"]))
+    with Headless(Limits(seconds=60)) as headless:
+        if "exit" in last:
+            with pytest.raises(HeadlessError):
+                headless.run(mine(run, folder))
+        else:
+            headless.run(mine(run, folder))
+        deadline = time.monotonic() + 5
+        while left() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert not left()
 
 
 def test_folders_left_by_an_ended_process_are_removed(tmp_path: Path) -> None:

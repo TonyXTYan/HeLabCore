@@ -88,7 +88,10 @@ class Analyses:
         """Every analysis with its actions and their settings."""
         found = []
         for metadata in self._all():
-            script = self.instance(metadata)
+            try:
+                script = self.instance(metadata)
+            except HeadlessError:
+                continue  # (Not an analysis of a loaded run: ``errors`` names it.)
             identity = metadata.identity()
             found.append({"analysis": identity.analysis_id, "title": metadata.name, "about": metadata.description,
                           "group": metadata.group, "version": metadata.version, "file_sha256": metadata.file_hash,
@@ -98,8 +101,15 @@ class Analyses:
 
     def errors(self) -> list[dict[str, str]]:
         """What of the script folders didn't load: the file's name, the message and its traceback."""
-        return [{"file": os.path.basename(error.path), "message": error.message, "details": own_lines(error.details)}
-                for error in self.manager.errors()]
+        from helab.scripts.base import DatasetAnalysis
+        found = [{"file": os.path.basename(error.path), "message": error.message, "details": own_lines(error.details)}
+                 for error in self.manager.errors()]
+        for metadata in self._all():
+            script = self.manager.get_script(metadata.script_id)
+            if not (isinstance(script, type) and issubclass(script, DatasetAnalysis) or isinstance(script, DatasetAnalysis)):
+                found.append({"file": metadata.identity().file_name, "message": f"{metadata.name} isn't an analysis of a loaded "
+                              "run (DatasetAnalysis), so it runs only in HeLab's window", "details": ""})
+        return found
 
     def instance(self, metadata: ScriptMetadata) -> DatasetAnalysis:
         """A new instance of a script's class. ``HeadlessError`` for a script that isn't an analysis of a run."""
@@ -305,8 +315,8 @@ def answer_of(script: DatasetAnalysis, metadata: ScriptMetadata, action: str, or
         "action": action,
         "settings": {name: value for name, value in result.parameters.items() if name not in result.unused},
         "settings_changed": [spec.name for spec in specs if result.parameters.get(spec.name) != spec.default],
-        "constants": constants_of(result, record), "notes": list(dict.fromkeys(notes)),
-        "seconds": round(result.finished_at - result.started_at, 3), "outputs": save_outputs(outputs, out)}
+        "constants": constants_of(result, record), "outputs": save_outputs(outputs, out, notes),
+        "notes": list(dict.fromkeys(notes)), "seconds": round(result.finished_at - result.started_at, 3)}
 
 
 def constants_of(result: AnalysisResult, record: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -328,9 +338,10 @@ def constants_of(result: AnalysisResult, record: Mapping[str, Any]) -> list[dict
     return found
 
 
-def save_outputs(outputs: tuple[Output, ...], out: str) -> list[dict[str, Any]]:
-    """Each output described; the numbers of tables and grids in ``columns.npz`` as ``<output>/<column>``, and the
-    figures (a script's own, else drawn from the tables) in ``outputs.json``."""
+def save_outputs(outputs: tuple[Output, ...], out: str, notes: list[str]) -> list[dict[str, Any]]:
+    """Each output described; the numbers of tables and grids in ``columns.npz``, and the figures (a script's own,
+    else drawn from the tables) in ``outputs.json``. One too large to draw is left out and said in ``notes``: its
+    numbers are there."""
     import numpy as np
 
     from helab.analysis.outputs import ResultFigure, ResultGrid, ResultTable, figures_of
@@ -351,7 +362,8 @@ def save_outputs(outputs: tuple[Output, ...], out: str) -> list[dict[str, Any]]:
         elif not isinstance(item, ResultFigure):
             described.append({"kind": "value", "name": item.name, "meaning": item.meaning, "type": item.type,
                               "unit": item.unit, "value": item.value})
-    figures = figures_of(outputs)
+    figures, too_large = figures_of(outputs)
+    notes += [f"No interactive figure of {name}: it has too many points" for name in too_large]
     described += [{"kind": "figure", "name": figure.name, "meaning": figure.meaning, "traces": len(figure.figure["data"])}
                   for figure in figures]
     np.savez(os.path.join(out, COLUMNS_FILE), **arrays)

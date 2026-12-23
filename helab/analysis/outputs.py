@@ -36,6 +36,10 @@ class OutputError(ValueError):
     """An output that breaks its type's rules (unequal columns, an unknown trace…); says which."""
 
 
+class TooLarge(OutputError):
+    """A figure or value longer than HeLab keeps (``MAX_JSON``)."""
+
+
 @dataclass(frozen=True, eq=False)
 class Column:
     """One named column of numbers (or short texts) with its unit.
@@ -236,7 +240,7 @@ def plain_json(value: Any, what: str) -> Any:
         raise OutputError(f"{what} holds {type(item).__name__}, which isn't a plain value")
     plain = convert(value, 0)
     if len(json.dumps(plain)) > MAX_JSON:
-        raise OutputError(f"{what} is over {MAX_JSON:,} characters")
+        raise TooLarge(f"{what} is over {MAX_JSON:,} characters")
     return plain
 
 
@@ -328,11 +332,20 @@ def figure_of(item: ResultTable | ResultGrid) -> ResultFigure | None:
         "yaxis": {"title": {"text": title}, **({"type": "log"} if hint.log_y else {})}}}, item.meaning)
 
 
-def figures_of(outputs: Sequence[Output]) -> tuple[ResultFigure, ...]:
-    """The interactive figures of a result: those it gives itself, else one for each table with a plot hint and
-    each grid."""
+def figures_of(outputs: Sequence[Output]) -> tuple[tuple[ResultFigure, ...], tuple[str, ...]]:
+    """The interactive figures of a result (those it gives itself, else one for each table with a plot hint and
+    each grid), and the names of the outputs too large to draw."""
     own = tuple(item for item in outputs if isinstance(item, ResultFigure))
     if own:
-        return own
-    drawn = (figure_of(item) for item in outputs if isinstance(item, (ResultTable, ResultGrid)))
-    return tuple(figure for figure in drawn if figure is not None)
+        return own, ()
+    drawn: list[ResultFigure] = []
+    too_large: list[str] = []
+    for item in outputs:
+        if isinstance(item, (ResultTable, ResultGrid)):
+            try:
+                figure = figure_of(item)
+            except TooLarge:
+                too_large.append(item.name)
+            else:
+                drawn += [figure] if figure is not None else []
+    return tuple(drawn), tuple(too_large)

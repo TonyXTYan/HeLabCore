@@ -72,7 +72,7 @@ def _above(path: str, stop: str) -> list[str]:
 def read_folder(path: str, settings: RunSettings) -> FolderSettings:
     """``path``'s data root, constants and TXY list. ``HeadlessError`` when something is there and can't be
     read; nothing there is a ``FolderSettings`` that says so in ``notes``."""
-    from helab.analysis.constant_layers import clean_layer
+    from helab.analysis.constant_layers import clean_layer, unusable
     from helab.analysis.dataset_view import root_key
     from helab.io_ops.stores import _cache_store
     from helab.utils import txy_sources
@@ -110,7 +110,11 @@ def read_folder(path: str, settings: RunSettings) -> FolderSettings:
         read = constants[place]
         if read.failed:
             raise HeadlessError("cache", f"The constants set for this folder can't be read: {read.error}")
-        for name, value in clean_layer((read.value or {}).get("values")).items():
+        saved = (read.value or {}).get("values")
+        if wrong := sorted({*unusable(saved), *(read.value or {}).get("lost", ())}):
+            raise HeadlessError("cache", f"The value set for {', '.join(wrong)} in this folder's constants can't be used. Set it "
+                                         "again in HeLab (right-click the folder › Folder constants…).")
+        for name, value in clean_layer(saved).items():
             found.setdefault(name, (value, place))
     if choices.failed:
         raise HeadlessError("cache", f"This folder's TXY choice can't be read: {choices.error}")

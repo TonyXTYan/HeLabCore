@@ -1689,7 +1689,10 @@ class CacheStore:
                     for key, record, set_at in self._conn.execute(
                             f"SELECT path, record, set_at FROM folder_constants "
                             f"WHERE path IN ({','.join('?' * len(chunk))})", chunk):
-                        rows[key] = {"values": _constant_values(json.loads(record)), "set_at": float(set_at)}
+                        saved = json.loads(record)
+                        rows[key] = {"values": _constant_values(saved), "set_at": float(set_at)}
+                        if self.reading and (lost := sorted(set(saved or {}) - set(rows[key]["values"]))):
+                            rows[key]["lost"] = lost  # (Not numbers: a headless run says so, see ``read_folder``.)
         except (sqlite3.Error, StoreError, ValueError) as exc:
             failure: Read[dict[str, Any]] = _error(f"Disk cache could not be read: {exc}")
             return {path: failure for path in keys}

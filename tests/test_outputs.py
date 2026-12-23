@@ -9,6 +9,7 @@ from typing import Any, Callable
 import numpy as np
 import pytest
 
+from helab.analysis.constant_layers import unusable
 from helab.analysis.outputs import (Column, OutputError, PlotHint, ResultFigure, ResultGrid, ResultTable, ResultValue,
                                     checked, digest, figures_of, plain_json)
 from helab.analysis.parameters import ParameterSpec, SettingError
@@ -63,13 +64,17 @@ def test_figures_are_drawn_from_tables_and_grids_unless_a_script_gives_its_own()
                               Column("axis", np.array(["T", "T", "X", "X"]))),
                         plot=PlotHint("x", ("n",), "steps", {"n": "e"}, by="axis", log_y=True))
     grid = ResultGrid("g", Column("x", np.arange(2), "m"), Column("y", np.arange(3)), Column("z", np.ones((3, 2))))
-    first, second = figures_of([curve, grid, table()])
+    (first, second), too_large = figures_of([curve, grid, table()])
+    assert too_large == ()
     assert [(trace["name"], trace["y"], trace["error_y"]["array"]) for trace in first.figure["data"]] == [
         ("T", [0, 2], [1.0, 1.0]), ("X", [4, 6], [1.0, 1.0])]
     assert first.figure["layout"]["yaxis"]["type"] == "log" and second.figure["data"][0]["type"] == "heatmap"
     assert second.figure["layout"]["xaxis"]["title"]["text"] == "x (m)"
     own = ResultFigure("mine", {"data": [{"y": [1]}]})
-    assert figures_of([curve, own]) == (own,)
+    assert figures_of([curve, own]) == ((own,), ())
+    many = ResultGrid("many", Column("x", np.arange(1000)), Column("y", np.arange(1000)), Column("z", np.zeros((1000, 1000))))
+    [only], too_large = figures_of([curve, many])
+    assert only.name == "c" and too_large == ("many",)
 
 
 def test_plain_json_has_no_nan() -> None:
@@ -82,7 +87,12 @@ def test_quickplot_gives_its_series() -> None:
         return [(shot.id, 1.0) for shot in shots]
     [series] = mean().result_outputs("Plot", np.array([[1.0, 2.0], [3.0, 4.0]]))
     assert isinstance(series, ResultTable) and series.column("y").meaning == "Mean T (s)"
-    assert series.column("x").values.tolist() == [1.0, 3.0] and figures_of([series])
+    assert series.column("x").values.tolist() == [1.0, 3.0] and figures_of([series])[0]
+
+
+def test_a_constant_that_cant_be_used_is_named_never_dropped_unseen() -> None:
+    given = {"g": "about ten", "detector_qe": 1.5, "fall_distance": 0.85, "a_newer_one": "x", "release_time": 0, "trap_axial": None}
+    assert unusable(given) == ("detector_qe", "g") and unusable(None) == () and unusable({}) == ()
 
 
 SPECS = (ParameterSpec("n", "N", "int", 5, (1, 10)), ParameterSpec("w", "W", "float", 1.0, (0.0, 2.0)),

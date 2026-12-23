@@ -151,6 +151,21 @@ def clean_layer(values: object, keys: Iterable[str] | None = None) -> dict[str, 
     return cleaned
 
 
+def unusable(values: object, keys: Iterable[str] | None = None) -> tuple[str, ...]:
+    """The known constants of ``values`` that ``clean_layer`` leaves out because their value can't be used (text,
+    nan, a QE above 1): a run that nobody watches must not take the default instead. Not a newer HeLab's names, nor an
+    optional constant's 0, which means it has no value."""
+    if not isinstance(values, Mapping):
+        return () if values is None else ("?",)
+    allowed = set(TABLE if keys is None else keys) & set(TABLE)
+    cleaned = clean_layer(values, keys)
+
+    def unset(key: str, value: object) -> bool:
+        return value is None or TABLE[key].optional and value in (0, "0", "0.0")
+    return tuple(sorted(str(key) for key, value in values.items()
+                        if key in allowed and key not in cleaned and not unset(str(key), value)))
+
+
 def folder_layer(found: Mapping[str, tuple[float, str]]) -> dict[str, float]:
     """The folder layer from inherited values (each key's value and the nearest folder at or above
     that sets it, as paths): their values, except a fall time set further up than the nearest fall

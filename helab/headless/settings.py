@@ -67,7 +67,7 @@ def read_run_settings() -> RunSettings:
     from helab.utils.cache_move import read_record
     from helab.utils.cache_setting import store_v4_enabled
     from helab.utils.cache_store import LAYOUT_VERSION, store_root_for
-    from helab.utils.lab_parameters import read_lab_constants
+    from helab.utils.lab_parameters import read_lab_constants, unusable_lab_constants
     from helab.utils.ram_limits import total_ram
     from helab.utils.settings_defaults import (CACHE_POLICY_SETTING, SETTLE_SECONDS_SETTING, WORK_OFFLINE_SETTING,
                                                read_setting)
@@ -78,6 +78,9 @@ def read_run_settings() -> RunSettings:
     settings.sync()
     if settings.status() != QSettings.Status.NoError:
         raise HeadlessError("settings", "HeLab's settings can't be read, so its constants aren't known.")
+    if wrong := unusable_lab_constants(settings):
+        raise HeadlessError("settings", f"The value saved for {', '.join(wrong)} in Settings › Lab parameters can't be used. Set it "
+                                        "again, or restore its default.")
     if read_setting(settings, WORK_OFFLINE_SETTING, typed=True):
         raise HeadlessError("offline", "HeLab is set to Work Offline, so no data folder is read.")
     if read_record(constants.app_folder()) is not None:
