@@ -346,3 +346,14 @@ def test_activity_lists_a_copy_and_cancels_it(still: App) -> None:
     assert any(line == f"To: {still.drive / 'run_1'}" for line in task.details)
     assert "Window › Copies" in actions.retry_refusal(task.route, "failed")
     assert actions.cancel(task) and not still.copies.jobs
+
+
+def test_a_copy_whose_dates_changed_says_so_apart_from_its_contents(still: App, qtbot: QtBot) -> None:
+    window = CopiesWindow(still.copies)
+    qtbot.addWidget(window)
+    record = replace(records.new("copy", str(still.source), str(still.drive / "run_1")), step="placed", verified_at=1.7e9,
+                     drift="1 file was added since (d9.txt)")
+    still.copies.records[record.id] = record
+    window.refresh()
+    assert "but dates or files changed since" in window.tree.topLevelItem(0).text(4)  # type: ignore[union-attr]
+    assert "contents are what was copied, but 1 file was added since (d9.txt)." in window.details.text()

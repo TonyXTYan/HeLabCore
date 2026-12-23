@@ -216,7 +216,7 @@ def state_text(copies: FolderCopies, record: Record) -> str:
     if record.error:
         return ("Check failed: " if record.step == "placed" else "Stopped: ") + record.error
     if record.step == "placed":
-        return f"Copied; checked {when(record.verified_at)}"
+        return f"Copied; checked {when(record.verified_at)}" + (", but dates or files changed since" if record.drift else "")
     return "Unfinished: Resume or discard it"
 
 
@@ -232,6 +232,8 @@ def details_text(copies: FolderCopies, record: Record) -> str:
         if not record.dates_exact:
             lines.append("That drive keeps files' dates more coarsely, so HeLab reads the copy afresh rather than "
                          "using data cached for the original, and shot times may be up to 2 s off.")
+        if record.drift:
+            lines.append(f"The files' contents are what was copied, but {record.drift}.")
         if record.skipped:
             lines.append(f"{record.skipped:,} system files (.DS_Store, Thumbs.db…) stayed behind.")
     return "\n".join(lines)

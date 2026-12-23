@@ -38,7 +38,8 @@ unplugged drive or a crash leaves an unfinished one:
 - **Discard…** deletes the unfinished copy, and only that.
 
 For a finished copy, **Check again** reads all its files and compares them with what was copied, which shows if a drive
-has gone bad since. **Remove from list** touches no folder.
+has gone bad since. It also says, apart from that, if a file's date changed (a raw file's date is its shot's time) or a file was added: the
+copied contents are whole then, but the folder may load with other shot times or more shots. **Remove from list** touches no folder.
 
 ## When it isn't offered
 
@@ -46,4 +47,5 @@ A folder can't be copied while Live follows it, or while it is being converted, 
 folders inside it and folders that hold it. Live and conversions wait for a copy in the same way.
 
 HeLab can't see another computer writing to the folder. If a file changed in the last 10 minutes it says so, and the
-button becomes **Copy anyway**.
+button becomes **Copy anyway**. A file dated ahead of this computer's clock is never copied, because HeLab can't tell whether it is
+still being written: set the clock that is wrong, or wait until that time has passed.
