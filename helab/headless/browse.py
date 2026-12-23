@@ -101,22 +101,22 @@ def resolve(within: Mapping[str, str], name: str) -> str:
     return path
 
 
-def runs(within: Mapping[str, str], under: str, page: int) -> dict[str, Any]:
+def runs(within: Mapping[str, str], under: str, page: int, suffix: str = DELETABLE) -> dict[str, Any]:
     """``under`` itself and one page of the folders right below it: each one's name, shots by kind of file, when its
     first and last shot were written, and how many folders it holds."""
     top = resolve(within, under)
     entries = _folders(top)
     prefix = "/".join(part for part in under.split("/") if part)
-    found = [_described(entry.path, "/".join(filter(None, (prefix, shown(entry.name)))))
+    found = [_described(entry.path, "/".join(filter(None, (prefix, shown(entry.name)))), suffix)
              for entry in entries[(page - 1) * PAGE:page * PAGE]]
-    described = _described(top, prefix)
+    described = _described(top, prefix, suffix)
     if resolve(within, under) != top:
         raise HeadlessError("not_found", GONE)
     return {"this_folder": described, "runs": found, "page": page, "pages": max(1, -(-len(entries) // PAGE)),
             "folders": len(entries)}
 
 
-def _described(path: str, name: str) -> dict[str, Any]:
+def _described(path: str, name: str, suffix: str) -> dict[str, Any]:
     from helab.io_ops.infra import _is_dir, _scandir
     from helab.utils import file_kinds
     kinds: dict[str, dict[int, str]] = {}
@@ -136,14 +136,14 @@ def _described(path: str, name: str) -> dict[str, Any]:
     if numbers:
         item.update(first_shot=min(numbers), last_shot=max(numbers), first_written=_written(numbers[min(numbers)]),
                     last_written=_written(numbers[max(numbers)]))
-    if deletable(path):
+    if deletable(path, suffix):
         item["deletable"] = True
     return item
 
 
-def deletable(path: str) -> bool:
-    """Whether ``path`` or a folder above it is marked for deletion."""
-    return any(part.endswith(DELETABLE) for part in os.path.normpath(path).split(os.sep))
+def deletable(path: str, suffix: str = DELETABLE) -> bool:
+    """Whether ``path`` or a folder above it is marked for deletion (with today's ``suffix`` or the one HeLab comes with)."""
+    return any(part.endswith((DELETABLE, suffix if suffix.strip() else DELETABLE)) for part in os.path.normpath(path).split(os.sep))
 
 
 def _written(path: str) -> str:

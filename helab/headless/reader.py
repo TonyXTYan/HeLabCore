@@ -143,15 +143,16 @@ def answer(request: Mapping[str, Any], progress: Any) -> dict[str, Any]:
     """What a request asks for."""
     from helab.headless import browse
     within = request.get("within")
+    settings = RunSettings.from_json(request["settings"])
     if "runs" in request:
-        return browse.runs(request["within"], request["runs"], int(request["page"]))
+        return browse.runs(request["within"], request["runs"], int(request["page"]), settings.deletable)
     checking = "check" in request
     asked = path = request["check"] if checking else request["load"]
     if within:
         path = browse.resolve(within, asked)
-        if browse.deletable(path):
+        if browse.deletable(path, settings.deletable):
             raise HeadlessError("not_found", "This folder is marked deletable: use the copy that is kept.")
-    record = load_run(path, request["out"], RunSettings.from_json(request["settings"]),
+    record = load_run(path, request["out"], settings,
                       bool(request.get("links")) and not within, progress,
                       (browse.shown(os.path.basename(path)) if path != within["path"] else within["label"]) if within else "")
     if within and browse.resolve(within, asked) != path:
@@ -176,14 +177,17 @@ def main(argv: list[str]) -> int:
     asked = lines.messages(requests)
     # (Loaded before the first run, not in its time. A checkout's ``build_info`` asks git, which is refused here.)
     from helab.headless import browse as _browse, folder as _folder  # noqa: F401
-    from helab.io_ops import loading as _loading  # noqa: F401
+    from helab.io_ops import archives as _archives, loading as _loading  # noqa: F401
     from helab.utils import constants as _constants  # noqa: F401
     lines.send(answers, {"ready": True, "barrier": held.system, "why": why})
     for request in asked:
         number = request["id"]
         refused.clear()
         try:
-            done = answer(request, lambda step: lines.send(answers, {"id": number, "progress": step}))
+            try:
+                done = answer(request, lambda step: lines.send(answers, {"id": number, "progress": step}))
+            finally:
+                _archives.close_all()  # (A zip kept open couldn't be moved or deleted on Windows until this process ends.)
             lines.send(answers, {"id": number, "done": done, "refused": refused})
         except HeadlessError as error:
             lines.send(answers, {"id": number, "error": error.to_json(), "refused": refused})
