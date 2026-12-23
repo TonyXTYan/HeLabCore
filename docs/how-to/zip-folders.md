@@ -19,7 +19,7 @@ A raw file's modified date is its shot's time. How exact it is inside a zip depe
 
 | The zip has | Dates are | Made by, for example |
 |---|---|---|
-| HeLab's own index, `helab-manifest.json` | exact | HeLab |
+| HeLab's own index, `helab-manifest.json`, at its top or in the run's folder | exact | HeLab |
 | Windows' date field | to 0.0000001 s | 7-Zip on Windows |
 | the Unix date field | to 1 s | the `zip` command on macOS and Linux |
 | only zip's own date | to 2 s, in the time zone of the computer that made it | Python scripts, some Windows tools |
@@ -30,4 +30,8 @@ difference.
 ## If a zip is damaged
 
 Each file in a zip has a checksum. A shot whose file doesn't match it is left out, and HeLab says so; the others load. A zip that was cut
-short, for example by a copy that stopped, can't be opened at all, because the list of its files is at its end.
+short, for example by a copy that stopped, can't be opened at all, because the list of its files is at its end. While a zip is still being
+copied, HeLab says so: try again once the copy has finished.
+
+HeLab never opens anything outside the zip, whatever the names in it say. A file whose name this computer can't use, such as `aux.txt` on Windows,
+isn't shown. If it is a shot's file, HeLab refuses the zip and names it.

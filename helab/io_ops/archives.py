@@ -13,6 +13,7 @@ from __future__ import annotations
 import errno
 import os
 import stat
+import time
 from typing import Any, Iterator, TYPE_CHECKING
 
 from helab.archive.names import is_archive_name, splits
@@ -35,9 +36,22 @@ class _Open:
     def archive(self) -> ZipArchive:
         """Its list of files, read when first needed: a stat of the archive itself doesn't."""
         if self._archive is None:
-            from helab.archive.zip_read import ZipArchive
-            self._archive = ZipArchive(self.path)
+            from helab.archive.zip_read import ArchiveError, ZipArchive
+            try:
+                self._archive = ZipArchive(self.path)
+            except ArchiveError as exc:
+                if not self.settled:
+                    raise ArchiveError(f"It may still be being written: try again in a moment. ({exc.strerror})",
+                                       self.path) from exc
+                raise
         return self._archive
+
+    @property
+    def settled(self) -> bool:
+        """Whether the archive's file is old enough to be whole, as for any source file. A newer one may be read, since each
+        file in it has a checksum, but nothing looks into it unasked."""
+        from helab.io_ops import fingerprints
+        return abs(time.time() - self.info.st_mtime) >= fingerprints.SETTLE_SECONDS
 
     def close(self) -> None:
         if self._archive is not None:
@@ -86,6 +100,16 @@ def close_all() -> None:
     _known.clear()
 
 
+def _hidden(member: str) -> bool:
+    return member.rpartition("/")[2] in HIDDEN
+
+
+def still_written(path: str) -> bool:
+    """Whether ``path`` is, or is in, an archive that may still be being copied or packed."""
+    found = find(path, fresh=True)
+    return found is not None and not found[0].settled
+
+
 def _result(mode: int, size: int, mtime_ns: int) -> os.stat_result:
     seconds = mtime_ns // 1_000_000_000
     exact = {"st_atime": mtime_ns / 1e9, "st_mtime": mtime_ns / 1e9, "st_ctime": mtime_ns / 1e9,
@@ -97,7 +121,7 @@ def _member_stat(found: _Open, member: str) -> os.stat_result:
     if member:
         archive = found.archive
         file = archive.files.get(member)
-        if file is not None and member not in HIDDEN:
+        if file is not None and not _hidden(member):
             return _result(stat.S_IFREG | 0o444, file.size, file.mtime_ns)
         if member not in archive.folders:
             code = errno.ENOTDIR if member.rpartition("/")[0] in archive.files else errno.ENOENT
@@ -158,7 +182,7 @@ class ArchiveListing:
             _member_stat(found, member)  # (Not there: said as for any path.)
             raise NotADirectoryError(errno.ENOTDIR, os.strerror(errno.ENOTDIR), path)
         self._entries = iter([ArchiveEntry(found, member, name, os.path.join(path, name)) for name in names
-                              if member or name not in HIDDEN])
+                              if name not in HIDDEN])
 
     def __iter__(self) -> Iterator[Any]:
         return self
@@ -197,6 +221,7 @@ class SourceFile:
         found = find(path)
         self._member: MemberFile | None = None
         if found is not None and found[1]:
+            _member_stat(*found)  # (What isn't shown isn't read either.)
             self._member = found[0].archive.open(found[1])
         self._stream: Any = open(path, "rb") if self._member is None else self._member
 
