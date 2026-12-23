@@ -1,0 +1,5 @@
+# What the agent server needs besides requirements.lock (the extra "agent" of setup.py):
+#   uv pip install -r requirements.lock -r requirements-agent.lock -e ".[agent]"
+# Refresh the lock with
+#   uv pip compile requirements-agent.txt --universal --python-version 3.11 -c requirements.lock -o requirements-agent.lock
+mcp>=2.4,<3

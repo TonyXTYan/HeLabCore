@@ -96,6 +96,14 @@ The [plugins](../how-to/plugins.md) installed in HeLab's Python environment. Eac
 says which package it comes from, its version, its command and why its last run failed, if it did. All are off until
 you turn them on, and turning one on starts nothing by itself.
 
+Below **agent** is what [AI agents](../how-to/agents.md) may do. Its boxes are saved with **Save**.
+
+- The folders they may read, each with **Stop allowing**, which works at once. You allow one from its menu in the folder
+  list: **Allow agents to read…**.
+- **Agents may write scripts** (on): they save scripts in a folder of their own and run them closed in.
+- **Your script folders that agents may run** (off, each).
+- **Open results folder**, **Open scripts folder** and **Open logs folder**: the pages, scripts and record of calls.
+
 ## Cache
 
 What the disk cache holds, the actions that clear it, and both budgets. See

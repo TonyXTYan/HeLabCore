@@ -260,6 +260,17 @@ different: they run [closed in](#the-compute-process-is-closed-in), whoever wrot
 
 ## Layer 3 · The agent server
 
+**Built** ([how](../.ai/architecture/headless.md#agent-server-helab_agent)), with these changes to what this section proposed:
+
+- Replies are JSON as text, without a declared output schema: clients differ in what they pass to the model when a reply
+  has both a structured part and pictures (Inferred), and all pass text.
+- Agent scripts, pages and the log are in the plugin's own folder: `plugins/agent/scripts/<name>/<number>/<name>.py` (a
+  folder for each version, because HeLab loads script folders whole), `results/` and `logs/`.
+- `list_runs` gives 50 folders a page, not 100, to stay under the reply limit. It has the folder itself too, which may be a run.
+- `read_script("example")` gives an analysis to start from.
+- A list and a check are jobs in the same queue as a run, so they wait behind a long one.
+- Not tried yet: a real Claude Desktop or Codex; both protocol generations are tested with the official SDK's client.
+
 ### Protocol and clients
 
 Checked on 2026-12-23. The current specification is
@@ -292,7 +303,7 @@ nothing.
 | Tool | Input | Output |
 |---|---|---|
 | `list_folders` | none | the allowed folders: `folder` ID, the label the person gave, whether it can be reached |
-| `list_runs` | `folder`, `under`, `page` | run folders below it: name, shots by file kind, first and last shot time. 100 a page |
+| `list_runs` | `folder`, `under`, `page` | run folders below it: name, shots by file kind, first and last shot time. 50 a page |
 | `check_run` | `run` | missing shot numbers, raw shots without TXY, empty, unreadable, partly unreadable and unsettled shots; counts per shot with robust outliers marked. Facts, never "bad" as a verdict |
 | `list_analyses` | `analysis` (optional) | IDs, actions and versions; for one analysis, its settings with type, unit, limits, default and when each applies |
 | `run_analysis` | `run`, `analysis`, `action`, `settings`, `show` | the result, or `{"state": "running", "job": …}` after 45 s. `show`: `numbers` (default), `picture`, `interactive` |
@@ -325,7 +336,7 @@ A finished result:
 }
 ```
 
-The values above are made up to show the shape. Table numbers have 8 significant figures; the SHA-256 covers the full
+The values above are made up to show the shape. Table numbers have at least 8 significant figures; the SHA-256 covers the full
 ones. JSON has no NaN or infinity: they become `null` and are counted.
 
 ### Pictures, interactive plots and custom results

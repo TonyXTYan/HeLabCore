@@ -31,6 +31,7 @@ from typing import Any, BinaryIO, Callable, IO, Mapping, Sequence, TYPE_CHECKING
 import zipfile
 
 from helab.headless import barrier, lines
+from helab.headless.access import AllowedFolder
 from helab.headless.errors import HeadlessError
 from helab.headless.settings import RunSettings, read_run_settings
 
@@ -77,7 +78,7 @@ class RunRequest:
 
     Attributes:
         path: The run's folder.
-        analysis: The analysis's ID.
+        analysis: The analysis's ID; "" with ``folder``, for a folder that holds a single one.
         action: Its action ("" for its only one).
         settings: The settings to change from their defaults, by name.
         picture: Whether to draw the plot as a PNG too.
@@ -85,6 +86,8 @@ class RunRequest:
             its own, and only where the operating system can close that in.
         origin: What the answer calls that folder ("yours", "agent").
         links: Whether shot files that are links are followed.
+        within: With this allowed folder, ``path`` is a name below it (``helab.headless.browse``), looked up in the
+            reader; links are never followed then.
     """
     path: str
     analysis: str
@@ -94,6 +97,7 @@ class RunRequest:
     folder: str = ""
     origin: str = "script folder"
     links: bool = True
+    within: AllowedFolder | None = None
 
 
 @dataclass(frozen=True)
@@ -130,7 +134,8 @@ class Outcome:
 class Child:
     """One of the two processes."""
 
-    def __init__(self, kind: str, config: Mapping[str, Any], temp: str, runs: str, limits: Limits, settings: RunSettings) -> None:
+    def __init__(self, kind: str, config: Mapping[str, Any], temp: str, runs: str, limits: Limits, settings: RunSettings,
+                 cancel: threading.Event | None = None) -> None:
         from helab.utils.ram_limits import RamLimits
         self.kind, self.limits, self.temp = kind, limits, temp
         self.share = limits.ram_share or RamLimits.checked(settings.ram_limits).analysis_stop / 100
@@ -158,7 +163,7 @@ class Child:
         self.listener = threading.Thread(target=self._listen, args=(self.process.stdout,), name=f"Headless{kind}", daemon=True)
         self.listener.start()
         try:
-            ready = self._wait(None, limits.start, limits.start, None)
+            ready = self._wait(None, limits.start, limits.start, cancel)
             if not ready.get("ready"):
                 raise HeadlessError.from_json(ready["error"])
         except BaseException:
@@ -346,14 +351,15 @@ class Headless:
             self._count += 1
             copied, out = os.path.join(self._home, "runs", str(self._count)), os.path.join(self._home, "compute", f"out-{self._count}")
             try:
-                reader = self._reading(settings)
-                reader.request({"load": os.path.abspath(request.path), "out": copied, "settings": settings.to_json(),
-                                "links": request.links}, self.limits.seconds, self.limits.quiet, cancel, progress)
-                compute = self._computing(settings, request.folder)
+                reader = self._reading(settings, cancel)
+                reader.request({"load": request.path if request.within else os.path.abspath(request.path), "out": copied,
+                                "settings": settings.to_json(), "links": request.links, **_within(request.within)},
+                               self.limits.seconds, self.limits.quiet, cancel, progress)
+                compute = self._computing(settings, request.folder, cancel)
                 left = max(1.0, self.limits.seconds - (time.monotonic() - started))
                 answer = compute.request({"run": copied, "out": out, "analysis": request.analysis, "action": request.action,
                                           "settings": dict(request.settings), "picture": request.picture,
-                                          "print": self.limits.printed}, left, left, cancel)
+                                          "print": self.limits.printed, "own": bool(request.folder)}, left, left, cancel)
                 self.refused = [*reader.refused, *compute.refused]
                 if request.folder:
                     compute.end()  # (First, so nothing a script left running changes the files while they are read.)
@@ -374,18 +380,45 @@ class Headless:
                     shutil.rmtree(folder, ignore_errors=True)
                 self._rest()
 
-    def catalogue(self, folder: str = "") -> dict[str, Any]:
+    def runs(self, within: AllowedFolder, under: str = "", page: int = 1, cancel: threading.Event | None = None) -> dict[str, Any]:
+        """One page of the folders right below ``under`` in an allowed folder, with their shots counted by kind of file."""
+        return self._ask_reader({"runs": under, "page": max(1, page), **_within(within)}, cancel)
+
+    def check(self, within: AllowedFolder, run: str, cancel: threading.Event | None = None,
+              progress: Callable[[Mapping[str, Any]], None] | None = None) -> dict[str, Any]:
+        """What is missing or odd in a run: shot numbers, raw shots without TXY, empty, unreadable and far-off ones."""
+        return self._ask_reader({"check": run, **_within(within)}, cancel, progress)
+
+    def _ask_reader(self, message: Mapping[str, Any], cancel: threading.Event | None,
+                    progress: Callable[[Mapping[str, Any]], None] | None = None) -> dict[str, Any]:
+        with self._lock:
+            settings = self._settings()
+            self._open(settings)
+            self._count += 1
+            copied = os.path.join(self._home, "runs", str(self._count))
+            try:
+                return self._reading(settings, cancel).request({**message, "out": copied, "settings": settings.to_json(), "links": False},
+                                                       self.limits.seconds, self.limits.quiet, cancel, progress)
+            finally:
+                shutil.rmtree(copied, ignore_errors=True)
+                self._rest()
+
+    def catalogue(self, folder: str = "", cancel: threading.Event | None = None) -> dict[str, Any]:
         """The analyses and their settings: the bundled ones, and with ``folder`` that script folder's too:
         ``{"analyses": […], "errors": […]}``. Loading a folder runs its files' own code, closed in."""
         with self._lock:
             settings = self._settings()
             self._open(settings)
             try:
-                return self._computing(settings, folder).request({"catalogue": True}, self.limits.start, self.limits.start, None)
+                return self._computing(settings, folder, cancel).request({"catalogue": True}, self.limits.start, self.limits.start, cancel)
             finally:
                 if folder:
                     self._end_compute()
                 self._rest()
+
+    def temporary(self) -> str:
+        """HeLab's temp folder, which this session's own is in."""
+        return self._settings().temps
 
     def close(self) -> None:
         """End both processes and remove their folder."""
@@ -442,7 +475,7 @@ class Headless:
         for name in ("runs", "reader", "compute"):
             os.makedirs(os.path.join(self._home, name), mode=0o700)
 
-    def _reading(self, settings: RunSettings) -> Child:
+    def _reading(self, settings: RunSettings, cancel: threading.Event | None = None) -> Child:
         places = _databases(settings)
         if self._reader is not None and (not self._reader.alive() or self._reads != places):
             self._reader.end()
@@ -450,17 +483,17 @@ class Headless:
         if self._reader is None:
             # (Beside its own folder it writes the copies: the compute process may read those, never change them.)
             self._reader = Child("reader", {"sqlite": list(places)}, os.path.join(self._home, "reader"),
-                                 os.path.join(self._home, "runs"), self.limits, settings)
+                                 os.path.join(self._home, "runs"), self.limits, settings, cancel)
             self._reads = places
         return self._reader
 
-    def _computing(self, settings: RunSettings, folder: str) -> Child:
+    def _computing(self, settings: RunSettings, folder: str, cancel: threading.Event | None = None) -> Child:
         if folder or self._compute is not None and not self._compute.alive():
             self._end_compute()
         if self._compute is None:
             self._compute = Child("compute", {"folders": [os.path.abspath(folder)] if folder else [], "need_barrier": bool(folder)},
                                   os.path.join(self._home, "compute"), os.path.join(self._home, "runs"), self.limits,
-                                  settings)
+                                  settings, cancel)
         return self._compute
 
     def _end_compute(self) -> None:
@@ -540,6 +573,10 @@ def _outcome(answer: dict[str, Any], out: str) -> Outcome:
     except (OSError, ValueError, KeyError, TypeError, MemoryError, RecursionError, zipfile.BadZipFile) as error:
         raise HeadlessError("failed", "The result's numbers couldn't be read.") from error
     return Outcome(answer, found, tuple(drawn), picture)
+
+
+def _within(folder: AllowedFolder | None) -> dict[str, Any]:
+    return {} if folder is None else {"within": {"path": folder.path, "root": folder.root}}
 
 
 def _size(folder: str) -> int:

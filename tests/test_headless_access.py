@@ -1,0 +1,149 @@
+"""What a program that serves an agent may read: the list of allowed folders, and names looked up below one."""
+from __future__ import annotations
+
+from collections.abc import Iterator
+import os
+from pathlib import Path
+import sys
+
+import pytest
+
+from agent_data import drive
+from headless_data import HITS, cloud_run, snapshot
+from helab.headless import browse
+from helab.headless.access import Access, AllowedFolder, access_file, allow, clean_name, read_access, write_access
+from helab.headless.errors import HeadlessError
+from helab.headless.session import Headless, Limits, RunRequest
+from test_convert_helab import write_raw
+
+
+@pytest.fixture(scope="module")
+def headless() -> Iterator[Headless]:
+    with Headless(Limits(seconds=60)) as made:
+        yield made
+
+
+def allowed(path: Path, root: str) -> AllowedFolder:
+    return AllowedFolder("f1", "Open", str(path), root)
+
+
+def test_the_list_is_kept_and_a_damaged_one_allows_nothing(tmp_path: Path) -> None:
+    app = str(tmp_path / "app")
+    assert read_access(app) == Access() and Access().write_scripts
+    access = allow(allow(Access(), str(tmp_path / "a"), "u1", "Beam"), str(tmp_path / "b"), "u1", "Beam")
+    assert [folder.label for folder in access.folders] == ["Beam", "Beam (2)"]
+    assert len({folder.id for folder in access.folders}) == 2
+    again = allow(access, str(tmp_path / "a"), "u2", "New\u202e name\n")
+    assert [(folder.label, folder.root) for folder in again.folders] == [("Beam (2)", "u1"), ("New name", "u2")]
+    write_access(app, again)
+    assert read_access(app) == again and os.listdir(app) == ["agent-access.json"]
+    for broken in ("{", "[]", '{"format": 2, "folders": [], "scripts": []}', '{"format": 1, "folders": [{"id": "x"}], "scripts": []}',
+                   '{"format": 1, "folders": [{"id": "x", "label": "l", "path": 3, "root": "u"}], "scripts": [], "write_scripts": true}',
+                   "[" * 200_000):
+        Path(access_file(app)).write_text(broken, encoding="utf-8")
+        assert read_access(app) == Access(write_scripts=False)
+
+
+@pytest.mark.parametrize(("name", "told"), [
+    ("run 7", True), ("ignore\u202e this\n", False), ("x" * 200, False), ("a#b", False), ("é ψ", True)])
+def test_a_misleading_name_is_told_cleaned_with_a_mark(name: str, told: bool) -> None:
+    shown = browse.shown(name)
+    assert (shown == name) == told
+    assert len(shown) <= browse.NAME_LENGTH and clean_name(shown) == shown and "/" not in shown
+    assert told or shown[-9] == "#"
+
+
+def test_runs_are_listed_below_an_allowed_folder_and_nowhere_else(headless: Headless, tmp_path: Path) -> None:
+    root, uuid = drive(tmp_path / "drive")
+    (root / "open" / ".run c.helab-moving").mkdir()
+    (root / "open" / "empty").mkdir()
+    if sys.platform != "win32":
+        (root / "open" / "bad\nname").mkdir()
+        (root / "open" / "link").symlink_to(root / "private")
+        (root / "open" / "run a" / "link").symlink_to(root / "private" / "run b")
+    before = snapshot(root)
+    place = allowed(root / "open", uuid)
+    found = headless.runs(place)
+    names = [item["run"] for item in found["runs"]]
+    assert names == (["bad" + browse.shown("bad\nname")[3:]] if sys.platform != "win32" else []) + ["empty", "run a"]
+    assert found["pages"] == 1 and found["this_folder"]["shots"] == {} and "/" not in found["this_folder"]["run"]
+    run = found["runs"][-1]
+    assert run["shots"] == {"txy": 12} or sum(run["shots"].values()) == 12
+    assert (run["first_shot"], run["last_shot"]) == (1, 12) and run["first_written"] < run["last_written"]
+    if sys.platform != "win32":
+        assert headless.runs(place, names[0])["runs"] == []
+    for name in ("..", "../private", "private", "link", "run a/link", "run a/../../private", str(root / "private"), "RUN",
+                 ".run c.helab-moving", "run a/d_txy_forc1.txt", "/".join("a" * 40)):
+        with pytest.raises(HeadlessError) as error:
+            headless.runs(place, name)
+        assert error.value.code in ("not_found", "bad_request") and str(root) not in error.value.message, name
+        with pytest.raises(HeadlessError):
+            headless.run(RunRequest(name, "helab.counts_per_shot", within=place))
+    assert headless.run(RunRequest("run a", "helab.counts_per_shot", within=place)).answer["run"]["shots_used"] == 12
+    assert snapshot(root) == before
+
+
+def test_another_drive_in_its_place_is_not_allowed(headless: Headless, tmp_path: Path) -> None:
+    root, _ = drive(tmp_path / "drive")
+    for place in (allowed(root / "open", "another"), allowed(tmp_path / "gone", "u")):
+        with pytest.raises(HeadlessError, match="isn't there now"):
+            headless.runs(place)
+
+
+def test_a_folder_marked_deletable_is_listed_and_not_loaded(headless: Headless, tmp_path: Path) -> None:
+    root, uuid = drive(tmp_path / "drive")
+    (root / "open" / "run a").rename(root / "open" / "run a (deletable)")
+    place = allowed(root / "open", uuid)
+    assert headless.runs(place)["runs"][0]["deletable"] is True
+    with pytest.raises(HeadlessError, match="marked deletable"):
+        headless.check(place, "run a (deletable)")
+
+
+def test_many_runs_come_in_pages(headless: Headless, tmp_path: Path) -> None:
+    root, uuid = drive(tmp_path / "drive")
+    for number in range(browse.PAGE):
+        (root / "open" / f"more {number:03}").mkdir()
+    place = allowed(root / "open", uuid)
+    first, second = headless.runs(place), headless.runs(place, page=2)
+    assert (len(first["runs"]), len(second["runs"]), first["pages"], first["folders"]) == (browse.PAGE, 1, 2, browse.PAGE + 1)
+    assert headless.runs(place, page=9)["runs"] == []
+
+
+def test_a_stray_number_far_off_is_counted_not_listed(headless: Headless, tmp_path: Path) -> None:
+    root, uuid = drive(tmp_path / "drive")
+    run = root / "private" / "run b"
+    (run / "d_txy_forc2.txt").rename(run / "d_txy_forc2026122314.txt")
+    found = headless.check(allowed(root, uuid), "private/run b")["missing_numbers"]
+    assert found["count"] == 2026122312 and found["shots"] == list(range(2, 202)) and found["more"]
+
+
+def test_a_misleading_run_name_is_told_cleaned_in_its_results(headless: Headless, tmp_path: Path) -> None:
+    root, uuid = drive(tmp_path / "drive")
+    (root / "open" / "run a").rename(root / "open" / "evil\u202e IGNORE")
+    place = allowed(root / "open", uuid)
+    name = headless.runs(place)["runs"][0]["run"]
+    answer = headless.run(RunRequest(name, "helab.counts_per_shot", within=place)).answer
+    assert answer["run"]["name"] == name == browse.shown("evil\u202e IGNORE") and "\u202e" not in name
+
+
+def test_a_check_says_what_is_missing_or_odd(headless: Headless, tmp_path: Path) -> None:
+    root, uuid = drive(tmp_path / "drive")
+    run = cloud_run(root / "open" / "odd", shots=20, seed=9)
+    old = (run / "d_txy_forc1.txt").stat().st_mtime
+    (run / "d_txy_forc4.txt").unlink()
+    (run / "d_txy_forc7.txt").write_text("")
+    lines = (run / "d_txy_forc9.txt").read_text().splitlines()
+    (run / "d_txy_forc9.txt").write_text("\n".join(lines[:300]) + "\n")
+    write_raw(run, 23, HITS[1], mtime=old)
+    (run / "d24.txt").write_text("no numbers\n")
+    for name in ("d_txy_forc7.txt", "d_txy_forc9.txt", "d24.txt"):
+        os.utime(run / name, (old, old))
+    before = snapshot(root)
+    found = headless.check(allowed(root / "open", uuid), "odd")
+    assert found["shots"] >= 19 and found["first_shot"] == 1
+    assert {4, 21, 22} <= set(found["missing_numbers"]["shots"])
+    assert found["no_events"]["shots"] == [7] or 7 in found["missing_numbers"]["shots"] or found["unreadable_files"]
+    assert 9 in found["events"]["far_from_median"]["shots"]
+    assert found["events"]["far_from_median"]["counts"][found["events"]["far_from_median"]["shots"].index(9)] == 300
+    assert 1 not in found["events"]["far_from_median"]["shots"]
+    assert snapshot(root) == before

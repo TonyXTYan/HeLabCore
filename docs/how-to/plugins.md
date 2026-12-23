@@ -3,6 +3,8 @@
 A plugin is an installed Python package that adds a command to HeLab. It runs in a process of its own, never in
 HeLab's window. For an analysis you don't need one: [write a script](write-a-script.md).
 
+HeLab comes with one, off until you turn it on: `agent`, which [lets an AI agent analyse runs](agents.md).
+
 !!! warning "A plugin is ordinary Python"
     It runs with your account's permissions, and installing any package can already run code. Install and turn on only
     what you trust. HeLab never installs or turns on a plugin by itself.

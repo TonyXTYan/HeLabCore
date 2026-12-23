@@ -19,9 +19,12 @@ a new plot's first run.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import json
+import math
 import os
+import re
 import sys
 import traceback
 from typing import Any, Callable, Iterator, Mapping, TYPE_CHECKING
@@ -120,9 +123,17 @@ class Analyses:
             raise HeadlessError("bad_request", f"{metadata.name} isn't an analysis of a loaded run.")
         return made
 
-    def find(self, analysis: str, action: str) -> tuple[DatasetAnalysis, ScriptMetadata, str, str]:
+    def find(self, analysis: str, action: str, own: bool = False) -> tuple[DatasetAnalysis, ScriptMetadata, str, str]:
         """The script for an analysis ID, its metadata, the action (its only one when ``action`` is "") and origin."""
-        matches = [metadata for metadata in self._all() if metadata.identity().analysis_id == analysis]
+        matches = [metadata for metadata in self._all() if analysis in ("", metadata.identity().analysis_id)
+                   and (not (own or not analysis) or self.origins.get(metadata.script_id, BUNDLED) != BUNDLED)]
+        if not matches and not analysis:
+            errors = self.errors()
+            raise HeadlessError("failed", "The script gives no analysis" + (f": {_cut(errors[0]['message'])}" if errors else "."),
+                                {"errors": errors})
+        if not analysis and len(matches) > 1:
+            raise HeadlessError("bad_request", "There is more than one analysis here: name one.",
+                                {"analyses": sorted(metadata.identity().analysis_id for metadata in matches)})
         if not matches:
             raise HeadlessError("bad_request", f"There is no analysis {analysis!r}.",
                                 {"analyses": sorted({metadata.identity().analysis_id for metadata in self._all()}),
@@ -139,16 +150,18 @@ class Analyses:
 
 
 def describe_settings(script: DatasetAnalysis, action: str) -> list[dict[str, Any]]:
-    """An action's settings as plain values."""
+    """An action's settings as plain values. A limit or default that is no finite number is None."""
+    def plain(value: Any) -> Any:
+        return None if isinstance(value, float) and not math.isfinite(value) else value
     found = []
     for spec in script.parameters(action):
-        item: dict[str, Any] = {"name": spec.name, "title": spec.title, "type": spec.kind, "default": spec.default}
+        item: dict[str, Any] = {"name": spec.name, "title": spec.title, "type": spec.kind, "default": plain(spec.default)}
         if spec.suffix.strip():
             item["unit"] = spec.suffix.strip()
         if spec.kind == "choice":
             item["choices"] = list(spec.choices)
         elif spec.limits is not None:
-            item["limits"] = list(spec.limits)
+            item["limits"] = [plain(limit) for limit in spec.limits]
         if spec.when is not None:
             item["when"] = {spec.when[0]: spec.when[1]}
         if spec.tip:
@@ -157,18 +170,22 @@ def describe_settings(script: DatasetAnalysis, action: str) -> list[dict[str, An
     return found
 
 
+_FRAME = re.compile(r'([\s|+]*)File "([^"]*)"(.*)')
+_CODE = re.compile(r"[\s|]{4,}\S")
+
+
 def own_lines(text: str) -> str:
     """A traceback with each file by its name alone, HeLab's and Python's own frames left out."""
     kept: list[str] = []
     skipping = False
     for line in text.splitlines():
-        if line.startswith('  File "'):
-            path, _, rest = line[len('  File "'):].partition('"')
+        if matched := _FRAME.match(line):
+            path, rest = matched[2], matched[3]
             folder = os.path.realpath(os.path.dirname(path)) if os.path.isabs(path) else ""
             skipping = any(folder == root or folder.startswith(root + os.sep) for root in _HELAB_AND_PYTHON)
             if not skipping:
-                kept.append(f'  File "{os.path.basename(path)}"{rest}')
-        elif not (skipping and line.startswith("    ")):
+                kept.append(f'{matched[1]}File "{os.path.basename(path)}"{rest}')
+        elif not (skipping and _CODE.match(line)):
             skipping = False
             kept.append(line)
     return "\n".join(kept[-40:])
@@ -192,7 +209,10 @@ def view_from(folder: str) -> tuple[Any, dict[str, Any]]:
     metadata = dict(record["metadata"])
     data = {int(shot): np.load(os.path.join(folder, f"{shot}.npy"), allow_pickle=False) for shot in record["shots"]}
     view = build_view(Dataset(record["name"], str(metadata.get("signature", "")), data, metadata, 0))
-    return replace(view, identity=replace(view.identity, root_key=record["key"])), record
+    # (A key of its own for each folder, for a script that tells folders apart by it. The real one holds the names of the
+    # folders above the run, and no result ID uses it.)
+    key = hashlib.sha256(record["key"].encode()).hexdigest()[:16] if record["key"] else ""
+    return replace(view, identity=replace(view.identity, root_key=key and f"root://{key}")), record
 
 
 @contextlib.contextmanager
@@ -210,7 +230,7 @@ def run(analyses: Analyses, request: Mapping[str, Any]) -> dict[str, Any]:
     from helab.analysis.parameters import SettingError, checked
     from helab.analysis.runner_core import AnalysisQueue
     from helab.utils.ram_limits import RamLimits, analysis_refused
-    script, metadata, action, origin = analyses.find(str(request["analysis"]), str(request.get("action") or ""))
+    script, metadata, action, origin = analyses.find(str(request["analysis"]), str(request.get("action") or ""), bool(request.get("own")))
     given = dict(request.get("settings") or {})
     try:
         values, moved = checked(script.parameters(action), given)

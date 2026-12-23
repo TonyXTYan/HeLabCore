@@ -39,7 +39,7 @@ from helab.utils.scan_history import history_tooltip
 from helab.views.ElidedLabel import ElidedLabel
 from helab.views.explorer_convert import ExplorerConverter
 from helab.views.explorer_live import ARM_AUTO_CONVERT, LiveController, LiveSession, live_brief
-from helab.views import tooltips
+from helab.views import AgentAccess, tooltips
 from helab.views.explorer_text import large_text, large_tooltip, middle, plural, refused_tooltip
 
 # Where a load's data came from, as the cache summary and Folder details name it.
@@ -2466,6 +2466,7 @@ class FolderExplorer(QWidget):
             enabled, tooltip = self.place_root_state(path)
             place.setEnabled(enabled)
             place.setToolTip(tooltip)
+        self._add_agent_action(menu, path)
         menu.setToolTipsVisible(True)
         cancel_action = menu.addAction("Cancel Loading", self.cancel_loading)
         if cancel_action:
@@ -2473,6 +2474,17 @@ class FolderExplorer(QWidget):
         viewport = self.tree.viewport()
         if viewport:
             menu.exec(viewport.mapToGlobal(position))
+
+    def _add_agent_action(self, menu: QMenu, path: str) -> None:
+        """Allow agents to read…, while the agent server (a plugin) is turned on."""
+        if not AgentAccess.turned_on():
+            return
+        root, held = self.model.cache.root_of(path), AgentAccess.allowed_above(path)
+        action = menu.addAction(AgentAccess.ALLOW_ACTION, lambda: root and AgentAccess.ask_to_allow(path, root[1], self))
+        if action:
+            action.setEnabled(root is not None and held is None)
+            action.setToolTip(f"Agents may read this already, as “{held.label}” (Settings › Plugins)" if held else
+                              AgentAccess.ALLOW_TOOLTIP if root else AgentAccess.NEEDS_ROOT)
 
     def place_root_state(self, path: str) -> tuple[bool, str]:
         """Whether Place .helab-root here… is offered for this folder, and its tooltip (memory only)."""

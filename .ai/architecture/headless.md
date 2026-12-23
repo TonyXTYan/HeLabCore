@@ -105,3 +105,36 @@ A plugin is an installed distribution with an entry point in the group `helab.pl
   output, which a plugin may need for a protocol.
 - The updater keeps HeLab's own extras: `INSPECT` names an extra when all its requirements are in the old venv, and `build_venv`
   installs `-e .[<extra>]` with `requirements-<extra>.lock`. A change of that lock alone rebuilds only a venv that has the extra.
+
+## Agent server (`helab_agent/`)
+
+`helab agent serve`: a server on standard streams for AI clients, a plugin from this repository (extra `agent`,
+`requirements-agent.lock`; the main suite passes without it, `tests/test_agent_protocol.py` needs it). Why it is like this:
+[design](../../roadmaps/agent-server.md). For users: `docs/how-to/agents.md`.
+
+| File | What it does |
+|---|---|
+| `plugin.py` | `serve` and `check` (which tries the system's barrier through Qt, past Python's guard) |
+| `server.py` | the ten tools and their words, on the official SDK; the log line of each call; ends when `update.lock` is held or the client closes the stream (`when_input_ends`) |
+| `service.py` | what each tool does, without the protocol: access, then a job |
+| `jobs.py` | one thread, 4 waiting, 20 results or 200 MB kept; a reply waits 45 s, then gives the job's ID |
+| `replies.py` | tables in pages, at least 8 significant figures (`digits`), NaN as null; about 24,000 characters, never over 32,000 (`fitted`) |
+| `scripts.py` | agent scripts, `scripts/<name>/<number>/<name>.py` with `note.json`; never overwritten or deleted |
+| `pages.py`, `log.py` | `results/*.html` (Plotly from the installed package, no network), `logs/agent-<date>.jsonl` |
+| `example.py` | an analysis to start from; given as text by `read_script("example")`, never imported |
+
+All three folders are in `<app folder>/plugins/agent/`.
+
+- **Access** is `agent-access.json` in the app folder (`helab/headless/access.py`): folders with label and data root UUID, ticked
+  script folders, whether agents may write scripts. Only `views/AgentAccess.py` writes it. The service reads it at each call,
+  before each reply and each second, so taking a folder away stops its job and drops its kept results. A damaged file allows
+  nothing.
+- **A run is `<folder ID>/<name>`**, looked up by `helab/headless/browse.py` in the reader, one listed level at a time: a path,
+  `..`, a link, a junction, a mount point or a hidden folder matches nothing, and the root's UUID must be the allowed one. A
+  name that could mislead (control or direction characters, over 120 long, `#`) is told cleaned, with a hash to ask by.
+- **An analysis** is a bundled ID, `scripts-<6 hex>:<ID>` in a ticked folder, or `agent:<name>[@<version>]`.
+- **Nothing outlives its caller**: both child processes end, with all they started, when the stream from the server closes
+  (`lines.messages`), so a killed server leaves no script running. `cancel` also reaches a process that is still starting.
+- **No place in a reply**: `Service.clean` replaces the allowed folders, HeLab's, the temp and the home folder by `…` in every
+  text; a script's `root_key` is a hash; a traceback of a person's script is told without the lines it quotes.
+- Replies are JSON text without a declared output schema: text is what every client passes to its model whole.

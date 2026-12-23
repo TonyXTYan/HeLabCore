@@ -599,6 +599,19 @@ def folder_info_window(cache: FolderCache, path: Path) -> QWidget:
     return window
 
 
+def allow_agents(cache: FolderCache, path: Path) -> QWidget:
+    from helab.views.AgentAccess import AllowDialog
+    return AllowDialog(str(path))
+
+
+def agent_access(cache: FolderCache, path: Path) -> QWidget:
+    """What agents may read, with a folder allowed and a script folder."""
+    from agent_data import allow_only
+    from helab.views.AgentAccess import AgentAccessPanel
+    allow_only(path, "uuid", scripts=(path / "mine",))
+    return AgentAccessPanel([str(path / "scripts")])
+
+
 DIALOGS: dict[str, tuple[Callable[[FolderCache, Path], QWidget], tuple[str, ...]]] = {
     "activity": (activity_window, ("ActivityWindow",)),
     "folder info": (folder_info_window, ("FolderInfoWindow",)),
@@ -616,6 +629,8 @@ DIALOGS: dict[str, tuple[Callable[[FolderCache, Path], QWidget], tuple[str, ...]
     "correlation plot": (correlation_plot, ("CorrelationPlot",)),
     "txy list": (txy_list, ("TxyListDialog", "TxyListEditor")),
     "convert folder": (convert_folder, ("ConvertFolderDialog",)),
+    "allow agents": (allow_agents, ("AllowDialog",)),
+    "agent access": (agent_access, ("AgentAccessPanel",)),
     "update window": (update_window, ()),  # (helab/updates, outside the guarded packages: walked anyway.)
 }
 COVERED.update({name: f"test_dialog[{case}]" for case, (_, names) in DIALOGS.items() for name in names})
