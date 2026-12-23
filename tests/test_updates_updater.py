@@ -306,6 +306,23 @@ def test_a_moved_tag_is_refused(lab: Lab) -> None:
     assert not plan["ok"] and "the tag moved" in " ".join(plan["refusals"])
 
 
+def test_the_checked_commit_is_checked_out_even_if_the_tag_moves_meanwhile(lab: Lab) -> None:
+    """A tag of this checkout moved by something else after the updater's check (``git fetch --tags --force``)."""
+    detach_at_tag(lab)
+    target = lab.publish("0.0.2", tag=True)
+    other = lab.publish("0.0.3")
+    lab.git(lab.checkout, "fetch", "-q", "origin")
+    wrapper = lab.base / "git_moving_the_tag.py"
+    wrapper.write_text("import subprocess, sys\n"
+                       "if 'checkout' in sys.argv[1:]:\n"
+                       f"    subprocess.run(['git', *sys.argv[1:3], 'update-ref', 'refs/tags/v0.0.2', {other!r}], check=True)\n"
+                       "raise SystemExit(subprocess.run(['git', *sys.argv[1:]]).returncode)\n")
+    last = lab.run(tag="v0.0.2", target=target, git=[sys.executable, str(wrapper)])
+    assert last["outcome"] == "updated", why(last)
+    assert lab.git(lab.checkout, "rev-parse", "refs/tags/v0.0.2") == other  # (It moved during the run.)
+    assert lab.head() == target and lab.version() == "0.0.2"
+
+
 def test_a_target_other_than_the_one_checked_is_refused(lab: Lab) -> None:
     detach_at_tag(lab)
     lab.publish("0.0.2", tag=True)
