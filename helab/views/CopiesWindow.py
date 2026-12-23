@@ -299,8 +299,11 @@ class PackFolderDialog(CopyFolderDialog):
             self._edited()  # (Only a store's size is known before, so only its space is checked.)
 
     def _kinds_changed(self) -> None:
-        if self._found is not None:
-            self._show_found(self._found)
+        """What is packed is another set of files: whether it fits, or one is still being written, is looked at again."""
+        found = self._found
+        self._edited()
+        if found is not None:
+            self._facts(found)
 
     def chosen_kinds(self) -> list[str]:
         return [key for key, check in self.kinds.items() if check.isChecked()]
@@ -330,7 +333,7 @@ class PackFolderDialog(CopyFolderDialog):
 
     def _check(self) -> str:
         self._checked_with = self.compression().method
-        return self.copies.check(self.source, self.target(), self._checked_with)
+        return self.copies.check(self.source, self.target(), self._checked_with, self.chosen_kinds())
 
     def _begin(self) -> str:
         why = self.copies.pack(self.source, self.target(), str(self.compression()), self.chosen_kinds())
@@ -362,7 +365,8 @@ def state_text(copies: FolderCopies, record: Record) -> str:
     if record.error:
         return ("Check failed: " if record.step == "placed" else "Stopped: ") + record.error
     if record.step == "placed":
-        return f"{'Packed' if record.kind == 'pack' else 'Copied'}; checked {when(record.verified_at)}"
+        return f"{'Packed' if record.kind == 'pack' else 'Copied'}; checked {when(record.verified_at)}" + (
+            ", but dates or files changed since" if record.drift else "")
     return "Unfinished: Resume or discard it"
 
 
@@ -385,6 +389,8 @@ def details_text(copies: FolderCopies, record: Record) -> str:
         if not record.dates_exact:
             lines.append("That drive keeps files' dates more coarsely, so HeLab reads the copy afresh rather than "
                          "using data cached for the original, and shot times may be up to 2 s off.")
+        if record.drift:
+            lines.append(f"The files' contents are what was copied, but {record.drift}.")
         if record.skipped:
             lines.append(f"{record.skipped:,} system files (.DS_Store, Thumbs.db…) stayed behind.")
     return "\n".join(lines)

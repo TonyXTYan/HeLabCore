@@ -30,7 +30,8 @@ Steps in the record: `started` → `copied` → `verified` → `placed` (or `dis
 
 1. The record is saved before anything else. The source is listed (`list_run`): links, junctions and anything but files and
    folders refuse it; a file changed within the settle time refuses it.
-2. `.<name>.helab-moving` is made with an exclusive `mkdir` beside the target, then the mark `.helab-move-<id>` in it. The mark
+2. `.<name>.helab-moving` appears beside the target with its mark `.helab-move-<id>` already in it: both are made in a folder named as the
+   mark, which only this task uses, then renamed (`_make_staging`; `_drop_making` clears what a stop left). The mark
    is a journal: one JSON line per finished file (name, size, source date, SHA-256, date kept there). A line cut short is
    ignored, so that file is copied again.
 3. Each file: exclusive create, hashed as read, `fstat` before and after (and never read past its listed size: a growing file would
@@ -38,7 +39,8 @@ Steps in the record: `started` → `copied` → `verified` → `placed` (or `dis
 4. All files are read back with `DiskFile` and hashed. A mismatch takes the file's line back, so Resume copies it again. The names
    there are compared with the source's (a drive that ignores capitals would keep one of two).
 5. The source is listed again and must be the same (`Listing.contents`). The index is saved, then `verified`.
-6. Folder dates, then one rename to the target, which must not exist. `placed`, then the mark is removed. A crash between the rename and the
+6. Folder dates, then one rename to the target that refuses a taken name in the same step (`diskio.rename_new`; a plain rename on macOS and
+   Linux replaces an empty folder made there since). `placed`, then the mark is removed. A crash between the rename and the
    record is recognised by the mark inside the target (`owned(target)`).
 
 **Every stop is a kill.** Cancel, quitting, a timeout (300 s without progress) and Work Offline all kill the helper. Nothing relies on
@@ -47,6 +49,10 @@ task's own mark (`owned`: a real folder, never a link), at Resume (`_tidy`, a fi
 
 **Dates.** A raw file's mtime is its shot's time and part of the cache's fingerprints. A drive that changes one by up to 2 s is
 accepted and recorded (`dates_exact` false: cached data won't match the copy); more is refused.
+
+**Check again** (`recheck`): files whose contents differ are the record's `error`. Changed dates and added files are its `drift`, said apart,
+since the copied bytes are whole but the folder would load with other shot times or shots. A copy with drift in its dates isn't
+the run any more: nothing that relies on a copy may go by the contents alone.
 
 **Errors** are `TransferError` in plain words, saved in the record (`error`) and sent as `transfer_state`, then `error`.
 
@@ -72,8 +78,9 @@ What differs:
   it at the first bad file.
 - **The index is the last file**, not the first as the roadmap has it: its hashes are known only then, and next to the zip's
   list both take one read.
-- **`take_name`:** a file's rename replaces one there on macOS and Linux, unlike a folder's, so the zip takes its name by a hard link, or
-  where the disk has none by an empty file made exclusively and then replaced.
+- **`take_name`:** a plain rename would replace a file there on macOS and Linux, so the zip takes its name by `diskio.rename_new`; where a
+  disk can't, by a hard link; where it has none either, by an empty file of its own (exclusive create) that the zip then replaces. That
+  claim is noted in the staging folder first, so a stop in between is recognised (`unclaim`: only an empty file, only with the note).
 - **What opens a zip** (`Method.opens`, shown in the dialog) is only what `tests/test_zip_tools.py` runs on each system.
 - `left_out` above 0 (kinds not packed) is in the record and the index: such a zip isn't a copy of the run, and must never count as one when
   originals are marked.

@@ -22,7 +22,6 @@ import io
 import json
 import os
 import stat
-import sys
 import time
 from typing import Any, BinaryIO
 import zlib
@@ -264,26 +263,61 @@ def verify(path: str, manifest: Manifest, progress: Progress) -> tuple[list[str]
     return bad, uncached
 
 
-def take_name(made: str, target: str) -> None:
-    """Give the file ``made`` the name ``target`` on the same disk, which no file may have: unlike a folder's, a
-    file's rename replaces one there on macOS and Linux."""
-    if sys.platform == "win32":
-        os.rename(made, target)  # (Windows refuses a name that is taken.)
+_CANT = (errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS, errno.EMLINK, errno.EINVAL, errno.EACCES)
+
+
+def _claim(made: str) -> str:
+    """The note, in this task's own folder, that an empty file at the zip's place is HeLab's (``take_name``)."""
+    return os.path.join(os.path.dirname(made), "claimed")
+
+
+def take_name(made: str, target: str, crash: Crash = lambda point: None) -> None:
+    """Give the file ``made`` the name ``target`` on the same disk, which no file may have: a plain rename would replace
+    one there on macOS and Linux."""
+    try:
+        diskio.rename_new(made, target)  # (In one step, where the disk can.)
         return
+    except FileExistsError:
+        raise
+    except OSError as exc:
+        if exc.errno not in _CANT:
+            raise
     try:
         os.link(made, target)  # (Refuses too, and both names are the one file until the next line.)
     except FileExistsError:
         raise
     except OSError as exc:
-        if exc.errno not in (errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS, errno.EMLINK, errno.EINVAL,
-                             errno.EACCES):
+        if exc.errno not in _CANT:
             raise
-        # A disk without hard links (exFAT, many shares): claim the name with an empty file of our own, then
-        # put the zip in its place.
-        os.close(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644))
+        # A disk without either (some shares): claim the name with an empty file of our own, noted first so that a
+        # stop before the next line is recognised (``unclaim``), then put the zip in its place.
+        with open(_claim(made), "w", encoding="ascii"):
+            pass
+        try:
+            os.close(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644))
+        except OSError:
+            os.remove(_claim(made))
+            raise
+        crash("claimed")
         os.replace(made, target)
+        os.remove(_claim(made))
         return
     os.remove(made)
+
+
+def unclaim(record: Record) -> None:
+    """Take back a name that ``take_name`` claimed and never filled: only an empty file, and only with its note."""
+    target = record.target
+    made = os.path.join(transfer.staging_path(target), os.path.basename(target))
+    if not os.path.lexists(_claim(made)):
+        return
+    try:
+        there = os.lstat(target)
+    except FileNotFoundError:
+        there = None
+    if there is not None and stat.S_ISREG(there.st_mode) and not there.st_size and os.path.lexists(made):
+        os.remove(target)
+    os.remove(_claim(made))
 
 
 def _took_name(record: Record, made: str) -> bool:
@@ -304,7 +338,7 @@ def _took_name(record: Record, made: str) -> bool:
 
 def _clear(staging: str, task: str) -> None:
     """Remove the staging folder once the zip has left it."""
-    for name in (transfer.mark_name(task) + ".tmp", transfer.mark_name(task)):
+    for name in ("claimed", transfer.mark_name(task) + ".tmp", transfer.mark_name(task)):
         try:
             os.remove(os.path.join(staging, name))
         except FileNotFoundError:
@@ -335,6 +369,8 @@ def pack(record: Record, app_dir: str, send: Emit, crash: Crash) -> Record:
 
     if record.step == "verified" and transfer.owned(staging, record.id) and _took_name(record, made):
         return placed()
+    if transfer.owned(staging, record.id):
+        unclaim(record)
     if not methods.available(choice.method):
         raise TransferError(f"{choice.label} isn't available in this HeLab. Discard this pack and choose another method.")
     beat = Heartbeat(send, "pack: listing")
@@ -343,14 +379,12 @@ def pack(record: Record, app_dir: str, send: Emit, crash: Crash) -> Record:
     listing = chosen(run, kinds)
     if not listing.files:
         raise TransferError("The folder has no files to pack.")
-    if (busy := transfer.still_written(listing.files, time.time())) is not None:
-        raise TransferError(f"{busy.name} is still being written. Resume once nothing writes to the folder.")
+    if (busy := transfer.still_written(listing.files, now := time.time())) is not None:
+        raise TransferError(transfer._writing(busy, now, "Resume"))
     if problem := transfer.place_problem(source, target):
         raise TransferError(problem)
     if not os.path.lexists(staging):
-        os.mkdir(staging)
-        with open(os.path.join(staging, transfer.mark_name(record.id)), "x", encoding="ascii"):
-            pass
+        transfer._make_staging(staging, record.id, crash)
     elif not transfer.owned(staging, record.id):
         raise TransferError(f"Another unfinished pack is in the way ({staging}). Finish or discard it first.")
     if choice.method == "store":
@@ -415,7 +449,7 @@ def pack(record: Record, app_dir: str, send: Emit, crash: Crash) -> Record:
     step(step="verified", content_id=manifest.content_id, verified_at=time.time(), from_disk=from_disk, dates_exact=True)
     crash("verified")
     try:
-        take_name(made, target)
+        take_name(made, target, crash)
     except FileExistsError:
         raise TransferError(f"“{os.path.basename(target)}” was made there meanwhile. The zip is complete and checked, and "
                             "takes that name once it is free (Resume).") from None
@@ -476,4 +510,4 @@ def gone_from(record: Record) -> bool:
     return record.step == "verified" and _took_name(record, made)
 
 
-__all__ = ["KINDS", "chosen", "gone_from", "pack", "recheck", "take_name", "threads", "verify"]
+__all__ = ["KINDS", "chosen", "gone_from", "pack", "recheck", "take_name", "threads", "unclaim", "verify"]
