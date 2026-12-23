@@ -41,7 +41,7 @@ HANDLERS = ("list_folder", "folder_icons", "scan", "save_scan_history", "save_su
             "verify_known_roots",
             "verify_volumes", "trace_check", "create_root", "reassign_root", "remove_root", "save_marker_copy",
             "saved_list_folder", "newest_root_folder", "convert_folder", "raw_fill", "cache_purge",
-            "cache_clear", "cache_repoint", "archive_check", "archive_copy")
+            "cache_clear", "cache_repoint", "archive_check", "archive_copy", "zip_benchmark")
 
 
 @pytest.fixture(autouse=True)
@@ -110,6 +110,8 @@ LOAD = {"memory": [["d_1.txt", 10, 5]], "base_signature": "base", "signature": "
         "memory_origins": {"1": "helab:h"}}
 
 # The converter's request goes to its handler whole (``io_ops.convert.ConvertRequest``).
+BENCHMARK: dict[str, Any] = {"operation": "zip_benchmark", "path": PATH, "action": "run", "place": OTHER, "id": "0" * 32,
+                             "choices": ["store"], "sample_bytes": 1}
 COPY: dict[str, Any] = {"operation": "archive_copy", "path": PATH, "action": "run", "app_dir": FOLDER, "record": {}}
 CONVERT = {"operation": "convert", "path": PATH, "profile": {"name": "p"}, "temps": FOLDER, "cache": CACHE,
            "destination": "cache", "beside": True, "seen": [["d1.txt", 1, 2]], "workers": 3}
@@ -174,6 +176,7 @@ ROUTES: list[tuple[dict[str, Any], str, tuple[Any, ...], dict[str, Any]]] = [
     ({"operation": "archive_check", "path": PATH, "target": OTHER, "compression": "store", "kinds": ["raw"]},
      "archive_check", (PATH, OTHER), {"compression": "store", "kinds": ["raw"]}),
     (COPY, "archive_copy", (COPY,), {}),
+    (BENCHMARK, "zip_benchmark", (BENCHMARK,), {}),
     # Work Offline's listing and start folder (cache-only browsing): the disk cache only.
     ({"operation": "saved_list", "path": PATH, "cache": CACHE, "verified_volumes": [["/v", "dev"]]},
      "saved_list_folder", (PATH,), {"cache_options": CACHE, "verified_volumes": [["/v", "dev"]]}),

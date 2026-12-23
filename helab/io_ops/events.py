@@ -1385,6 +1385,38 @@ class TransferStateEvent(TypedDict):
     record: dict[str, Any]
 
 
+class ZipBenchmarkSampleEvent(TypedDict):
+    """What compressions are measured on: the sample and the run it stands for, how fast the run's drive gave it
+    (bytes a second), and the cores that compress."""
+    kind: Literal["zip_benchmark_sample"]
+    files: int
+    bytes: int
+    run_files: int
+    run_bytes: int
+    source_speed: float
+    cores: int
+
+
+class ZipBenchmarkStartedEvent(TypedDict):
+    """The compression measured now."""
+    kind: Literal["zip_benchmark_started"]
+    compression: str
+
+
+class ZipBenchmarkResultEvent(TypedDict):
+    """One compression's numbers (``helab.archive.presets.Measured``'s fields)."""
+    kind: Literal["zip_benchmark_result"]
+    measured: dict[str, Any]
+
+
+class ZipBenchmarkCleanedEvent(TypedDict):
+    """The test zips' folder on that drive, and whether it is gone."""
+    kind: Literal["zip_benchmark_cleaned"]
+    place: str
+    id: str
+    gone: bool
+
+
 HelperEvent = Union[
     DoneEvent, ErrorEvent, PausedEvent, ResumedEvent, HeartbeatEvent, DrivesEvent, ResolvedEvent,
     CacheWarningEvent, CacheSkippedEvent,
@@ -1407,6 +1439,7 @@ HelperEvent = Union[
     ConvertPrefsEvent, ConvertPlanEvent, ShotConvertedEvent, ShotWaitingEvent, ShotUnconvertibleEvent, ShotKeptEvent,
     ConvertProgressEvent, ConvertSummaryEvent, PartialRemovedEvent, RawOverwrittenEvent, RawFillDoneEvent,
     BesideRefusedEvent, TransferCheckedEvent, TransferProgressEvent, TransferStateEvent,
+    ZipBenchmarkSampleEvent, ZipBenchmarkStartedEvent, ZipBenchmarkResultEvent, ZipBenchmarkCleanedEvent,
 ]
 
 # Every kind a helper sends.
@@ -1429,4 +1462,5 @@ KINDS = frozenset({
     "convert_prefs", "convert_plan", "shot_converted", "shot_waiting", "shot_unconvertible", "shot_kept",
     "convert_progress", "convert_summary", "partial_removed", "beside_refused",
     "raw_overwritten", "raw_fill_done", "transfer_checked", "transfer_progress", "transfer_state",
+    "zip_benchmark_sample", "zip_benchmark_started", "zip_benchmark_result", "zip_benchmark_cleaned",
 })

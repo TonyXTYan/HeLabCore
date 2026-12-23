@@ -14,13 +14,16 @@ Reference detail for agents. The plan and Tony's decisions: [roadmap](../../road
 | `helab/archive/records.py` | one JSON record per task in `<app folder>/archive/<id>.json`, its index in `<id>.manifest.json`; written atomically by the helper; fields a newer HeLab added are kept |
 | `helab/archive/names.py` | which paths are in an archive, by their text alone (the app may ask) |
 | `helab/archive/methods.py` | the compression methods, their levels, what opens each; `compress`, `Stream` |
+| `helab/archive/presets.py` | `CANDIDATES`, `Measured`, `pick` (the three presets), `Presets` (the `zip_presets` setting) |
 | `helab/archive/zip_write.py` | the zip format, written so that it can be resumed: `Entry`, `header`, `finish` |
 | `helab/archive/zip_read.py` | `ZipArchive`: a zip's files, folders, dates and bytes; `ArchiveError` (an `OSError`) |
 | `helab/io_ops/archives.py` | the source calls of `infra` for paths in archives |
 | `helab/io_ops/packing.py` | a record of kind `pack`: `pack`, `verify`, `recheck` |
+| `helab/io_ops/zip_benchmark.py` | the `zip_benchmark` operation: `measure`, `clean` |
 | `helab/io_ops/transfer.py` | the helper's operations: `archive_check` (`check`), `archive_copy` (`run`, `discard`, `recheck`) |
 | `helab/views/folder_copies.py` | `FolderCopies`, one per app (`FolderCache.folder_copies`): records and jobs in memory, the Live block |
 | `helab/views/CopiesWindow.py` | `CopyFolderDialog`, `PackFolderDialog`, `CopiesWindow` |
+| `helab/views/ZipBenchmark.py` | `ZipBenchmark` (one per app, `FolderCopies.benchmark`), `ZipBenchmarkDialog` |
 
 `helab/archive` is standard library only (but `zstandard`, for Zstandard zips) and touches no source folder but through `DiskFile` (whose caller guards the path).
 
@@ -86,6 +89,16 @@ What differs:
 - **What opens a zip** (`Method.opens`, shown in the dialog) is only what `tests/test_zip_tools.py` runs on each system.
 - `left_out` above 0 (kinds not packed) is in the record and the index: such a zip isn't a copy of the run, and must never count as one when
   originals are marked.
+
+## Comparing settings (`zip_benchmark.measure`)
+
+- **Sample:** files evenly spaced through the listing (each kind in shot order), so kinds count as in the run; at most 16 MB of one file; held in
+  memory. Its reading time gives the run's drive speed. Packed in `mixed` order, so that any first part of it holds every kind.
+- **Pack time** is the wall clock's from the first file to the end of `fsync`, on `packing.threads()` cores; **read time** is one core through `ZipArchive`
+  on a `DiskFile`, the better of two. A slow method stops after 8 s with fewer files.
+- **Test zips:** `<place>/.helab-bench-<id>/sample.zip`, one at a time, marked. The helper deletes the folder at its end, failed or not, and says whether it is gone. A killed one can't, so the place
+  and id are in the `zip_benchmark_scratch` setting (a list) from before it starts until a `clean` says the folder is gone, which it never does while the drive is away.
+- It runs in the transfer lane, so never beside a copy or a pack; a pause waits between methods, never inside a timed part.
 
 ## Reading a zip as a folder
 

@@ -178,7 +178,7 @@ class ActivitySources:
                     actions.add("cancel")
         elif group == "loads" and found and not request.completed:
             actions.add("cancel")
-        elif request.operation == "archive_copy":
+        elif request.operation in ("archive_copy", "zip_benchmark"):
             actions.add("cancel")
         progress: Optional[Progress] = None
         elapsed = left = stalled = None
@@ -648,6 +648,9 @@ class ActivityActions:
         if request.operation == "archive_copy":
             copies = self.sources.copies()
             return copies is not None and copies.cancel(copies.task_of(request.owner))
+        if request.operation == "zip_benchmark":  # (Its window, or the next one, deletes the test zips.)
+            cache.service.cancel(request.owner)
+            return True
         asked = False
         for name in self.sources.subscribers(request):
             found = self.sources.owner(name)

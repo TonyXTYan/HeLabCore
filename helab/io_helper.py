@@ -32,6 +32,7 @@ from helab.io_ops.raw_fill import raw_fill
 from helab.io_ops.save_held import save_held
 from helab.io_ops.scanning import save_scan_history, save_subtrees, scan
 from helab.io_ops.trace_check import trace_check
+from helab.io_ops.zip_benchmark import zip_benchmark
 from helab.io_ops.transfer import archive_copy, check as archive_check
 from helab.utils import crash_file
 
@@ -47,7 +48,7 @@ CACHE_ONLY = ("cached", "saved_list", "invalidate", "subtree_save", "scan_histor
 # ``_guard`` checks first under tests; the others name a folder only as a cache key.
 SOURCE_OPERATIONS = frozenset({"list", "icons", "scan", "details", "load", "root_create", "root_reassign",
                                "root_remove", "marker_save", "convert", "raw_fill",
-                               "archive_check", "archive_copy"})
+                               "archive_check", "archive_copy", "zip_benchmark"})
 
 
 # Work Offline (cache-only browsing): requests whose cache options say ``offline`` never run these;
@@ -142,6 +143,8 @@ def main() -> None:
                           kinds=request.get("kinds"))
         elif operation == "archive_copy":  # (Copy a run folder, checked file by file.)
             archive_copy(request)
+        elif operation == "zip_benchmark":  # (How each compression does on a run and a drive.)
+            zip_benchmark(request)
         elif operation == "cached":
             read_cached(request["path"], request["output"], cache_options=request.get("cache"),
                         limits=request.get("limits"), allow_large=bool(request.get("allow_large")),

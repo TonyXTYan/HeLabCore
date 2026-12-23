@@ -53,7 +53,7 @@ SAVE_OPERATIONS = frozenset({"result_save", "scan_history", "subtree_save", "mar
                              "root_reassign", "root_remove"})
 UPKEEP_OPERATIONS = frozenset({"raw_fill", "cache_admin", "cache_purge", "cache_clear", "cache_repoint", "cache_move", "invalidate", "volumes_verify",
                                "roots_verify", "trace_check"})
-COPY_OPERATIONS = frozenset({"archive_check", "archive_copy"})
+COPY_OPERATIONS = frozenset({"archive_check", "archive_copy", "zip_benchmark"})
 ANALYSIS_OPERATIONS = frozenset({"result_find"})
 # ``cache_admin`` actions that write what the user keeps (flags, constants, presets, choices, last uses):
 # a save, not upkeep.
