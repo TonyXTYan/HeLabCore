@@ -50,7 +50,7 @@ if sys.argv[1] == "venv":
     raise SystemExit(0)
 # pip install --python <venv python> -r <lock> -e <checkout>: the checkout and a stub PyQt6 on its path.
 python = Path(sys.argv[sys.argv.index("--python") + 1])
-checkout = sys.argv[sys.argv.index("-e") + 1]
+checkout = sys.argv[sys.argv.index("-e") + 1].partition("[")[0]
 root = python.parent.parent
 site = next(root.rglob("site-packages"))
 (site / "helab-checkout.pth").write_text(checkout + "\n" + os.environ["FAKE_UV_STUBS"] + "\n")
@@ -353,6 +353,55 @@ def test_a_commit_not_on_the_branch_is_refused(lab: Lab) -> None:
     lab.publish("0.0.2")
     refusals = " ".join(lab.dry_run(mode="branch", branch="main", target="e" * 40)["refusals"])
     assert "isn't on TonyXTYan/HeLabCore's main" in refusals
+
+
+# -- Extras (a plugin installed with HeLab) --------------------------------------------------------------
+
+SETUP = 'setup(extras_require={"agent": ["mcp>=2"], "gone-later": ["other"]})\n'
+
+
+def with_extra(lab: Lab, *packages: str) -> None:
+    """The old venv's metadata: HeLab with the extras ``agent`` (needs ``mcp``) and ``gone-later``, and ``packages``."""
+    site = next(lab.venv.rglob("site-packages"))
+    for name, text in (("helab", "Provides-Extra: agent\nProvides-Extra: gone-later\nRequires-Dist: numpy\n"
+                        "Requires-Dist: mcp>=2; extra == \"agent\"\nRequires-Dist: other; extra == \"gone-later\"\n"),
+                       *((package, "") for package in packages)):
+        folder = site / f"{name}-1.0.dist-info"
+        folder.mkdir()
+        (folder / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {name}\nVersion: 1.0\n{text}")
+
+
+def installed_with(lab: Lab) -> list[str]:
+    [call] = [call for call in lab.uv_calls() if call[0] == "pip"]
+    return [Path(part).name for part in call[call.index("-r"):]]
+
+
+def test_an_update_that_rebuilds_the_venv_keeps_an_installed_extra(lab: Lab) -> None:
+    with_extra(lab, "mcp", "other")
+    target = lab.publish("0.0.2", lock="b", files={"setup.py": SETUP.replace(', "gone-later": ["other"]', ""),
+                                                   "requirements-agent.lock": "mcp==2.4.1\n"})
+    last = lab.run(mode="branch", branch="main", target=target)
+    assert last["outcome"] == "updated", why(last)
+    # (``gone-later``: the new version has no such extra.)
+    assert installed_with(lab) == ["-r", "requirements.lock", "-r", "requirements-agent.lock", "-e", "checkout[agent]"]
+    assert "Keeping HeLab's extras: agent" in last["_log"]
+
+
+def test_an_extra_whose_packages_arent_there_isnt_added(lab: Lab) -> None:
+    with_extra(lab, "other")
+    target = lab.publish("0.0.2", lock="b", files={"setup.py": SETUP})
+    last = lab.run(mode="branch", branch="main", target=target)
+    assert last["outcome"] == "updated", why(last)
+    assert installed_with(lab) == ["-r", "requirements.lock", "-e", "checkout[gone-later]"]
+
+
+def test_an_extras_own_lock_rebuilds_only_a_venv_that_has_it(lab: Lab) -> None:
+    lab.publish("0.0.2", files={"setup.py": SETUP, "requirements-agent.lock": "mcp==2.4.1\n"})
+    lab.git(lab.checkout, "pull", "-q", "--ff-only", "origin", "main")
+    target = lab.publish("0.0.3", files={"requirements-agent.lock": "mcp==2.4.2\n"})
+    assert not lab.dry_run(mode="branch", branch="main", target=target)["rebuild"]
+    with_extra(lab, "mcp")
+    assert lab.dry_run(mode="branch", branch="main", target=target)["rebuild"]
 
 
 # -- Refusals -------------------------------------------------------------------------------------------

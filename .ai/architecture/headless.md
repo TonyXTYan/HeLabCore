@@ -89,3 +89,19 @@ cache folder its usual level back (a trial version had marked it) before the fir
 While its processes live, a session holds a normal instance lock, so the cache folder isn't moved under it
 (`cache_locks.startup`) and nothing starts during an update. Its folder is `<temp>/headless/<pid>-<8 hex>`, removed at
 `close` or, after a crash, by the next session once that PID is gone (`remove_left`).
+
+## Plugins (`helab/plugins/`)
+
+A plugin is an installed distribution with an entry point in the group `helab.plugins`, pointing at a `Plugin`
+(`api.py`: ID, title, `main(arguments, host)`, the `PLUGIN_API` it was written for). `main.py` gives `helab <word> …` to
+`registry.run` when `word` is an installed plugin's ID, after `convert` and `cache`; any other word starts the app, as before.
+
+- `registry.installed` reads package metadata and imports nothing. The window (Settings › Plugins, `views/PluginsTab.py`) uses
+  only that, so no plugin code runs in it.
+- On is `<id>@<package>` in `plugins_enabled`: another package that takes the ID later is off. An ID two packages claim, one
+  of HeLab's own words (`RESERVED`) or a malformed one never runs.
+- A failure (import, wrong type, another `PLUGIN_API`, an exception) is one line on standard error, exit code 1, a traceback in
+  the log and `<app folder>/plugins/<id>.error.txt`, which Settings shows and the next good run removes. Nothing goes to standard
+  output, which a plugin may need for a protocol.
+- The updater keeps HeLab's own extras: `INSPECT` names an extra when all its requirements are in the old venv, and `build_venv`
+  installs `-e .[<extra>]` with `requirements-<extra>.lock`. A change of that lock alone rebuilds only a venv that has the extra.

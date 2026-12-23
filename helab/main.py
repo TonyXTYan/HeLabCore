@@ -115,6 +115,14 @@ if len(sys.argv) > 1 and sys.argv[1] == "cache":
     _stop_during_update(command=True)
     from helab.cache_cli import main as cache_main
     raise SystemExit(cache_main(sys.argv[2:]))
+# ``helab plugins`` and ``helab <plugin> …`` (an installed plugin's command, ``helab.plugins``): imported only when it is
+# asked for, in this process of its own. A word that is no plugin starts the app, as it always did.
+if len(sys.argv) > 1 and not sys.argv[1].startswith("-"):
+    from helab.plugins import registry as _plugins
+    if sys.argv[1] == "plugins" or _plugins.command(sys.argv[1]):
+        _stop_during_update(command=True)
+        raise SystemExit(_plugins.main(sys.argv[2:]) if sys.argv[1] == "plugins"
+                         else _plugins.run(sys.argv[1], sys.argv[2:]))
 
 # ``helab --help`` (A56.7): a short usage, before Qt, settings, caches, Dash or the one-app lock.
 USAGE = """\
@@ -125,6 +133,7 @@ usage: helab [--geometry WxH+X+Y]   start HeLab (the app)
                                     the headless TXY converter (helab convert --help)
        helab cache dump|export ...  look into the disk cache's .hlb files, read only
                                     (helab cache --help)
+       helab plugins                list the installed plugins; "helab NAME ..." runs one that is on
 
   --geometry WxH+X+Y  this run's main window: W x H points, its top-left at X,Y
                       (a sign each; "-" for a screen left of or above the main one)

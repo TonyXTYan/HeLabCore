@@ -102,6 +102,8 @@ UPDATES_MODE_SETTING = "updates_mode"
 UPDATES_PRERELEASES_SETTING = "updates_prereleases"
 UPDATES_SKIPPED_SETTING = "updates_skipped"
 UPDATES_LAST_CHECK_SETTING = "updates_last_check"
+# Which installed plugins are on (Settings › Plugins; ``helab.plugins.registry``).
+PLUGINS_ENABLED_SETTING = "plugins_enabled"
 
 def default_disk_budget(platform: str | None = None) -> int:
     """8 GB on macOS and Linux, 8 GiB on Windows (Q22.7, Q26.1): disk units follow the OS
@@ -259,6 +261,9 @@ SETTINGS: tuple[Setting, ...] = (
             "The version (releases) or commit (branch) Skip this version stored: not offered at start."),
     Setting(UPDATES_LAST_CHECK_SETTING, str, "",
             "When the last update check succeeded (ISO 8601, UTC): the startup check waits a day after it."),
+    Setting(PLUGINS_ENABLED_SETTING, str, "",
+            "The plugins that are on (Settings › Plugins), \"<id>@<package>\" joined by commas. Unset: none; "
+            "installing a plugin never turns it on."),
 )
 
 # Keys under a prefix: Settings → Lab parameters saves only the lab constants the user set,

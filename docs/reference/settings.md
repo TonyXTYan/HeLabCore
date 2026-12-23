@@ -1,7 +1,7 @@
 # Settings
 
 Open the Settings window with File › Settings... or the **Settings** button on the left toolbar.
-It has six tabs: General, Lab parameters, TXY converter, Scripts, Cache and Data roots.
+It has seven tabs: General, Lab parameters, TXY converter, Scripts, Plugins, Cache and Data roots.
 
 The buttons at the bottom:
 
@@ -89,6 +89,12 @@ where your profiles are kept. Profile changes are saved at once, not with Save.
 
 This tab has no settings yet. Your script folders, and **Reload when a script is saved**, are in
 the Scripts panel: see [Write an analysis script](../how-to/write-a-script.md).
+
+## Plugins
+
+The [plugins](../how-to/plugins.md) installed in HeLab's Python environment. Each has a box that turns it on, and
+says which package it comes from, its version, its command and why its last run failed, if it did. All are off until
+you turn them on, and turning one on starts nothing by itself.
 
 ## Cache
 

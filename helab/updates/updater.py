@@ -1042,6 +1042,12 @@ def plan(job: Job, log: Log, *, running: bool) -> Plan:
         refuse(why)
     found.rebuild = git(job, "diff", "--quiet", found.previous, found.target, "--", *REBUILD_FILES,
                         check=False).returncode != 0
+    if not found.rebuild:  # (An extra's own lock: only for a venv that has the extra.)
+        locks = [name for name in out(job, "diff", "--name-only", found.previous, found.target, "--",
+                                      "requirements-*.lock").splitlines() if name != "requirements-docs.lock"]
+        if locks:
+            shown = git(job, "show", f"{found.target}:setup.py", check=False).stdout
+            found.rebuild = any(f"requirements-{extra}.lock" in locks for extra in kept_extras(job, shown))
     if found.rebuild:
         if not job.uv or not (shutil.which(job.uv[0]) or Path(job.uv[0]).is_file()):
             refuse("The new version needs new packages, and uv isn't installed (or HeLab can't find it).")
@@ -1081,6 +1087,13 @@ while todo:
         match = re.match(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)", line)
         if match and "extra ==" not in line.replace("extra==", "extra =="):
             todo.append(match[1])
+# HeLab's own extras this venv has: every requirement of one is here (``pip install "helab[agent]"``).
+extras = []
+for extra in (helab.metadata.get_all("Provides-Extra") or []) if helab else []:
+    wanted = [re.match(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)", line) for line in helab.requires or []
+              if re.search(r"extra\s*==\s*[\"']" + re.escape(extra) + r"[\"']", line)]
+    if wanted and all(match and norm(match[1]) in found for match in wanted):
+        extras.append(extra)
 others = []
 for name, dist in sorted(found.items()):
     if name in needed or name in SEEDS:
@@ -1101,7 +1114,7 @@ for name, dist in sorted(found.items()):
     others.append(line)
 print(json.dumps({"version": helab.version if helab else "", "location": str(helab.locate_file("helab")) if helab
                   else "", "direct_url": (helab.read_text("direct_url.json") or "") if helab else "",
-                  "others": others}))
+                  "others": others, "extras": sorted(extras)}))
 """
 
 
@@ -1346,15 +1359,30 @@ def target_version(job: Job, commit: str, where: Path | None = None) -> str:
     return match[1] if match else ""
 
 
+def kept_extras(job: Job, setup: str) -> list[str]:
+    """HeLab's extras the old venv has and the target's ``setup.py`` still names, so an update doesn't drop a plugin
+    installed with one. [] when the old venv can't be read (HeLab itself needs none)."""
+    return [extra for extra in _strings(inspect_venv(job, job.venv).get("extras"))
+            if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", extra) and re.search(rf"[\"']{re.escape(extra)}[\"']\s*:", setup)]
+
+
 def build_venv(job: Job, commit: str, log: Log) -> Path:
-    """``<venv>.new`` for the checked-out target, checked to import HeLab's version. Its own leftover first goes."""
+    """``<venv>.new`` for the checked-out target, checked to import HeLab's version, with the extras the old one has
+    (each pinned by ``requirements-<extra>.lock`` when there is one). Its own leftover first goes."""
     real = venv_real(job)
     new = Path(str(real) + ".new")
     if new.exists():
         shutil.rmtree(new)  # (This updater's own half-built folder from an earlier attempt.)
+    setup = job.checkout / "setup.py"
+    extras = kept_extras(job, setup.read_text(encoding="utf-8") if setup.is_file() else "")
+    locks = [name for name in ("requirements.lock", *(f"requirements-{extra}.lock" for extra in extras))
+             if name == "requirements.lock" or (job.checkout / name).is_file()]
+    if extras:
+        log(f"Keeping HeLab's extras: {', '.join(extras)}")
     for command in ([*job.uv, "venv", "--relocatable", "--seed", "--python", job.python, str(new)],
-                    [*job.uv, "pip", "install", "--python", str(venv_python(new)), "-r",
-                     str(job.checkout / "requirements.lock"), "-e", str(job.checkout)]):
+                    [*job.uv, "pip", "install", "--python", str(venv_python(new)),
+                     *(part for name in locks for part in ("-r", str(job.checkout / name))),
+                     "-e", str(job.checkout) + (f"[{','.join(extras)}]" if extras else "")]):
         log("Running " + " ".join(command))
         done = _run(command, timeout=1800, cwd=job.checkout)
         if done.returncode != 0:

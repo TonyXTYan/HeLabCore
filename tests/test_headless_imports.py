@@ -27,6 +27,7 @@ PURE = (
     *(f"helab.headless.{name}" for name in (
         "barrier", "compute", "errors", "folder", "lines", "reader", "session", "settings")),
     "helab.utils.dataset", "helab.utils.txy_choice",
+    "helab.plugins.api", "helab.plugins.registry",
     "helab.scripts.folders",
     "helab.scripts.probe",  # (Qt only inside its main: Q49.3 (b).)
     *(f"helab.convert.{name}" for name in (
