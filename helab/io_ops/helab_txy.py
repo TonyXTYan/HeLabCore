@@ -24,12 +24,15 @@ from dataclasses import dataclass, field
 import os
 import re
 import time
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence, TYPE_CHECKING
 
 from helab.io_ops.events import ConvertedSummaryField, ConvertedUsageField
 from helab.io_ops.fingerprints import _quick_mtime
 from helab.io_ops import infra
 from helab.io_ops.infra import _entry_stat
+
+if TYPE_CHECKING:
+    from helab.convert.provenance import Provenance
 
 # A folder's ``last_used`` in the index is moved on by a load at most this often (seconds).
 LAST_USED_STEP = 3600.0
@@ -820,8 +823,42 @@ def converted_summary(roots: Mapping[str, str]) -> ConvertedSummaryField:
             "clearable_bytes": sum(base["clearable_bytes"] for base in bases.values()), "bases": bases}
 
 
-def clear_converted(root: str) -> dict[str, int]:
-    """Remove HeLab's TXY under ``root`` (the user asked, Settings → Cache): each folder's TXY with their
+def converted_files(folder: str) -> dict[str, tuple[int, int]]:
+    """The files a Clear would remove from one of HeLab's folders (``_cleared``'s rules), by name: (size, mtime_ns)."""
+    with os.scandir(folder) as entries:
+        own = [entry for entry in entries if entry.is_file(follow_symlinks=False) and _OWN_FILE.fullmatch(entry.name)]
+    infos = {entry.name: entry.stat(follow_symlinks=False) for entry in _cleared(own, time.time())}
+    return {name: (info.st_size, info.st_mtime_ns) for name, info in infos.items()}
+
+
+def converted_source(root: str, name: str) -> tuple[str, str, dict[tuple[str, int], Provenance]]:
+    """Which source folder HeLab's folder ``name`` in the base ``root`` stands for, from the base's index: its key
+    (``root://…`` or ``path:…``; "" when the index doesn't say), its path as last converted, and its shots' records."""
+    import sqlite3
+    from helab.convert.provenance import open_index
+    index = open_index(root, write=False)
+    if index is None:
+        return "", "", {}
+    try:
+        for folder, key, source, _, _ in index.folders():
+            if folder == name:
+                return key, source, index.shots(name)
+    except sqlite3.Error:
+        pass
+    finally:
+        index.close()
+    return "", "", {}
+
+
+def old_shot(name: str) -> int:
+    """The shot of a TXY name of the builds before tags (``d_txy_helab_<N>.txt``), or -1."""
+    found = re.search(r"_([0-9]+)\.(?:txt|txy)$", name)
+    return int(found.group(1)) if found else -1
+
+
+def clear_converted(root: str, only: Sequence[str] | None = None) -> dict[str, int]:
+    """Remove HeLab's TXY under ``root`` (the user asked, Settings → Cache; ``only``: of these of its folders, those whose
+    raw files were found or that the user named: ``io_ops.clearing``): each folder's TXY with their
     rows in the index (only rows naming the very file removed), old builds' records and their leftover
     temporaries once over an hour old (a younger one may be a conversion's write in progress), damaged
     indexes set aside, never a file of another name or a link. Rows of TXY written beside the raw files stay (the only account of how they were made), and so does the index; an old
@@ -836,7 +873,7 @@ def clear_converted(root: str) -> dict[str, int]:
     removed = {"files": 0, "bytes": 0}
     if not os.path.isdir(root):
         return removed
-    _clear_folders(root, None, removed)
+    _clear_folders(root, only, removed)
     from helab.convert.provenance import SET_ASIDE_PATTERN
     for entry in _index_files(root)[0]:
         if SET_ASIDE_PATTERN.fullmatch(entry.name):  # (Damaged ones; never the live index.)

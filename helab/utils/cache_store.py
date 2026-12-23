@@ -16,6 +16,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 from dataclasses import dataclass, field
+import hashlib
 import json
 import math
 import os
@@ -24,7 +25,7 @@ import shutil
 import sqlite3
 import stat
 import time
-from typing import (Any, Callable, Collection, Generator, Generic, Iterable, Literal, Mapping, NotRequired, Sequence,
+from typing import (Any, Callable, Collection, Generator, Generic, Iterable, Literal, Mapping, NamedTuple, NotRequired, Sequence,
                     TypeVar, TypedDict, cast)
 import uuid
 
@@ -308,6 +309,8 @@ class Removal:
     txy_seen: tuple[tuple[str, str], ...] = ()
     txy_only: tuple[tuple[str, str], ...] = ()
     txy_bytes: int = 0
+    # Folders whose dataset may be the only copy (a look didn't find its files): last, and named.
+    data_only: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -455,30 +458,146 @@ class RoomPlan:
     txy_seen: tuple[tuple[str, str], ...] = ()
     txy_only: tuple[tuple[str, str], ...] = ()
     txy_bytes: int = 0
+    # Folders whose dataset may be the only copy (a look didn't find its files): last, and named.
+    data_only: tuple[str, ...] = ()
 
     @property
     def items(self) -> tuple[str, ...]:
         """Everything the plan removes, as ``adopt_pending``'s ``expected_room`` names it: a folder's
         dataset by its path, its raw layer as ``raw:<path>``, an only copy as ``raw-only:<path>``, and a
-        TXY layer as ``txy:``, ``txy-seen:`` or ``txy-only:<layer>:<path>`` (``txy_item``)."""
+        TXY layer as ``txy:``, ``txy-seen:`` or ``txy-only:<layer>:<path>`` (``txy_item``); a dataset that may be
+        the only copy as ``data-only:<path>``."""
         return room_items(self.paths, self.raw_paths, self.only_copy_paths, self.txy_layers, self.txy_seen,
-                          self.txy_only)
+                          self.txy_only, self.data_only)
 
 
 def room_items(paths: Sequence[str], raw_paths: Sequence[str] = (), only_copy: Sequence[str] = (),
                txy: Sequence[tuple[str, str]] = (), txy_seen: Sequence[tuple[str, str]] = (),
-               txy_only: Sequence[tuple[str, str]] = ()) -> tuple[str, ...]:
+               txy_only: Sequence[tuple[str, str]] = (), data_only: Sequence[str] = ()) -> tuple[str, ...]:
     """Make room's items in its order (Q45.6): datasets, rebuildable layers, layers seen, raw layers seen,
-    then only copies (TXY layers, then raw layers)."""
+    then only copies (datasets, TXY layers, then raw layers)."""
     return (*paths, *(txy_item(TXY_ITEM, path, layer) for path, layer in txy),
             *(txy_item(TXY_SEEN_ITEM, path, layer) for path, layer in txy_seen),
             *(RAW_ITEM + path for path in raw_paths),
+            *(DATA_ONLY_ITEM + path for path in data_only),
             *(txy_item(TXY_ONLY_ITEM, path, layer) for path, layer in txy_only),
             *(ONLY_COPY_ITEM + path for path in only_copy))
 
 
 RAW_ITEM, ONLY_COPY_ITEM = "raw:", "raw-only:"
+DATA_ONLY_ITEM = "data-only:"
 TXY_ITEM, TXY_SEEN_ITEM, TXY_ONLY_ITEM = "txy:", "txy-seen:", "txy-only:"
+
+
+@dataclass(frozen=True)
+class Look:
+    """What a look at the folders has found so far (``io_ops.looking``), for Make room and ``trim``: of ``folders`` (as
+    stored), only the data ``there`` names (``HeldItem.id``: exactly what the look compared with its files) still has its
+    files; the rest of those folders' cached data may be the only copy. Folders not looked at go by their marks."""
+    folders: Collection[str] = ()
+    there: Collection[str] = ()
+
+
+@dataclass(frozen=True)
+class Scope:
+    """Which folders a Clear is for: every one, a data root's (``root``, its UUID), those named (``keys``, as stored), or
+    those following Settings' cache policy (none of their own)."""
+    root: str = ""
+    keys: tuple[str, ...] | None = None
+    following: bool = False
+
+    @property
+    def everything(self) -> bool:
+        return not self.root and self.keys is None and not self.following
+
+    def where(self) -> tuple[str, tuple[Any, ...]]:
+        """As a condition on a table's ``path``, and its arguments."""
+        if self.root:
+            top = f"root://{self.root}"
+            return "(path = ? OR substr(path, 1, ?) = ?)", (top, len(top) + 1, top + "/")
+        if self.keys is not None:
+            return "path IN (SELECT value FROM json_each(?))", (_dumps(list(self.keys)),)
+        if self.following:
+            return "path NOT IN (SELECT path FROM cache_policy WHERE policy != '')", ()
+        return "1", ()
+
+
+def raw_id(file: str) -> str:
+    """A raw layer row as ``HeldItem.id`` names it: its file, a new one for each save."""
+    return f"raw:{file}"
+
+
+def layer_id(key: str, layer: str, entries: str) -> str:
+    """A TXY layer as ``HeldItem.id`` names it: with its entries (as stored), so any save to it makes it another."""
+    return "txy:" + hashlib.sha256("\0".join((key, layer, entries)).encode()).hexdigest()
+
+
+def dataset_id(file: str) -> str:
+    return f"data:{file}"
+
+
+class HeldSource(NamedTuple):
+    """The file one cached shot was read from, as it was then. ``layer``: whose TXY it is (``kind`` "txy")."""
+    layer: str
+    kind: str
+    shot: int
+    size: int
+    mtime_ns: int
+
+
+@dataclass(frozen=True)
+class HeldItem:
+    """One thing the cache holds of a folder, removed whole or not at all: a raw file's pulses, a TXY layer, a dataset
+    (store-v3's, or stage 1's), or a save waiting for an answer. ``id`` names exactly this data; ``name`` is its file,
+    layer or pending ID. ``dataset``: a dataset's record, which a look compares itself."""
+    kind: Literal["raw", "txy", "dataset", "waiting"]
+    id: str
+    name: str
+    bytes: int
+    seen_at: float
+    sources: tuple[HeldSource, ...] = ()
+    dataset: DatasetRow | None = None
+
+
+@dataclass(frozen=True)
+class Held:
+    """What the cache holds of one folder (``CacheStore.held``), as a Clear looks for its files, asks about it and removes
+    it."""
+    key: str
+    items: tuple[HeldItem, ...]
+
+    @property
+    def bytes(self) -> int:
+        return sum(item.bytes for item in self.items)
+
+    @property
+    def seen_at(self) -> float | None:
+        return max((item.seen_at for item in self.items if item.seen_at > 0), default=None)
+
+    def token(self, there: Collection[str] = ()) -> str:
+        """Names exactly this data, and which of it a look found the files of (``there``): a yes to deleting it holds for
+        nothing cached since, nor once more of its files are gone."""
+        names = sorted(f"{item.id}{'' if item.id in there else ' (not found)'}" for item in self.items)
+        return hashlib.sha256("\0".join((self.key, *names)).encode()).hexdigest()[:32]
+
+    def split(self, there: Collection[str]) -> tuple[Held | None, Held | None]:
+        """What a look found the files of (``there``: its IDs), and the rest; None for none."""
+        found = tuple(item for item in self.items if item.id in there)
+        rest = tuple(item for item in self.items if item.id not in there)
+        return Held(self.key, found) if found else None, Held(self.key, rest) if rest else None
+
+
+def _held_waiting(key: str, pending_id: str, size: int, record: Mapping[str, Any],
+                  parts: Sequence[Mapping[str, Any]]) -> HeldItem:
+    """A waiting save as an item: its layer parts' sources, or its dataset's record."""
+    sources = tuple(HeldSource(str(part["layer"]), str(shot[3]), int(shot[0]), int(shot[1]), int(shot[2]))
+                    for part in parts for shot in part["shots"])
+    dataset = None if parts else cast(DatasetRow, {
+        "path": key, "fingerprint": record["fingerprint"], "info": record["info"],
+        "raw_times": record.get("raw_times", [])})
+    return HeldItem("waiting", f"waiting:{pending_id}", pending_id, size, 0.0, sources, dataset)
+
+
 # A store-v3 being cleared is renamed ``store-v3.clearing-<8 hex>`` first (``clear_legacy``, C3-4).
 LEGACY_CLEARING = ".clearing-"
 
@@ -550,14 +669,6 @@ class RawSave:
     usage: int
     usage_seq: int
     budget: int | None
-
-
-@dataclass(frozen=True)
-class RawRemoval:
-    """What a removal of raw layers did: the folders (None: every one), rows and bytes."""
-    paths: tuple[str, ...] | None
-    rows: int
-    bytes: int
 
 
 # TXY layers (store-v4, caching v2 stage 2: design addendum §2–§8).
@@ -731,14 +842,6 @@ class TxySave:
     budget: int | None
 
 
-@dataclass(frozen=True)
-class TxyRemoval:
-    """What a removal of TXY layers did: the folders (None: every one), layers and bytes."""
-    paths: tuple[str, ...] | None
-    layers: int
-    bytes: int
-
-
 def _combined_removal(removed: Sequence[Removal]) -> Removal | None:
     """Make room's or ``trim``'s removals as one (None for none), in the order they were made."""
     if not removed:
@@ -751,13 +854,14 @@ def _combined_removal(removed: Sequence[Removal]) -> Removal | None:
                    tuple(pair for item in removed for pair in item.txy_layers),
                    tuple(pair for item in removed for pair in item.txy_seen),
                    tuple(pair for item in removed for pair in item.txy_only),
-                   sum(item.txy_bytes for item in removed))
+                   sum(item.txy_bytes for item in removed),
+                   tuple(path for item in removed for path in item.data_only))
 
 
 def _removal_items(removal: Removal) -> tuple[str, ...]:
     """A removal as Make room's items (``room_items``)."""
     return room_items(removal.paths or (), removal.raw_paths, removal.only_copy_paths, removal.txy_layers,
-                      removal.txy_seen, removal.txy_only)
+                      removal.txy_seen, removal.txy_only, removal.data_only)
 
 
 def txy_item(prefix: str, path: str, layer: str) -> str:
@@ -1533,13 +1637,6 @@ class CacheStore:
         """Set a folder's flags, unless a later choice (``set_at``, e.g. in another HeLab) is saved;
         returns the flags now saved. Flags turned off keep their row (with its ``set_at``), so an
         older choice arriving late can't bring them back."""
-        return self.set_prefs_removing(path, no_cache, no_auto_load, set_at, remove_cached=False)[0]
-
-    def set_prefs_removing(self, path: str, no_cache: bool, no_auto_load: bool, set_at: float, *,
-                           remove_cached: bool) -> tuple[dict[str, Any], Removal | None]:
-        """:meth:`set_prefs`, and with ``remove_cached`` also remove the folder's cached data, in
-        the same transaction and only if this choice was the one saved (a superseded request
-        removes nothing)."""
         path = self._path_key(path)
         try:
             with self.transaction():
@@ -1547,18 +1644,13 @@ class CacheStore:
                                          (path,)).fetchone()
                 cleared = float(self._meta().get("prefs_cleared_at", 0.0))
                 if row is not None and float(row[2]) > set_at:
-                    return {"no_cache": bool(row[0]), "no_auto_load": bool(row[1]), "set_at": float(row[2])}, None
+                    return {"no_cache": bool(row[0]), "no_auto_load": bool(row[1]), "set_at": float(row[2])}
                 if cleared > set_at:
                     # Chosen before a Clear: that folder (saved or not) stays cleared.
-                    return {"no_cache": False, "no_auto_load": False, "set_at": cleared}, None
+                    return {"no_cache": False, "no_auto_load": False, "set_at": cleared}
                 self._conn.execute("INSERT OR REPLACE INTO folder_prefs (path, no_cache, no_auto_load, set_at) "
                                    "VALUES (?, ?, ?, ?)", (path, int(no_cache), int(no_auto_load), set_at))
-                removal = self.remove(("datasets",), [path], _stored_keys=True) if remove_cached and no_cache else None
-                if removal is not None:
-                    # store-v4: its raw and TXY layers whose sources were seen go too; an only copy stays, since
-                    # nothing named it to the user (C2-9, Q22.6).
-                    removal = self._with_layers_removed(removal, " WHERE path = ? AND gone_at IS NULL", (path,), [path])
-                return {"no_cache": no_cache, "no_auto_load": no_auto_load, "set_at": set_at}, removal
+                return {"no_cache": no_cache, "no_auto_load": no_auto_load, "set_at": set_at}
         except sqlite3.Error as exc:
             raise StoreError(f"Disk cache could not be written: {exc}") from exc
 
@@ -2076,7 +2168,8 @@ class CacheStore:
         return pending_id
 
     def adopt_pending(self, pending_id: str, *, budget: int | None = None, budget_set_at: float | None = None,
-                      make_room: bool = False, expected_room: Sequence[str] | None = None) -> AdoptResult:
+                      make_room: bool = False, expected_room: Sequence[str] | None = None,
+                      look: Look | None = None) -> AdoptResult:
         """Make a pending save the folder's dataset or layers (Save update, or Make room).
 
         Raises :class:`SaveRejected` if it is gone, or (discarding it) if the folder
@@ -2088,7 +2181,7 @@ class CacheStore:
         ``make_room``, other folders' data is removed in Make room's order (``_free_space``) until
         it fits, in the same transaction. With ``expected_room`` (what the user was told it
         removes), Make room removes exactly that or nothing: if the plan changed (e.g. a new
-        budget), it stays pending with the new plan.
+        budget), it stays pending with the new plan. ``look``: what looking in the plan's folders found.
         """
         now = time.time()
         rejection: SaveRejected | None = None
@@ -2121,7 +2214,7 @@ class CacheStore:
                                                  (pending_id,)).fetchone()
                     needed = int(size) + len(record)
                     fits, removal = self._adopt_in_savepoint(pending_id, budget, make_room, keep=True,
-                                                             expected=expected_room)
+                                                             expected=expected_room, look=look)
                     if fits:
                         result = AdoptResult(self._source_path(str(path)), True, needed, removal=removal)
                     else:
@@ -2129,7 +2222,7 @@ class CacheStore:
                         self._conn.execute("UPDATE pending_saves SET reason = 'over_budget' WHERE pending_id = ?",
                                            (pending_id,))
                         result = AdoptResult(self._source_path(str(path)), False, needed,
-                                             room=self._room_plan(pending_id, budget))
+                                             room=self._room_plan(pending_id, budget, look))
         except sqlite3.Error as exc:
             raise StoreError(f"Disk cache could not be written: {exc}") from exc
         if rejection is not None:
@@ -2160,7 +2253,8 @@ class CacheStore:
         return None
 
     def _adopt_in_savepoint(self, pending_id: str, budget: int | None, make_room: bool, *,
-                            keep: bool, expected: Sequence[str] | None = None) -> tuple[bool, Removal | None]:
+                            keep: bool, expected: Sequence[str] | None = None,
+                            look: Look | None = None) -> tuple[bool, Removal | None]:
         """Adopt a pending save inside a savepoint, with Make room if asked, and measure.
 
         The decision is made on the real result, records included. It is kept only if
@@ -2187,7 +2281,7 @@ class CacheStore:
             else:
                 self._upsert_dataset(path, file, int(size), json.loads(record), int(job_seq), now)
             self._conn.execute("DELETE FROM pending_saves WHERE pending_id = ?", (pending_id,))
-            removed = self._free_space(budget, str(path)) if budget is not None and make_room else []
+            removed = self._free_space(budget, str(path), look=look) if budget is not None and make_room else []
             fits = budget is None or self._live() <= budget
             removal = _combined_removal(removed)
             planned = set(() if removal is None else _removal_items(removal))
@@ -2202,9 +2296,9 @@ class CacheStore:
         self._conn.execute("RELEASE adopt_fit")
         return fits, removal
 
-    def _room_plan(self, pending_id: str, budget: int) -> RoomPlan:
+    def _room_plan(self, pending_id: str, budget: int, look: Look | None = None) -> RoomPlan:
         """Make room, tried and rolled back: exactly what it would remove."""
-        fits, removal = self._adopt_in_savepoint(pending_id, budget, True, keep=False)
+        fits, removal = self._adopt_in_savepoint(pending_id, budget, True, keep=False, look=look)
         paths = () if removal is None or not fits else tuple(removal.paths or ())
         # A literal path saved while a share was unmounted can later resemble a
         # mounted path. Match stored rows through the display mapping, never re-key it.
@@ -2214,9 +2308,9 @@ class CacheStore:
             return RoomPlan(paths, 0, min(used, default=None), max(used, default=None), fits)
         return RoomPlan(paths, removal.dataset_bytes, min(used, default=None), max(used, default=None), fits,
                         removal.raw_paths, removal.only_copy_paths, removal.raw_bytes, removal.txy_layers,
-                        removal.txy_seen, removal.txy_only, removal.txy_bytes)
+                        removal.txy_seen, removal.txy_only, removal.txy_bytes, removal.data_only)
 
-    def room_plan(self, pending_id: str, budget: int) -> RoomPlan:
+    def room_plan(self, pending_id: str, budget: int, look: Look | None = None) -> RoomPlan:
         """What Make room would remove for a pending save: least recently used other
         folders' datasets, never its own. ``possible`` is False if even removing all of
         them isn't enough. Tried in the store and rolled back, so it is exact."""
@@ -2225,7 +2319,7 @@ class CacheStore:
                 if self._conn.execute("SELECT 1 FROM pending_saves WHERE pending_id = ?",
                                       (pending_id,)).fetchone() is None:
                     raise SaveRejected("gone", "This save is no longer waiting")
-                return self._room_plan(pending_id, budget)
+                return self._room_plan(pending_id, budget, look)
         except sqlite3.Error as exc:
             raise StoreError(f"Disk cache could not be read: {exc}") from exc
 
@@ -3193,53 +3287,6 @@ class CacheStore:
                                "DO UPDATE SET epoch = epoch + 1", (_raw_epoch(key),))
         return keys, len(found), sum(int(size) for _, _, size in found)
 
-    def remove_raw(self, paths: Iterable[str] | None = None) -> RawRemoval:
-        """Clear raw pulses (the user asked: Settings › Cache, Clear all): every folder's (bumping
-        ``gen_raw``) or these folders' (each one's ``raw:`` epoch), so a batch already being saved can't
-        bring them back. Files are retired; nothing else is touched."""
-        if self.layout < store_v4.LAYOUT:
-            return RawRemoval(None if paths is None else (), 0, 0)
-        now = time.time()
-        try:
-            with self.transaction():
-                if paths is None:
-                    self._conn.execute("UPDATE meta SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT) "
-                                       "WHERE key = 'gen_raw'")
-                    _, count, size = self._remove_raw_rows("", (), now)
-                    return RawRemoval(None, count, size)
-                keys = list(dict.fromkeys(self._path_key(path) for path in paths))
-                for key in keys:  # (A folder with no rows is fenced too: a batch may be on its way.)
-                    self._conn.execute("INSERT INTO folder_epochs (path, epoch) VALUES (?, 1) ON CONFLICT (path) "
-                                       "DO UPDATE SET epoch = epoch + 1", (_raw_epoch(key),))
-                _, count, size = self._remove_raw_rows(
-                    f" WHERE path IN ({','.join('?' * len(keys)) or 'NULL'})", keys, now)
-        except sqlite3.Error as exc:
-            raise StoreError(f"Disk cache could not be written: {exc}") from exc
-        return RawRemoval(tuple(self._source_path(key) for key in keys), count, size)
-
-    # (``remove_raw_following``'s rows, and its question's estimate: one condition for both, S4-1.)
-    _FOLLOWING = " WHERE path NOT IN (SELECT path FROM cache_policy WHERE policy != '')"
-
-    def remove_raw_following(self) -> RawRemoval:
-        """S4~1 for the global policy (the user asked, after Settings › Cache's TXY only): the raw pulses of every
-        folder that follows Settings' policy (none of its own), each folder's ``raw:`` epoch bumped as
-        :meth:`remove_raw` does; folders with their own policy keep theirs."""
-        if self.layout < store_v4.LAYOUT:
-            return RawRemoval((), 0, 0)
-        now = time.time()
-        try:
-            with self.transaction():
-                keys = [str(key) for (key,) in self._conn.execute(
-                    f"SELECT DISTINCT path FROM raw_layers{self._FOLLOWING}")]
-                for key in keys:
-                    self._conn.execute("INSERT INTO folder_epochs (path, epoch) VALUES (?, 1) ON CONFLICT (path) "
-                                       "DO UPDATE SET epoch = epoch + 1", (_raw_epoch(key),))
-                _, count, size = self._remove_raw_rows(
-                    f" WHERE path IN ({','.join('?' * len(keys)) or 'NULL'})", keys, now)
-        except sqlite3.Error as exc:
-            raise StoreError(f"Disk cache could not be written: {exc}") from exc
-        return RawRemoval(tuple(self._source_path(key) for key in keys), count, size)
-
     def _raw_summary(self) -> dict[str, Any]:
         """store-v4's raw layers for Settings › Cache (inside a transaction): rows, bytes, folders, the
         rows whose raw files were gone at the last look (``only_copy``), when one was last used."""
@@ -3249,10 +3296,10 @@ class CacheStore:
             "SELECT COUNT(*), COALESCE(SUM(bytes), 0), COUNT(DISTINCT path), MAX(last_used) FROM raw_layers").fetchone()
         only, only_bytes = self._conn.execute(
             "SELECT COUNT(*), COALESCE(SUM(bytes), 0) FROM raw_layers WHERE gone_at IS NOT NULL").fetchone()
-        # What Settings' TXY only would remove (``remove_raw_following``, by its own condition: S4-1).
+        # What Settings' TXY only would remove (its Clear's own condition: S4-1).
         f_count, f_size, f_folders, f_only = self._conn.execute(
             "SELECT COUNT(*), COALESCE(SUM(bytes), 0), COUNT(DISTINCT path), COALESCE(SUM(gone_at IS NOT NULL), 0) "
-            f"FROM raw_layers{self._FOLLOWING}").fetchone()
+            f"FROM raw_layers WHERE {Scope(following=True).where()[0]}").fetchone()
         return {"count": int(count), "bytes": int(size), "folders": int(folders), "only_copy": int(only),
                 "only_copy_bytes": int(only_bytes), "last_used": None if last is None else float(last),
                 "following": {"count": int(f_count), "bytes": int(f_size), "folders": int(f_folders),
@@ -3780,7 +3827,7 @@ class CacheStore:
 
     def _remove_txy_rows(self, where: str, args: Sequence[Any], now: float) -> tuple[list[tuple[str, str]], int]:
         """Delete the layers ``where`` selects (inside a transaction), with their segments and the folders'
-        views (derived: a view without its layer would be incomplete) and waiting parts; retire their files
+        views that name no layer left; retire their files
         and bump each folder's ``txy:`` epoch: ((folder key, layer) pairs, bytes)."""
         found = [(str(key), str(layer)) for key, layer in self._conn.execute(
             f"SELECT path, layer FROM txy_layers{where}", tuple(args)).fetchall()]
@@ -3793,38 +3840,16 @@ class CacheStore:
             self._conn.execute("DELETE FROM txy_segments WHERE path = ? AND layer = ?", (key, layer))
             self._conn.execute("DELETE FROM txy_layers WHERE path = ? AND layer = ?", (key, layer))
         for key in sorted({key for key, _ in found}):
-            self._conn.execute("DELETE FROM txy_views WHERE path = ?", (key,))
+            # (A view of layers still here stays: cached reads find them by it, without the shots that went.)
+            left = {str(layer) for (layer,) in self._conn.execute("SELECT layer FROM txy_layers WHERE path = ?", (key,))}
+            for source, tag, fingerprint in self._conn.execute(
+                    "SELECT source, tag, fingerprint FROM txy_views WHERE path = ?", (key,)).fetchall():
+                if not left.intersection(str(shot[4]) for shot in json.loads(fingerprint)):
+                    self._conn.execute("DELETE FROM txy_views WHERE path = ? AND source = ? AND tag = ?",
+                                       (key, source, tag))
             self._conn.execute("INSERT INTO folder_epochs (path, epoch) VALUES (?, 1) ON CONFLICT (path) "
                                "DO UPDATE SET epoch = epoch + 1", (_txy_epoch(key),))
         return found, size
-
-    def remove_txy(self, paths: Iterable[str] | None = None) -> TxyRemoval:
-        """Clear cached TXY data (the user asked: Settings › Cache, Clear all, a folder's clear): every
-        folder's (bumping ``gen_txy``) or these folders' (each one's ``txy:`` epoch), so a unit already being
-        saved can't bring it back. Layers, segments, views and waiting layer parts go; files are retired."""
-        if self.layout < store_v4.LAYOUT:
-            return TxyRemoval(None if paths is None else (), 0, 0)
-        now = time.time()
-        try:
-            with self.transaction():
-                if paths is None:
-                    self._conn.execute("UPDATE meta SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT) "
-                                       "WHERE key = 'gen_txy'")
-                    found, size = self._remove_txy_rows("", (), now)
-                    self._conn.execute("DELETE FROM txy_views")
-                    self._retire_pending(" WHERE parts != '[]'", (), now)
-                    return TxyRemoval(None, len(found), size)
-                keys = list(dict.fromkeys(self._path_key(path) for path in paths))
-                for key in keys:  # (A folder with no layers is fenced too: a unit may be on its way.)
-                    self._conn.execute("INSERT INTO folder_epochs (path, epoch) VALUES (?, 1) ON CONFLICT (path) "
-                                       "DO UPDATE SET epoch = epoch + 1", (_txy_epoch(key),))
-                marks = ','.join('?' * len(keys)) or 'NULL'
-                found, size = self._remove_txy_rows(f" WHERE path IN ({marks})", keys, now)
-                self._conn.execute(f"DELETE FROM txy_views WHERE path IN ({marks})", keys)
-                self._retire_pending(f" WHERE parts != '[]' AND path IN ({marks})", keys, now)
-        except sqlite3.Error as exc:
-            raise StoreError(f"Disk cache could not be written: {exc}") from exc
-        return TxyRemoval(tuple(self._source_path(key) for key in keys), len(found), size)
 
     def _retire_pending(self, where: str, args: Sequence[Any], now: float) -> list[str]:
         """Delete the pending saves ``where`` selects (inside a transaction), retiring each one's file and
@@ -3870,17 +3895,18 @@ class CacheStore:
         summary.update(folders=len(folders), tags=tags, only_copy_folders=len(only_folders))
         return summary
 
-    def _txy_groups(self, exclude: str | None) -> dict[str, list[tuple[str, str]]]:
+    def _txy_groups(self, exclude: str | None, look: Look) -> dict[str, list[tuple[str, str]]]:
         """Other folders' layers by Make room's groups (Q45.6), least recently used first (inside a
         transaction): ``rebuildable`` (HeLab layers whose every shot is raw-keyed with its raw row held),
-        ``seen`` (the rest whose sources the last listing found) and ``only`` (a source gone: only copies)."""
+        ``seen`` (the rest whose sources the last listing found) and ``only`` (a source gone, or not found by
+        ``look``: only copies)."""
         groups: dict[str, list[tuple[str, str]]] = {"rebuildable": [], "seen": [], "only": []}
         held: dict[str, set[tuple[int, int, int]]] = {}
         for key, layer, entries, gone_at in self._conn.execute(
                 "SELECT path, layer, entries, gone_at FROM txy_layers WHERE path IS NOT ? "
                 "ORDER BY last_used, path, layer", (exclude,)).fetchall():
             key = str(key)
-            if gone_at is not None:
+            if gone_at is not None or key in look.folders and layer_id(key, str(layer), str(entries)) not in look.there:
                 groups["only"].append((key, str(layer)))
                 continue
             if key not in held:
@@ -3895,26 +3921,52 @@ class CacheStore:
         return {(int(shot), int(size), int(mtime)) for shot, size, mtime in self._conn.execute(
             "SELECT shot, size, mtime_ns FROM raw_layers WHERE path = ?", (key,))}
 
-    def _free_space(self, budget: int, exclude: str | None, *, only_copies: bool = True) -> list[Removal]:
+    def _free_space(self, budget: int, exclude: str | None, *, only_copies: bool = True,
+                    look: Look | None = None) -> list[Removal]:
         """Make room's and ``trim``'s one order (Q45.6, A42.2), inside a transaction: other folders' whole rows,
         least recently used first within each group, until live usage fits ``budget``: (1) datasets, then in
         store-v4 (2) HeLab layers rebuildable here, (3) layers whose sources were seen, (4) raw layers seen,
-        (5) only copies: TXY layers, then raw layers. Never ``exclude`` (the folder being saved). Without
-        ``only_copies`` it stops before group 5 (S2-1: only a plan that names them may take only copies)."""
+        (5) only copies: datasets, TXY layers, then raw layers. Never ``exclude`` (the folder being saved).
+        Without ``only_copies`` it stops before group 5 (S2-1: only a plan that names them may take only copies).
+        With ``look``, what it didn't find in the folders it looked in is group 5 too; and without ``only_copies`` nothing
+        of a folder it didn't look in goes."""
         removed: list[Removal] = []
-        for (other,) in self._conn.execute("SELECT path FROM datasets WHERE path IS NOT ? ORDER BY last_used, path",
-                                           (exclude,)).fetchall():
+        only_looked = look is not None and not only_copies
+        look = look or Look()
+        unfound = "(gone_at IS NOT NULL OR (path IN (SELECT value FROM json_each(?)) " \
+                  "AND 'raw:' || file NOT IN (SELECT value FROM json_each(?))))"
+        unfound_args = (_dumps(sorted(look.folders)), _dumps([name for name in look.there if name.startswith("raw:")]))
+        last: list[str] = []  # (Datasets that may be only copies.)
+        for (other, file) in self._conn.execute(
+                "SELECT path, file FROM datasets WHERE path IS NOT ? ORDER BY last_used, path", (exclude,)).fetchall():
             if self._live() <= budget:
                 return removed
+            if only_looked and str(other) not in look.folders:
+                continue
+            if str(other) in look.folders and dataset_id(str(file)) not in look.there:
+                last.append(str(other))
+                continue
             removed.append(self.remove(("datasets",), [other], _stored_keys=True))
+
+        def take_datasets() -> bool:
+            for other in last:
+                if self._live() <= budget:
+                    return True
+                gone = self.remove(("datasets",), [other], _stored_keys=True)
+                removed.append(dataclasses.replace(gone, kinds=(), paths=(), data_only=gone.paths or ()))
+            return self._live() <= budget
         if self.layout < store_v4.LAYOUT:
+            if only_copies:
+                take_datasets()
             return removed
-        groups = self._txy_groups(exclude)
+        groups = self._txy_groups(exclude, look)
 
         def take_layers(group: str) -> bool:
             for key, layer in groups[group]:
                 if self._live() <= budget:
                     return True
+                if only_looked and key not in look.folders:
+                    continue
                 pairs, size = self._remove_txy_rows(" WHERE path = ? AND layer = ?", (key, layer), time.time())
                 named = tuple((self._source_path(path), name) for path, name in pairs)
                 removed.append(Removal((), (), txy_layers=named if group == "rebuildable" else (),
@@ -3923,13 +3975,16 @@ class CacheStore:
             return self._live() <= budget
 
         def take_raw(only_copy: bool) -> bool:
-            gone = "IS NOT NULL" if only_copy else "IS NULL"
+            which = unfound if only_copy else f"NOT {unfound}"
             for (other,) in self._conn.execute(
-                    f"SELECT path FROM raw_layers WHERE gone_at {gone} AND path IS NOT ? GROUP BY path "
-                    "ORDER BY MAX(last_used), path", (exclude,)).fetchall():
+                    f"SELECT path FROM raw_layers WHERE {which} AND path IS NOT ? GROUP BY path "
+                    "ORDER BY MAX(last_used), path", (*unfound_args, exclude)).fetchall():
                 if self._live() <= budget:
                     return True
-                _, count, size = self._remove_raw_rows(f" WHERE path = ? AND gone_at {gone}", (other,), time.time())
+                if only_looked and str(other) not in look.folders:
+                    continue
+                _, count, size = self._remove_raw_rows(f" WHERE path = ? AND {which}", (other, *unfound_args),
+                                                       time.time())
                 folder = (self._source_path(str(other)),)
                 removed.append(Removal((), (), raw_paths=() if only_copy else folder,
                                        only_copy_paths=folder if only_copy else (), raw_rows=count, raw_bytes=size))
@@ -3937,7 +3992,7 @@ class CacheStore:
 
         if take_layers("rebuildable") or take_layers("seen") or take_raw(False) or not only_copies:
             return removed
-        if not take_layers("only"):
+        if not take_datasets() and not take_layers("only"):
             take_raw(True)
         return removed
 
@@ -4168,39 +4223,207 @@ class CacheStore:
             entry.setdefault("result_bytes", 0)
         return usage
 
-    def clear_root(self, identifier: str) -> Removal:
-        """Settings › Data roots › Clear cached data…: every record and dataset keyed below this
-        data root (``root://<uuid>``), in one transaction. Its root epoch is bumped, so a save
-        already running anywhere below it can't bring data back. ``roots``, folder flags and the
-        marker stay; dataset files are retired (the sweep deletes them)."""
-        top = f"root://{identifier}"
+    # A Clear, after a look at the folders (``io_ops.clearing``): what the look found goes; the rest may be the only copy.
+
+    def _data_tables(self, kinds: Iterable[str]) -> list[str]:
+        """The tables holding cached data of ``kinds`` (:data:`PURGE_KINDS`) in this store."""
+        asked = set(kinds)
+        tables = {"datasets": "datasets", **({"raw": "raw_layers", "txy": "txy_layers"}
+                                             if self.layout >= store_v4.LAYOUT else {})}
+        return [table for kind, table in tables.items() if kind in asked]
+
+    def cached_folders(self, kinds: Iterable[str], scope: Scope = Scope()) -> dict[str, int]:
+        """The folders (as stored) of ``scope`` with cached data of ``kinds``, or a save of it waiting for an answer, and
+        its bytes."""
+        where, args = scope.where()
+        found: dict[str, int] = {}
+        try:
+            with self.transaction(write=False):
+                if (waiting := self._waiting_of(kinds)) is not None:
+                    found.update((str(path), int(size)) for path, size in self._conn.execute(
+                        f"SELECT path, bytes FROM pending_saves WHERE {waiting} AND {where}", args))
+                for table in self._data_tables(kinds):
+                    for path, size in self._conn.execute(
+                            f"SELECT path, SUM(bytes) FROM {table} WHERE {where} GROUP BY path", args):
+                        found[str(path)] = found.get(str(path), 0) + int(size)
+        except sqlite3.Error as exc:
+            raise StoreError(f"Disk cache could not be read: {exc}") from exc
+        return dict(sorted(found.items()))
+
+    def _waiting_of(self, kinds: Iterable[str]) -> str | None:
+        """The waiting saves (``pending_saves``) that are cached data of ``kinds``, as a condition; None: none is."""
+        asked = set(kinds)
+        if "datasets" in asked:
+            return "1"
+        return "parts != '[]'" if "txy" in asked and self.layout >= store_v4.LAYOUT and self._pending_parts else None
+
+    def held(self, key: str, kinds: Iterable[str], unused_since: float | None = None) -> Held | None:
+        """Everything the cache holds of one folder (as stored) of ``kinds`` (None: nothing), waiting saves included.
+        ``unused_since``: only cached data last used before it, and not marked an only copy (a purge by age)."""
+        tables = self._data_tables(kinds)
+        items: list[HeldItem] = []
+        old, args = ("", (key,)) if unused_since is None else (" AND last_used < ?", (key, unused_since))
+        gone = "" if unused_since is None else " AND gone_at IS NULL"
+        try:
+            with self.transaction(write=False):
+                if "raw_layers" in tables:
+                    for shot, length, mtime_ns, file, stored, seen_at in self._conn.execute(
+                            "SELECT shot, size, mtime_ns, file, bytes, seen_at FROM raw_layers "
+                            f"WHERE path = ?{old}{gone} ORDER BY shot", args):
+                        items.append(HeldItem("raw", raw_id(str(file)), str(file), int(stored), float(seen_at),
+                                              (HeldSource("", "raw", int(shot), int(length), int(mtime_ns)),)))
+                if "txy_layers" in tables:
+                    for layer, entries, stored, seen_at in self._conn.execute(
+                            f"SELECT layer, entries, bytes, seen_at FROM txy_layers WHERE path = ?{old}{gone} "
+                            "ORDER BY layer", args):
+                        items.append(HeldItem(
+                            "txy", layer_id(key, str(layer), str(entries)), str(layer), int(stored), float(seen_at),
+                            tuple(HeldSource(str(layer), entry.kind, entry.shot, entry.size, entry.mtime_ns)
+                                  for entry in map(TxyEntry.from_json, json.loads(entries)))))
+                if "datasets" in tables:
+                    for file, stored, fingerprint, info, times in self._conn.execute(
+                            f"SELECT file, bytes, fingerprint, info, {self._raw_times} FROM datasets "
+                            f"WHERE path = ?{old}", args):
+                        items.append(HeldItem("dataset", dataset_id(str(file)), str(file), int(stored), 0.0, (),
+                                              cast(DatasetRow, {"path": key, "fingerprint": json.loads(fingerprint),
+                                                                "info": json.loads(info),
+                                                                "raw_times": json.loads(times)})))
+                if unused_since is None and (waiting := self._waiting_of(kinds)) is not None:
+                    parts = "parts" if self._pending_parts else "'[]'"
+                    for pending_id, stored, record, units in self._conn.execute(
+                            f"SELECT pending_id, bytes, record, {parts} FROM pending_saves WHERE path = ? AND {waiting}",
+                            (key,)):
+                        items.append(_held_waiting(key, str(pending_id), int(stored), json.loads(record),
+                                                   json.loads(units or "[]")))
+        except (sqlite3.Error, ValueError, KeyError, TypeError) as exc:
+            raise StoreError(f"Disk cache could not be read: {exc}") from exc
+        return Held(key, tuple(items)) if items else None
+
+    def remove_held(self, items: Iterable[tuple[Held, bool]], unused_since: float | None = None) -> Removal:
+        """A Clear's or a purge's one removal of cached data, in one transaction: exactly the items of each folder named,
+        those still in the store as they were read (``HeldItem.id``). With each, whether the user chose it by name; one
+        not chosen, whose files a look found, stays if a listing marked it an only copy since, or it was used since
+        ``unused_since``. Each folder's epochs are bumped, so a save already running can't bring it back."""
+        now = time.time()
+        chosen = [(held.key, item, named) for held, named in items for item in held.items]
+        used = "" if unused_since is None else f" AND last_used < {float(unused_since)!r}"
+
+        def of(kind: str, named: bool) -> list[tuple[str, HeldItem]]:
+            return [(key, item) for key, item, ticked in chosen if item.kind == kind and ticked == named]
         try:
             with self.transaction():
-                paths = sorted({str(path) for table in (*TABLES.values(), "pending_saves")
-                                for (path,) in self._conn.execute(
-                                    f"SELECT path FROM {table} WHERE path = ? OR substr(path, 1, ?) = ?",
-                                    (top, len(top) + 1, top + "/"))})
-                self._conn.execute("INSERT INTO folder_epochs (path, epoch) VALUES (?, 1) "
-                                   "ON CONFLICT (path) DO UPDATE SET epoch = epoch + 1", (_root_epoch(top),))
-                removal = self.remove(KINDS, paths, _stored_keys=True)
+                waiting = {str(pending_id): str(path) for pending_id, path in self._conn.execute(
+                    "SELECT pending_id, path FROM pending_saves WHERE pending_id IN (SELECT value FROM json_each(?))",
+                    (_dumps([item.name for _, item, _ in chosen if item.kind == "waiting"]),))}
+                self._retire_pending(" WHERE pending_id IN (SELECT value FROM json_each(?))", (_dumps(list(waiting)),),
+                                     now)
+                # (A dataset's removal takes the folder's waiting save too: not one that isn't named.)
+                unnamed = {str(path) for (path,) in self._conn.execute("SELECT path FROM pending_saves")}
+                datasets = [key for key, item, _ in chosen if item.kind == "dataset" and key not in unnamed
+                            and self._conn.execute(f"SELECT 1 FROM datasets WHERE path = ? AND file = ?{used}",
+                                                   (key, item.name)).fetchone()]
+                removal = (self._removed_in_parts(("datasets",), sorted(datasets)) if datasets else Removal((), ()))
+                if waiting:
+                    removal = dataclasses.replace(removal, kinds=("datasets",), paths=tuple(sorted(
+                        {*(removal.paths or ()), *map(self._source_path, waiting.values())})))
                 if self.layout < store_v4.LAYOUT:
                     return removal
-                # store-v4: its raw layers are cached data too (the root epoch fences their saves).
-                keys, count, size = self._remove_raw_rows(" WHERE path = ? OR substr(path, 1, ?) = ?",
-                                                          (top, len(top) + 1, top + "/"), time.time())
-                # (And its TXY layers, stage 2: each folder's ``txy:`` epoch is bumped, the root's already was.)
-                pairs, txy_bytes = self._remove_txy_rows(" WHERE path = ? OR substr(path, 1, ?) = ?",
-                                                         (top, len(top) + 1, top + "/"), time.time())
-                self._retire_pending(" WHERE parts != '[]' AND (path = ? OR substr(path, 1, ?) = ?)",
-                                     (top, len(top) + 1, top + "/"), time.time())
-                self._conn.execute("DELETE FROM txy_views WHERE path = ? OR substr(path, 1, ?) = ?",
-                                   (top, len(top) + 1, top + "/"))
-                return dataclasses.replace(removal, raw_paths=tuple(self._source_path(key) for key in keys),
-                                           raw_rows=count, raw_bytes=size,
-                                           txy_seen=tuple((self._source_path(key), layer) for key, layer in pairs),
-                                           txy_bytes=txy_bytes)
+                raw_keys: set[str] = set()
+                rows = raw_bytes = txy_bytes = 0
+                pairs: list[tuple[str, str]] = []
+                for named in (False, True):
+                    seen = "" if named else f" AND gone_at IS NULL{used}"
+                    if raw := of("raw", named):
+                        keys, count, size = self._remove_raw_rows(
+                            " WHERE path || '|' || file IN (SELECT value FROM json_each(?))" + seen,
+                            (_dumps([f"{key}|{item.name}" for key, item in raw]),), now)
+                        raw_keys.update(keys)
+                        rows, raw_bytes = rows + count, raw_bytes + size
+                    layers = [f"{item.name}:{key}" for key, item in of("txy", named) if (found := self._conn.execute(
+                        f"SELECT entries FROM txy_layers WHERE path = ? AND layer = ?{seen}",
+                        (key, item.name)).fetchone()) and layer_id(key, item.name, str(found[0])) == item.id]
+                    if layers:
+                        gone, size = self._remove_txy_rows(
+                            " WHERE layer || ':' || path IN (SELECT value FROM json_each(?))", (_dumps(layers),), now)
+                        pairs, txy_bytes = [*pairs, *gone], txy_bytes + size
         except sqlite3.Error as exc:
             raise StoreError(f"Disk cache could not be written: {exc}") from exc
+        return dataclasses.replace(
+            removal, raw_paths=tuple(self._source_path(key) for key in sorted(raw_keys)), raw_rows=rows,
+            raw_bytes=raw_bytes, txy_seen=tuple((self._source_path(key), layer) for key, layer in pairs),
+            txy_bytes=txy_bytes)
+
+    def end_clear(self, kinds: Iterable[str], scope: Scope) -> Removal:
+        """The end of a Clear (the user asked) of ``scope``'s cached data of ``kinds`` (datasets, ``raw``, ``txy``), after
+        ``remove_held`` took what goes; the data still here stays, as it may be the only copy. In one transaction: folder
+        records of ``kinds`` (summaries, histories, subtrees, listings) go, but not those of a folder that keeps data, and
+        a save already running can't bring anything back: the whole store's generations, the root's epoch or each named
+        folder's epochs are bumped (a waiting save that stays is still good). ``roots``, folder flags, constants, presets
+        and saved results stay. ``paths`` None: nothing of any folder is left."""
+        asked = set(kinds)
+        if unknown := asked - set(KINDS) - set(PURGE_KINDS):
+            raise ValueError(f"Unknown cache kinds: {sorted(unknown)}")
+        tables = self._data_tables(asked)
+        where, args = scope.where()
+        try:
+            with self.transaction():
+                if scope.everything:
+                    # (Each kind's generation; record kinds' too, which also stops a folder's first save in flight.)
+                    self._conn.executemany("UPDATE meta SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT) "
+                                           "WHERE key = ?", [(f"gen_{kind}",) for kind in sorted(asked)])
+                elif scope.root:
+                    self._bump_epochs([str(_root_epoch(f"root://{scope.root}"))])
+                else:
+                    for key in scope.keys or ():  # (A folder with nothing cached is fenced too: a save may be on its way.)
+                        self._bump_epochs([*([_raw_epoch(key)] if "raw" in asked else ()),
+                                           *([_txy_epoch(key)] if "txy" in asked else ()),
+                                           *(self._epoch_keys(("datasets",), key) if "datasets" in asked else ())])
+                if not scope.following:
+                    self._refence_waiting(where, args)
+                kept = " UNION ALL ".join(f"SELECT path FROM {table}" for table in (
+                    *self._data_tables(PURGE_KINDS), "pending_saves"))
+                records: list[Kind] = [kind for kind in RECORD_TABLES if kind in asked
+                                       and (kind != "listings" or self._listings_table)]
+                everything = scope.everything and not any(
+                    self._conn.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone()
+                    for table in (*tables, "pending_saves"))
+                paths: set[str] = set()
+                for kind in records:
+                    gone = self._removed_in_parts((kind,), [str(path) for (path,) in self._conn.execute(
+                        f"SELECT path FROM {RECORD_TABLES[kind]} WHERE {where} AND path NOT IN ({kept})", args)])
+                    paths.update(gone.paths or ())
+        except sqlite3.Error as exc:
+            raise StoreError(f"Disk cache could not be written: {exc}") from exc
+        return Removal((*(("datasets",) if "datasets" in asked else ()), *records),
+                       None if everything else tuple(sorted(paths)))
+
+    def _refence_waiting(self, where: str, args: Sequence[Any]) -> None:
+        """Waiting saves a Clear keeps, after it bumped what they were saved under (inside a transaction): as good as
+        before it."""
+        columns = "pending_id, path, parts" if self._pending_parts else "pending_id, path, '[]'"
+        meta = self._meta()
+        for pending_id, path, parts in self._conn.execute(f"SELECT {columns} FROM pending_saves WHERE {where}",
+                                                          tuple(args)).fetchall():
+            if not (units := json.loads(parts or "[]")):
+                self._conn.execute("UPDATE pending_saves SET gen_datasets = ?, epoch = ? WHERE pending_id = ?",
+                                   (int(meta["gen_datasets"]), self._epoch(str(path)), pending_id))
+            else:
+                for unit in units:
+                    guard = unit["guard"]
+                    guard["generations"] = {kind: int(meta[f"gen_{kind}"]) for kind in guard["generations"]}
+                    guard["epochs"] = {key: self._epoch(key) for key in guard["epochs"]}
+                self._conn.execute("UPDATE pending_saves SET parts = ? WHERE pending_id = ?", (_dumps(units), pending_id))
+
+    def _bump_epochs(self, keys: Iterable[str]) -> None:
+        """Fence the saves already running of what these ``folder_epochs`` rows stand for (inside a transaction)."""
+        self._conn.executemany("INSERT INTO folder_epochs (path, epoch) VALUES (?, 1) ON CONFLICT (path) "
+                               "DO UPDATE SET epoch = epoch + 1", [(key,) for key in keys])
+
+    def _removed_in_parts(self, kinds: tuple[Kind, ...], keys: Sequence[str]) -> Removal:
+        """:meth:`remove` of any number of stored keys (inside a transaction): SQLite limits a statement's arguments."""
+        parts = [self.remove(kinds, keys[start:start + 500], _stored_keys=True) for start in range(0, len(keys), 500)]
+        return Removal(kinds, tuple(path for part in parts for path in part.paths or ()),
+                       sum(part.datasets for part in parts), sum(part.dataset_bytes for part in parts))
 
     def remove(self, kinds: Iterable[Kind], paths: Iterable[str] | None = None, *,
                _stored_keys: bool = False) -> Removal:
@@ -4339,31 +4562,30 @@ class CacheStore:
         except sqlite3.Error as exc:
             raise StoreError(f"Disk cache could not be written: {exc}") from exc
 
-    def trim(self, budget: int, set_at: float | None = None, expected: Sequence[str] | None = None) -> Removal:
+    def trim(self, budget: int, set_at: float | None = None, expected: Sequence[str] | None = None,
+             look: Look | None = None) -> Removal | None:
         """Remove other data in Make room's order (``_free_space``: datasets, then in store-v4 TXY layers and
         raw layers; Q45.6, A42.2) until live usage fits ``budget``, and record it as the active budget (set at
         ``set_at``). Only on the user's request (lowering the budget, after a question); never automatic.
         Only copies (group 5) go only with ``expected``, the plan the user was shown (``trim_plan``'s
-        ``items``): then exactly that is removed, or nothing if the plan changed since (S2-1)."""
+        ``items``): then exactly that is removed, or, if the plan changed since, nothing is and the budget isn't
+        recorded either (None, S2-1). With ``look`` but no plan, only folders it looked in lose anything."""
         try:
             with self.transaction():
-                budget = self._active_budget(budget, set_at) or budget
-                if expected is None:
-                    # Measured after each removal: a dataset's records are freed with its file.
-                    return (_combined_removal(self._free_space(budget, None, only_copies=False))
-                            or Removal(("datasets",), ()))
                 self._conn.execute("SAVEPOINT trim_plan")
-                removal = _combined_removal(self._free_space(budget, None))
-                if set(() if removal is None else _removal_items(removal)) != set(expected):
-                    self._conn.execute("ROLLBACK TO trim_plan")  # (Not what the user agreed to: nothing goes.)
+                budget = self._active_budget(budget, set_at) or budget
+                # (Measured after each removal: a dataset's records are freed with its file.)
+                removal = _combined_removal(self._free_space(budget, None, only_copies=expected is not None, look=look))
+                if expected is not None and set(() if removal is None else _removal_items(removal)) != set(expected):
+                    self._conn.execute("ROLLBACK TO trim_plan")
                     self._conn.execute("RELEASE trim_plan")
-                    return Removal(("datasets",), ())
+                    return None
                 self._conn.execute("RELEASE trim_plan")
                 return removal or Removal(("datasets",), ())
         except sqlite3.Error as exc:
             raise StoreError(f"Disk cache could not be written: {exc}") from exc
 
-    def trim_plan(self, budget: int) -> RoomPlan:
+    def trim_plan(self, budget: int, look: Look | None = None) -> RoomPlan:
         """What lowering the budget to ``budget`` would remove, only copies included and named (the question
         step 5 asks from it, S2-1): tried and rolled back, so it is exact. ``possible`` False when even
         removing all of it isn't enough."""
@@ -4371,7 +4593,7 @@ class CacheStore:
             with self.transaction():
                 self._conn.execute("SAVEPOINT trim_plan")
                 try:
-                    removal = _combined_removal(self._free_space(budget, None))
+                    removal = _combined_removal(self._free_space(budget, None, look=look))
                     fits = self._live() <= budget
                 finally:
                     self._conn.execute("ROLLBACK TO trim_plan")
@@ -4382,98 +4604,21 @@ class CacheStore:
             return RoomPlan((), 0, None, None, fits)
         return RoomPlan(tuple(removal.paths or ()), removal.dataset_bytes, None, None, fits, removal.raw_paths,
                         removal.only_copy_paths, removal.raw_bytes, removal.txy_layers, removal.txy_seen,
-                        removal.txy_only, removal.txy_bytes)
+                        removal.txy_only, removal.txy_bytes, removal.data_only)
 
-    def purge_datasets(self, cutoff: float) -> Removal:
-        """Remove datasets not used since ``cutoff`` (a timestamp): :meth:`purge_cached` of datasets alone."""
-        return self.purge_cached(cutoff, ("datasets",))
-
-    def old_layer_folders(self, cutoff: float, kinds: Iterable[str], checking_at: float) -> list[str]:
-        """The folders (as stored: ``root://…``) with TXY or raw layers of ``kinds`` a purge at ``cutoff`` would take
-        if their sources are still there (:meth:`purge_cached`), before a check of each folder started at
-        ``checking_at``. A sighting dated later than that (this computer's clock was ahead then) vouches for nothing
-        now: it is dated just before the check, so only the check counts."""
-        if self.layout < store_v4.LAYOUT:
-            return []
+    def old_folders(self, cutoff: float, kinds: Iterable[str]) -> list[str]:
+        """The folders (as stored: ``root://…``) with cached data of ``kinds`` a purge at ``cutoff`` would take if its
+        files are still there (``held`` with ``unused_since``)."""
         folders: set[str] = set()
         try:
-            with self.transaction():
-                for kind, table in (("raw", "raw_layers"), ("txy", "txy_layers")):
-                    if kind in kinds:
-                        self._conn.execute(f"UPDATE {table} SET seen_at = ? WHERE seen_at >= ?",
-                                           (checking_at - 1, checking_at))
-                        folders.update(str(path) for (path,) in self._conn.execute(
-                            f"SELECT DISTINCT path FROM {table} WHERE last_used < ? AND gone_at IS NULL", (cutoff,)))
-        except sqlite3.Error as exc:
-            raise StoreError(f"Disk cache could not be written: {exc}") from exc
-        return sorted(folders)
-
-    def only_copy_folders(self, folders: Iterable[str], kinds: Iterable[str]) -> set[str]:
-        """Those of ``folders`` (as stored) with an only copy among their raw (``raw``) or TXY (``txy``) layers."""
-        if self.layout < store_v4.LAYOUT:
-            return set()
-        found: set[str] = set()
-        try:
             with self.transaction(write=False):
-                for kind, table in (("raw", "raw_layers"), ("txy", "txy_layers")):
-                    if kind in kinds:
-                        found.update(str(path) for (path,) in self._conn.execute(
-                            f"SELECT DISTINCT path FROM {table} WHERE gone_at IS NOT NULL"))
+                for table in self._data_tables(kinds):
+                    folders.update(str(path) for (path,) in self._conn.execute(
+                        f"SELECT DISTINCT path FROM {table} WHERE last_used < ?"
+                        + ("" if table == "datasets" else " AND gone_at IS NULL"), (cutoff,)))
         except sqlite3.Error as exc:
             raise StoreError(f"Disk cache could not be read: {exc}") from exc
-        return found & set(folders)
-
-    def purge_cached(self, cutoff: float, kinds: Iterable[str] = PURGE_KINDS, *,
-                     seen_since: float = math.inf) -> Removal:
-        """Remove cached data of ``kinds`` (any of :data:`PURGE_KINDS`) not used since ``cutoff`` (a timestamp), in
-        one transaction: ``datasets``; in store-v4 ``txy``, TXY layers with their segments and their folders' views;
-        ``raw``, raw layers. Only layers whose sources a listing found at ``seen_since`` or later go (none by
-        default): only copies stay, named only by Make room and Clear (A47.4, Q47.1; S3-1, Q22.6, C2-9). A layer
-        not marked gone may still be an only copy: its folder may have been moved or deleted since HeLab last
-        listed it. store-v3 has datasets only."""
-        asked = set(kinds)
-        if unknown := asked - set(PURGE_KINDS):
-            raise ValueError(f"Unknown purge kinds: {sorted(unknown)}")
-        try:
-            with self.transaction():
-                paths = [path for (path,) in self._conn.execute(
-                    "SELECT path FROM datasets WHERE last_used < ?", (cutoff,))] if "datasets" in asked else []
-                removal = (self.remove(("datasets",), paths, _stored_keys=True) if "datasets" in asked
-                           else Removal((), ()))
-                return self._with_layers_removed(
-                    removal, " WHERE last_used < ? AND gone_at IS NULL AND seen_at >= ?", (cutoff, seen_since), [],
-                    kinds=asked)
-        except sqlite3.Error as exc:
-            raise StoreError(f"Disk cache could not be written: {exc}") from exc
-
-    def clear_folder_data(self, path: str) -> Removal:
-        """A folder's Clear data cache (``invalidate``): its dataset, and in store-v4 its TXY layers and views and
-        its raw layers whose sources were seen; an only copy stays unless a question names it (S3-1, C2-9).
-        Bumps the folder's epoch, so a load already running (its dataset or TXY guard) can't save it back."""
-        key = self._path_key(path)
-        try:
-            with self.transaction():
-                removal = self.remove(("datasets",), [key], _stored_keys=True)
-                return self._with_layers_removed(removal, " WHERE path = ? AND gone_at IS NULL", (key,), [key])
-        except sqlite3.Error as exc:
-            raise StoreError(f"Disk cache could not be written: {exc}") from exc
-
-    def _with_layers_removed(self, removal: Removal, where: str, args: Sequence[Any],
-                             folders: Sequence[str], *, kinds: Collection[str] = ("raw", "txy")) -> Removal:
-        """In store-v4 (inside a transaction), also remove the raw and TXY layers ``where`` selects (with the
-        TXY layers' folders' views; ``kinds`` says which of the two) and every view of ``folders``; ``removal``
-        with them (unchanged in store-v3)."""
-        if self.layout < store_v4.LAYOUT:
-            return removal
-        now = time.time()
-        keys, count, size = self._remove_raw_rows(where, args, now) if "raw" in kinds else ([], 0, 0)
-        pairs, txy_bytes = self._remove_txy_rows(where, args, now) if "txy" in kinds else ([], 0)
-        for key in folders:
-            self._conn.execute("DELETE FROM txy_views WHERE path = ?", (key,))
-        return dataclasses.replace(removal, raw_paths=tuple(self._source_path(key) for key in keys), raw_rows=count,
-                                   raw_bytes=size,
-                                   txy_seen=tuple((self._source_path(key), layer) for key, layer in pairs),
-                                   txy_bytes=txy_bytes)
+        return sorted(folders)
 
     def purge_records(self, cutoff: float, include_failures: bool = False) -> list[Removal]:
         """Remove folder records not checked (saved) since ``cutoff``: summaries, subfolder

@@ -269,7 +269,8 @@ class FolderInfoWindow(QWidget):
         if clear is not None:
             path, ident = clear
             if path == self.path:
-                self.notice = folder_info.cleared(ident, time.time()) if not message else folder_info.not_cleared(
+                self.notice = folder_info.cleared(
+                    ident, time.time(), any(self.cache.clear_kept(owner))) if not message else folder_info.not_cleared(
                     ident, message)
                 self.request_read()  # (What is left, read again; it rebuilds.)
             return
@@ -419,7 +420,7 @@ class FolderInfoWindow(QWidget):
             self.notice = None
         else:
             self.notice = folder_info.not_cleared(ident, "the disk cache is off this session" if not
-                                                  folder_cache_module.store_options() else
+                                                  folder_cache_module.store_options() else self.cache.clear_refused or
                                                   "it couldn't be queued (the I/O queue is full or HeLab is quitting)")
         self.rebuild()
 

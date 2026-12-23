@@ -11,6 +11,8 @@ from typing import Any, Callable
 import pytest
 from pytestqt.qtbot import QtBot
 
+from helab.io_ops.clearing import cache_clear
+from helab.io_ops.purge import cache_purge
 from helab.utils.order_clock import stamp  # The cache's own clock for its own bookkeeping.
 from helab.io_ops import stores
 from helab.io_ops.admin import cache_admin
@@ -24,6 +26,7 @@ from helab.utils.cache_store import (
 )
 from helab.utils.folder_cache import FolderCache, get_folder_cache, store_options
 from helab.utils.io_service import IORequest, IOService
+from clearing_helpers import purge_all
 
 
 def record(size: int = 0) -> DatasetRecord:
@@ -195,7 +198,7 @@ def test_purge_estimates_equal_what_is_freed(store: CacheStore) -> None:
     inventory = store.inventory()
     estimate = purge_estimate(inventory, cutoff, datasets=True)
     assert estimate == {"datasets": 2, "bytes": 3000 + 4000}
-    removal = store.purge_datasets(cutoff)
+    removal = purge_all(store, cutoff, ("datasets",))
     assert (removal.datasets, removal.dataset_bytes) == (estimate["datasets"], estimate["bytes"])
     assert dataset_paths(store) == {"d0", "d1"}
     for include_failures in (False, True):
@@ -215,7 +218,7 @@ def test_trim_removes_least_recently_used_datasets_and_keeps_records(store: Cach
     store.save_record("summaries", "a", {"v": 1}, guard)
     store.save_record("histories", "a", {"failures": [{"x": 1}]}, guard)
     removal = store.trim(store.usage() - 4000)
-    assert removal.paths == ("a", "b") and dataset_paths(store) == {"c"}
+    assert removal is not None and removal.paths == ("a", "b") and dataset_paths(store) == {"c"}
     assert store.read_record("summaries", "a").found and store.read_record("histories", "a").found
 
 
@@ -253,7 +256,8 @@ def run_load(source: Path, tmp_path: Path, options: dict[str, Any],
 
 def admin(options: dict[str, Any], action: str, **params: Any) -> list[dict[str, Any]]:
     events: list[Any] = []
-    cache_admin(options, action, events.append, **params)
+    (cache_clear if action == "clear" and "datasets" in params["kinds"] else cache_admin)(
+        options, action, events.append, **params)
     return events
 
 
@@ -294,8 +298,9 @@ def test_inventory_clear_purge_trim_and_discard_through_the_helper(tmp_path: Pat
     assert inventory["datasets"]["count"] == 1 and inventory["summaries"]["count"] == 1
     assert inventory["histories"] == {"count": 1, "blocked": 0}
     estimate = purge_estimate(inventory, time.time() + 1, datasets=True)
-    events = admin(options, "purge", what="datasets", cutoff=time.time() + 1)
-    assert events[-1]["removed"] == {"datasets": estimate["datasets"]} and events[-1]["bytes"] == estimate["bytes"]
+    purged: list[Any] = []
+    cache_purge(options, "datasets", time.time() + 1, purged.append)  # (It looks in the folder first.)
+    assert purged[-1]["removed"] == {"datasets": estimate["datasets"]} and purged[-1]["bytes"] == estimate["bytes"]
     events = admin(options, "clear", kinds=["summaries"])
     assert events[0] == {"kind": "removed", "kinds": ["summaries"], "paths": None, "datasets": 0, "bytes": 0}
     run_load(source, tmp_path, options)
@@ -312,7 +317,7 @@ def removal_during(kind: str, options: dict[str, Any], path: str) -> None:
     elif kind == "clear":
         admin(options, "clear", kinds=["datasets", "summaries"])
     elif kind == "purge":
-        admin(options, "purge", what="datasets", cutoff=time.time() + 60)
+        cache_purge(options, "datasets", time.time() + 60, lambda event: None)
         admin(options, "purge", what="records", cutoff=time.time() + 60, include_failures=True)
     elif kind == "trim":
         admin(options, "trim", budget=0)
@@ -457,7 +462,7 @@ def test_cleanup_deadlines_schedule_one_sweep_without_a_restart(
     try:
         owner = cache.cache_admin("clear", kinds=["datasets"])
         request = next(r for r in service.pending if r.owner == owner)
-        assert request.operation == "cache_admin" and request.lane == "" and request.payload["params"] == {
+        assert request.operation == "cache_clear" and request.lane == "" and request.payload["params"] == {
             "kinds": ["datasets"]}
         soon = time.time() + 0.2
         emit_all(service, request, {"kind": "removed", "kinds": ["datasets"], "paths": None, "datasets": 0,
@@ -670,7 +675,7 @@ def test_trim_measures_after_each_removal(store: CacheStore) -> None:
     store.touch_dataset("old", 1)
     save(store, "new", 1000, last_used=2)
     removal = store.trim(store.usage() - 100_000)
-    assert removal.paths == ("old",) and dataset_paths(store) == {"new"}
+    assert removal is not None and removal.paths == ("old",) and dataset_paths(store) == {"new"}
 
 
 def test_make_room_preview_is_what_make_room_removes(store: CacheStore) -> None:

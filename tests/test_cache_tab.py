@@ -29,6 +29,7 @@ from helab.views.CacheTab import CacheTab, RamBudgetSpinBox
 from helab.views.SettingsDialog import SettingsDialog
 from helab.views.FolderDetailsPanel import FolderDetailsPanel
 from helab.views.FolderExplorer import AUTO_LOAD_PAUSED, FolderExplorer
+from clearing_helpers import clear_answered
 
 GB = 10**9
 GiB = 2**30
@@ -43,7 +44,8 @@ def frozen_cache(monkeypatch: pytest.MonkeyPatch) -> tuple[IOService, FolderCach
 
 
 def admin_request(service: IOService, action: str) -> IORequest:
-    return next(r for r in reversed(service.pending) if r.operation == "cache_admin" and r.payload["action"] == action)
+    return next(r for r in reversed(service.pending) if r.operation in ("cache_admin", "cache_clear")
+                and r.payload["action"] == action)
 
 
 def finish(service: IOService, request: IORequest, *events: dict[str, Any]) -> None:
@@ -78,7 +80,7 @@ def make_tab(qtbot: QtBot, cache: FolderCache, tmp_path: Path) -> tuple[CacheTab
     qtbot.addWidget(tab)
     asked: list[tuple[str, str, str]] = []
 
-    def confirm(title: str, text: str, verb: str) -> bool:
+    def confirm(title: str, text: str, verb: str, details: str = "") -> bool:
         asked.append((title, text, verb))
         return True
     tab.confirm = confirm
@@ -197,8 +199,8 @@ def test_purges_ask_with_the_estimate_and_send_the_cutoff(
         tab.dataset_days.setValue(30)
         tab.purge_datasets_button.click()
         assert "2 folders (2.0 GB) not used in the last 30 days" in asked[-1][1]
-        request = admin_request(service, "purge")
-        params = request.payload["params"]
+        request = next(r for r in service.pending if r.operation == "cache_purge")
+        params = request.payload
         assert params["what"] == "datasets" and abs(params["cutoff"] - (time.time() - 30 * DAY)) < 5
         finish(service, request, {"kind": "admin_result", "action": "purge", "next_deadline": None})
         finish(service, admin_request(service, "inventory"), {"kind": "inventory", "inventory": inventory()})
@@ -970,7 +972,7 @@ def test_a_slow_inventory_never_undoes_a_newer_clear(
             store.start_dataset_job("/a"))
         slow = store.inventory(budget)  # Measured now; its helper is still sizing files.
     cleared: list[Any] = []
-    cache_admin(options, "clear", cleared.append)
+    clear_answered(options, "clear", cleared.append)
     after = cleared[-1]["usage"]
     assert slow["usage"] >= 0.8 * budget > after
     monkeypatch.setattr("helab.utils.folder_cache._disk_budget", budget)
@@ -1045,7 +1047,7 @@ def test_a_trim_records_its_budget_only_if_it_runs(tmp_path: Path, monkeypatch: 
     set_at = time.time()
     options: dict[str, Any] = {"directory": root, "budget": GB, "budget_set_at": set_at - 60}
 
-    def fail(self: CacheStore, budget: int, set_at: float | None = None) -> Any:
+    def fail(self: CacheStore, budget: int, set_at: float | None = None, *_: Any) -> Any:
         raise RuntimeError("database is locked")
     with monkeypatch.context() as patch:
         patch.setattr(CacheStore, "trim", fail)
