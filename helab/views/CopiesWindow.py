@@ -60,10 +60,7 @@ def recent_seconds() -> float:
 
 
 def saved_compression() -> Compression:
-    try:
-        return Compression.parse(str(read_setting(app_settings(), ZIP_COMPRESSION_SETTING)))
-    except ValueError:
-        return methods.DEFAULT
+    return Compression.known(str(read_setting(app_settings(), ZIP_COMPRESSION_SETTING))) or methods.DEFAULT
 
 
 def found_text(found: dict[str, Any]) -> str:
@@ -332,7 +329,10 @@ class PackFolderDialog(CopyFolderDialog):
 
     def _compare(self) -> None:
         dialog = ZipBenchmarkDialog(self.copies, self.source, self)
-        dialog.finished.connect(lambda _result: self.fill_presets(str(read_setting(app_settings(), ZIP_PRESET_SETTING))))
+        # Closing without saving keeps what is chosen here; closing this window stops a comparison.
+        dialog.finished.connect(lambda _result: self.fill_presets(str(
+            read_setting(app_settings(), ZIP_PRESET_SETTING) if dialog.saved_any else self.preset.currentData() or "")))
+        self.finished.connect(dialog.close)
         dialog.show()
 
     def compression(self) -> Compression:
@@ -448,7 +448,9 @@ def details_text(copies: FolderCopies, record: Record) -> str:
         packed = record.packed_bytes
         lines[-1] += (f" in {byte_size(packed, 'disk')} ({record.bytes / packed:.2f}× smaller)"
                       if packed and record.step in ("verified", "placed") else "")
-        lines.append(f"Compression: {Compression.parse(str(record.options.get('compression') or 'store')).label}")
+        named = str(record.options.get("compression") or "store")
+        choice = Compression.known(named)
+        lines.append(f"Compression: {choice.label if choice is not None else f'{named} (not known to this HeLab)'}")
         if record.left_out:
             lines.append(f"Not the whole folder: {record.left_out:,} files of kinds you left out aren't in it.")
     if record.step == "placed":
@@ -459,13 +461,14 @@ def details_text(copies: FolderCopies, record: Record) -> str:
             lines.append("That drive keeps files' dates more coarsely, so HeLab reads the copy afresh rather than "
                          "using data cached for the original, and shot times may be up to 2 s off.")
         if record.drift:
-            lines.append(f"The files' contents are what was copied, but {record.drift}.")
+            lines.append(f"Besides, {record.drift}." if record.error else
+                         f"The files' contents are what was copied, but {record.drift}.")
         if record.cache_note:
             lines.append(record.cache_note)
         if record.original:
             lines.append(f"The original is marked as deletable: {record.original}")
         if said := copies.said.get(record.id):
-            lines.append(f"The original wasn't marked. {said}")
+            lines.append(said)
         if record.skipped:
             lines.append(f"{record.skipped:,} system files (.DS_Store, Thumbs.db…) stayed behind.")
     return "\n".join(lines)
@@ -528,6 +531,7 @@ class CopiesWindow(QDialog):
         self.copies = copies
         self.ask_discard: Callable[[Record], bool] = self._ask_discard  # (Replaced in tests.)
         self.ask_mark: Callable[[Record], bool] = self._ask_mark
+        self.ask_forget: Callable[[Record], bool] = self._ask_forget
         self.setWindowTitle("Copies")
         self.setModal(False)
         self.resize(860, 380)
@@ -685,8 +689,22 @@ class CopiesWindow(QDialog):
             self._said(self.copies.recheck(record.id))
 
     def _forget(self) -> None:
-        if (record := self.selected()) is not None:
+        record = self.selected()
+        if record is not None and (not self.copies.last_to_know(record) or self.ask_forget(record)):
             self._said(self.copies.forget(record.id))
+
+    def _ask_forget(self, record: Record) -> bool:
+        box = QMessageBox(QMessageBox.Icon.Question, "Remove from the list?",
+                          f"The original of {name_of(record.source)} is marked as deletable, and no other line here can undo "
+                          "that.", parent=self)
+        box.setInformativeText(f"No folder is touched. The original stays:\n{record.original}\n\nTo give it its name back later, "
+                               f"rename it yourself to “{name_of(record.source)}”.")
+        remove = box.addButton("Remove from list", QMessageBox.ButtonRole.DestructiveRole)
+        cancel = box.addButton(QMessageBox.StandardButton.Cancel)
+        identify_buttons(box, "copies_forget")
+        box.setDefaultButton(cancel)
+        box.exec()
+        return box.clickedButton() is remove
 
     def _show(self) -> None:
         if (record := self.selected()) is not None and record.step == "placed":

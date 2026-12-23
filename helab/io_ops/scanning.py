@@ -4,7 +4,7 @@ from __future__ import annotations
 import time
 from typing import Any, TYPE_CHECKING
 
-from helab.io_ops import metadata, stores
+from helab.io_ops import archives, metadata, stores
 from helab.io_ops.events import DatasetFlags, ScanStatusEvent, SubtreeSavedEvent
 from helab.io_ops.fingerprints import _clock_ahead, _settled
 from helab.io_ops.infra import Emit, Heartbeat, _entry_stat, _is_dir, _scandir, emit
@@ -30,6 +30,10 @@ def scan(path: str, send: Emit = emit, cache_options: dict[str, Any] | None = No
     from helab.utils.cache_store import StoreError
     from helab.utils.scan_history import ScanSkipped, begin_scan, write_outcome
     send({"kind": "scan_mode", "mode": "metadata"})
+    if not manual and archives.still_written(path):
+        # (A zip being copied or packed can't be read yet: that is no failure of the folder's, which would stop later scans.)
+        send({"kind": "scan_mode", "mode": "skipped"})
+        return
     store, cache_off = _store_or_off(cache_options, send, path)
     # Whether this folder has saved history that may be unreadable now.
     saved_history = bool(cache_options) and not cache_off

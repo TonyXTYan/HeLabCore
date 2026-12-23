@@ -29,6 +29,7 @@ from typing import Any, Collection, Iterable, Literal, Mapping, NamedTuple, TYPE
 from urllib.parse import unquote
 
 from helab.io_ops import fingerprints, helab_txy, stores
+from helab.io_ops.archives import SourceFile
 from helab.io_ops.events import DifferentFile, RepointedEvent, RepointedRun
 from helab.io_ops.infra import Emit, Heartbeat, Pause, _guard, _isdir, _trace, _traced_error, emit
 from helab.io_ops.looking import Found, Looker, shown_path
@@ -378,8 +379,8 @@ class _Mover:
         blocks: list[bytes] = []
         size = 0
         try:
-            with open(path, "rb") as stream:
-                before = os.fstat(stream.fileno())
+            with SourceFile(path) as stream:  # (On a disk, or in a zip that the run was packed into.)
+                before = stream.stat()
                 while block := stream.read(READ_BLOCK):
                     size += len(block)
                     if digest is None:
@@ -387,7 +388,7 @@ class _Mover:
                     else:
                         digest.update(block)
                     self.beat(0)
-                after = os.fstat(stream.fileno())
+                after = stream.stat()
         except OSError as exc:
             _traced_error("read", path, "repoint: comparing", exc)
             return None

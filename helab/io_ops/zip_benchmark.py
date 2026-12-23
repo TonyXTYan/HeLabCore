@@ -1,7 +1,7 @@
 """Measuring how each compression does on the user's own run and drive (``zip_benchmark``).
 
 A sample of the run, files evenly spaced through it so that early and late shots and each kind of file count as they do
-in the run, is read into memory. Each choice then packs it, on as many cores as a real pack uses, into one zip on the
+in the run, is read into memory and shuffled (``mixed``), so that a choice that stops early still measured every kind. Each choice then packs it, on as many cores as a real pack uses, into one zip on the
 drive the zips would go to, and reads it back on one core, as loading a run does. Times are the wall clock's,
 with the zip sent to the disk (``fsync``) and read past the OS's file cache (``diskio``), which would otherwise make every
 drive as quick as memory. A slow choice stops after ``PACK_SECONDS``, with fewer files.
@@ -63,6 +63,8 @@ def clean(place: str, task: str) -> bool:
             os.remove(os.path.join(folder, name))
         except FileNotFoundError:
             pass
+        except OSError:  # (Held open, as by a virus scanner on Windows. The mark stays for the next try.)
+            return False
     try:
         os.rmdir(folder)
     except OSError:
@@ -85,6 +87,12 @@ def sample_of(files: Sequence[Found], limit: int) -> list[Found]:
             found.append(file)
             left -= min(file.size, ONE_FILE)
     return found
+
+
+def mixed(count: int) -> list[int]:
+    """The order to pack ``count`` files in: any first part of it is spread evenly over the whole (steps of the golden
+    ratio)."""
+    return sorted(range(count), key=lambda index: (index + 1) * 0.6180339887498949 % 1)
 
 
 def _read_sample(source: str, files: Sequence[Found], beat: Heartbeat) -> tuple[list[tuple[Found, bytes]], float]:
@@ -143,7 +151,7 @@ def pack_sample(path: str, sample: Sequence[tuple[Found, bytes]], choice: Compre
         zip_write.finish(stream, entries)
         diskio.written(stream)
         end = stream.tell()
-    return len(entries), size, end, time.perf_counter() - start
+    return len(entries), size, end, max(time.perf_counter() - start, 1e-9)
 
 
 def read_sample(path: str) -> tuple[int, float, bool]:
@@ -165,13 +173,14 @@ def read_sample(path: str) -> tuple[int, float, bool]:
                 seconds = time.perf_counter() - start
             finally:
                 archive.close()
+        seconds = max(seconds, 1e-9)  # (A coarse clock can say 0.)
         if not best[1] or size / seconds > best[0] / best[1]:
             best = (size, seconds)
     return best[0], best[1], uncached
 
 
-def measure(source: str, place: str, task: str, choices: Sequence[str], sample_bytes: int, send: Emit = emit) -> None:
-    beat = Heartbeat(send, "zip benchmark")
+def _checked(source: str, place: str, sample_bytes: int, beat: Heartbeat) -> tuple[transfer.Listing, list[Found]]:
+    """The run and its sample; raises what stops a measurement. Nothing is made yet."""
     if archives.find(source) is not None:
         raise TransferError(f"{source} is in a zip file already.")
     listing = transfer.list_run(source, beat, "zip benchmark: listing")
@@ -193,14 +202,34 @@ def measure(source: str, place: str, task: str, choices: Sequence[str], sample_b
     if free < needed:
         raise TransferError(f"Not enough space there: {byte_size(needed, 'disk')} needed for the test zips, "
                             f"{byte_size(free, 'disk')} free.")
-    sample, seconds = _read_sample(source, chosen, beat)
+    return listing, chosen
+
+
+def measure(source: str, place: str, task: str, choices: Sequence[str], sample_bytes: int, send: Emit = emit) -> None:
+    """Send the numbers, and at the end, failed or not, whether the test zips' folder is gone."""
+    beat = Heartbeat(send, "zip benchmark")
+    gone = True  # (Nothing made yet.)
+    try:
+        listing, chosen = _checked(source, place, sample_bytes, beat)
+        sample, seconds = _read_sample(source, chosen, beat)
+        gone = False
+        try:
+            _measure(listing, sample, seconds, scratch_path(place, task), choices, beat, send)
+        finally:
+            gone = clean(place, task)
+    finally:
+        send({"kind": "zip_benchmark_cleaned", "place": place, "id": task, "gone": gone})
+
+
+def _measure(listing: transfer.Listing, sample: list[tuple[Found, bytes]], seconds: float, scratch: str,
+             choices: Sequence[str], beat: Heartbeat, send: Emit) -> None:
     size = sum(len(data) for _, data in sample)
     told: ZipBenchmarkSampleEvent = {
         "kind": "zip_benchmark_sample", "files": len(sample), "bytes": size, "run_files": len(listing.files),
         "run_bytes": listing.bytes, "source_speed": size / seconds if seconds > 0 else 0.0,
         "cores": packing.threads()}
     send(told)
-    scratch = scratch_path(place, task)
+    sample = [sample[index] for index in mixed(len(sample))]  # (Read in the run's order, as a pack reads it.)
     path = os.path.join(scratch, ZIP)
     try:
         os.mkdir(scratch)
@@ -219,8 +248,6 @@ def measure(source: str, place: str, task: str, choices: Sequence[str], sample_b
             send({"kind": "zip_benchmark_result", "measured": dict(found.__dict__)})
     except OSError as exc:
         transfer._failed("The test zip couldn't be written or read there", exc)
-    finally:
-        clean(place, task)
 
 
 def zip_benchmark(request: Mapping[str, Any], send: Emit = emit) -> None:
@@ -231,10 +258,8 @@ def zip_benchmark(request: Mapping[str, Any], send: Emit = emit) -> None:
     elif request["action"] == "run":
         measure(str(request["path"]), place, task, [str(choice) for choice in request["choices"]],
                 int(request["sample_bytes"]), send)
-        send({"kind": "zip_benchmark_cleaned", "place": place, "id": task,
-              "gone": not os.path.lexists(scratch_path(place, task))})
     else:
         raise ValueError(f"Unknown action: {request['action']}")
 
 
-__all__ = ["clean", "measure", "pack_sample", "read_sample", "sample_of", "scratch_path", "zip_benchmark"]
+__all__ = ["clean", "measure", "mixed", "pack_sample", "read_sample", "sample_of", "scratch_path", "zip_benchmark"]

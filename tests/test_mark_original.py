@@ -2,6 +2,7 @@
 what was copied; never deleted, never over another folder. Everything is in the tests' temp folder."""
 from __future__ import annotations
 
+from dataclasses import replace
 import os
 from pathlib import Path
 import shutil
@@ -12,14 +13,14 @@ import pytest
 from PyQt6.QtWidgets import QLabel
 from pytestqt.qtbot import QtBot
 
-from helab.archive import records
+from helab.archive import diskio, records
 from helab.archive.records import Record
 from helab.io_ops import transfer
 from helab.io_ops.transfer import TransferError
 from helab.utils.settings_defaults import COPIES_NEEDED_SETTING
 from helab.utils.settings_store import app_settings
 from helab.views.CopiesWindow import CopiesWindow, MarkDialog
-from helab.views.folder_copies import copies_needed
+from helab.views.folder_copies import Job as AppJob, copies_needed
 
 from test_folder_copies import App, app, still, told  # noqa: F401  (The fixtures.)
 from test_transfer import Job, contents, everything
@@ -197,18 +198,155 @@ def test_a_zip_without_every_kind_of_file_never_counts(job: Job) -> None:
         mark(job, needed=2)
 
 
-def test_a_stop_after_the_rename_is_noted_the_next_time(job: Job, monkeypatch: pytest.MonkeyPatch) -> None:
-    rename = transfer._rename_original
+class Stopped(BaseException):
+    """The helper killed: nothing after it runs."""
 
-    def stop(path: str, target: str) -> None:
-        rename(path, target)
-        raise KeyboardInterrupt
+
+def stop_at(monkeypatch: pytest.MonkeyPatch, step: int, error: BaseException) -> list[str]:
+    """Raise ``error`` at the ``step``-th write of a record or rename of the original (even: before it, odd: after it)."""
+    done: list[str] = []
+    save, rename = records.save, diskio.rename_new
+
+    def stopping(name: str, act: Callable[..., Any]) -> Callable[..., Any]:
+        def wrapped(*args: Any, **more: Any) -> Any:
+            if name == "save" and "original" not in more:
+                return act(*args, **more)  # (A recheck's.)
+            if len(done) * 2 == step:
+                done.append(f"before {name}")
+                raise error
+            found = act(*args, **more)
+            done.append(name)
+            if len(done) * 2 - 1 == step:
+                raise error
+            return found
+        return wrapped
+    monkeypatch.setattr(records, "save", stopping("save", save))
+    monkeypatch.setattr(diskio, "rename_new", stopping("rename", rename))
+    return done
+
+
+@pytest.fixture
+def three(job: Job) -> list[str]:
+    """Two copies and a zip of one run: their ids."""
+    return [job.record.id, another(job).id, another(job, "pack", "third.zip").id]
+
+
+def originals(job: Job) -> set[str]:
+    return {record.original for record in records.load_all(job.app)}
+
+
+@pytest.mark.parametrize("undone_by", [0, 1, 2])
+@pytest.mark.parametrize("marked_by", [0, 1, 2])
+def test_any_copy_gives_the_name_back(job: Job, three: list[str], marked_by: int, undone_by: int) -> None:
+    for _ in range(2):  # (And it can be marked again.)
+        transfer.mark(records.load(job.app, three[marked_by]), job.app, SUFFIX, 3, job.send)
+        assert originals(job) == {str(marked(job))} and not job.source.exists() and contents(marked(job)) == job.before
+        transfer.unmark(records.load(job.app, three[undone_by]), job.app, job.send)
+        assert originals(job) == {""} and not marked(job).exists() and everything(job.source) == job.source_names
+        job.check_source()
+
+
+@pytest.mark.parametrize("error", [Stopped(), OSError(28, "No space left on device")], ids=["killed", "disk full"])
+@pytest.mark.parametrize("undoing", [False, True], ids=["mark", "undo"])
+def test_wherever_it_stops_the_name_and_files_come_back(
+        job: Job, three: list[str], monkeypatch: pytest.MonkeyPatch, undoing: bool, error: BaseException) -> None:
+    """Stopped before and after each write of a record and the rename: the folder is always whole under one of its two
+    names, the records say which, and Undo mark from any copy that says it is marked gives it its own name back."""
+    steps = 0
+    for step in range(20):
+        if undoing:
+            transfer.mark(records.load(job.app, three[0]), job.app, SUFFIX, 3, job.send)
+        with monkeypatch.context() as patch:
+            done = stop_at(patch, step, error)
+            try:
+                if undoing:
+                    transfer.unmark(records.load(job.app, three[1]), job.app, job.send)
+                else:
+                    transfer.mark(records.load(job.app, three[0]), job.app, SUFFIX, 3, job.send)
+                stopped = False
+            except (Stopped, TransferError):
+                stopped = True
+        assert job.source.exists() != marked(job).exists(), done
+        here = job.source if job.source.exists() else marked(job)
+        assert contents(here) == job.before and everything(here) == job.source_names, done
+        naming = [task for task in three if records.load(job.app, task).original]
+        assert here == job.source or naming, done  # (The new name is never on the disk alone.)
+        assert originals(job) <= {"", str(marked(job))}
+        if naming:
+            transfer.unmark(records.load(job.app, naming[step % len(naming)]), job.app, job.send)
+        assert originals(job) == {""}
+        job.check_source()
+        steps += stopped
+        if not stopped and len(done) < step // 2:
+            break
+    assert steps >= 7  # (Three records and the rename, before and after each; a rename that says it failed but didn't goes on.)
+
+
+@pytest.mark.parametrize("renamed", [False, True])
+def test_a_drive_that_goes_as_the_original_is_renamed(job: Job, three: list[str], monkeypatch: pytest.MonkeyPatch,
+                                                      renamed: bool) -> None:
+    away, rename = job.source.parent.with_name("unplugged"), diskio.rename_new
+
+    def unplug(old: str, new: str) -> None:
+        if renamed:
+            rename(old, new)
+        job.source.parent.rename(away)
+        raise OSError(5, "Input/output error")
     with monkeypatch.context() as patch:
-        patch.setattr(transfer, "_rename_original", stop)
-        with pytest.raises(KeyboardInterrupt):
-            mark(job)
-    assert not job.saved().original and marked(job).exists()
-    assert mark(job).original == str(marked(job))
+        patch.setattr(diskio, "rename_new", unplug)
+        with pytest.raises(TransferError, match="is its drive connected"):
+            mark(job, needed=3)
+    assert originals(job) == {str(marked(job))}
+    with pytest.raises(TransferError, match="connect it and try again"):
+        transfer.unmark(records.load(job.app, three[1]), job.app, job.send)
+    away.rename(job.source.parent)
+    transfer.unmark(records.load(job.app, three[1]), job.app, job.send)
+    assert originals(job) == {""}
+    job.check_source()
+
+
+def test_an_original_renamed_by_hand_is_noted_after_the_same_checks(job: Job, three: list[str]) -> None:
+    job.source.rename(marked(job))
+    (Path(records.load(job.app, three[1]).target) / "d2.txt").write_bytes(b"rot")
+    with pytest.raises(TransferError, match="3 checked copies are needed and 2 were found"):
+        mark(job, needed=3)
+    assert originals(job) == {""}
+    assert mark(job, needed=2).original == str(marked(job)) and originals(job) == {str(marked(job))}
+    transfer.unmark(records.load(job.app, three[2]), job.app, job.send)
+    job.check_source()
+
+
+def test_a_marked_original_isnt_marked_again_under_its_new_name(job: Job) -> None:
+    mark(job)
+    of_marked = transfer.run(records.new("copy", str(marked(job)), str(job.drive / "of marked")), job.app, job.send)
+    with pytest.raises(TransferError, match="marked as deletable already"):
+        transfer.mark(of_marked, job.app, SUFFIX, 1, job.send)
+    transfer.unmark(job.saved(), job.app, job.send)
+    with pytest.raises(TransferError, match="isn't there"):
+        transfer.mark(of_marked, job.app, SUFFIX, 1, job.send)
+    job.check_source()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="links need a right there")
+def test_a_link_to_the_original_is_never_what_gets_marked(job: Job) -> None:
+    moved = job.source.with_name("moved")
+    job.source.rename(moved)
+    job.source.symlink_to(moved, target_is_directory=True)
+    with pytest.raises(TransferError, match="a link to one"):
+        mark(job)
+    assert job.source.is_symlink() and contents(moved) == job.before
+
+
+def test_undo_says_where_things_are_when_it_cant(job: Job) -> None:
+    mark(job)
+    away = job.source.with_name("away")
+    marked(job).rename(away)
+    with pytest.raises(TransferError) as raised:
+        transfer.unmark(job.saved(), job.app, job.send)
+    assert str(marked(job)) in str(raised.value) and str(job.source) in str(raised.value) and job.saved().original
+    away.rename(marked(job))
+    transfer.unmark(job.saved(), job.app, job.send)
+    job.check_source()
 
 
 def test_a_name_that_cant_be_used_is_refused(job: Job) -> None:
@@ -310,3 +448,75 @@ def test_the_name_is_typed_and_the_setting_asks_for_more_copies(app: App, qtbot:
         dialog.typed.setText(text)
         assert dialog.ok.isEnabled() == ready
     assert app.copies.copies_short(record) == ""
+
+
+def test_two_copies_in_the_app_share_the_mark_and_either_undoes_it(app: App, qtbot: QtBot) -> None:  # noqa: F811
+    for name in ("run_1", "second"):
+        assert app.copies.start(str(app.source), str(app.drive / name)) == ""
+        qtbot.waitUntil(lambda: not app.copies.jobs, timeout=30_000)
+    first, second = (next(record.id for record in app.copies.records.values() if record.target.endswith(name))
+                     for name in ("run_1", "second"))
+    renamed = app.source.with_name("run_1 (deletable)")
+    window = CopiesWindow(app.copies)
+    qtbot.addWidget(window)
+    asked: list[str] = []
+    def refuse(record: Record) -> bool:
+        asked.append(record.id)
+        return False
+    window.ask_forget = refuse
+    for marks, undoes in ((first, second), (second, first)):
+        assert app.copies.mark(marks) == ""
+        for action in ("unmark", "forget", "recheck", "mark"):  # (Its line is read and written by the other's job.)
+            assert "wait" in app.copies.refusal(undoes, action)
+        qtbot.waitUntil(lambda: not app.copies.jobs, timeout=30_000)
+        assert renamed.exists() and not app.source.exists()
+        assert {record.original for record in app.copies.records.values()} == {str(renamed)}
+        window.show_window(undoes)
+        assert window.mark_button.text() == "Undo mark" and window.mark_button.isEnabled()
+        window.mark_button.click()
+        assert "getting its name back" in app.copies.copying(str(renamed))
+        qtbot.waitUntil(lambda: not app.copies.jobs, timeout=30_000)
+        assert app.source.exists() and not renamed.exists()
+        assert {record.original for record in app.copies.records.values()} == {""}
+    # Off the list, the other still undoes it; the last one that can asks first.
+    assert app.copies.mark(first) == ""
+    qtbot.waitUntil(lambda: not app.copies.jobs, timeout=30_000)
+    window.show_window(first)
+    window.forget_button.click()
+    assert first not in app.copies.records and not asked
+    window.show_window(second)
+    window.forget_button.click()
+    assert asked == [second] and second in app.copies.records
+    window.mark_button.click()
+    qtbot.waitUntil(lambda: not app.copies.jobs, timeout=30_000)
+    assert app.source.exists() and not renamed.exists()
+
+
+def test_a_helper_killed_while_marking_leaves_undo_to_press(app: App, qtbot: QtBot) -> None:  # noqa: F811
+    app_settings().setValue(COPIES_NEEDED_SETTING, 1)
+    assert app.copies.start(str(app.source), str(app.drive / "run_1")) == ""
+    qtbot.waitUntil(lambda: not app.copies.jobs, timeout=30_000)
+    record = app.record()
+    app.copies.jobs[record.id] = AppJob("mark")
+    app.source.rename(app.source.with_name("run_1 (deletable)"))
+    records.save(app.copies.app_dir, record, original=str(app.source.with_name("run_1 (deletable)")))
+    del app.copies.jobs[record.id]
+    app.copies._ended(record.id, AppJob("mark"), "cancelled", "")  # (Killed: it never said what it had written.)
+    window = CopiesWindow(app.copies)
+    qtbot.addWidget(window)
+    window.show_window(record.id)
+    assert "Marking stopped partway. Undo mark gives" in window.details.text()
+    assert window.mark_button.text() == "Undo mark"
+    window.mark_button.click()
+    qtbot.waitUntil(lambda: not app.copies.jobs, timeout=30_000)
+    assert app.source.exists() and not app.record().original and "partway" not in window.details.text()
+
+
+def test_undo_is_refused_while_live_or_a_conversion_uses_the_marked_folder(  # (As marking is.)
+        app: App, qtbot: QtBot, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    assert app.copies.start(str(app.source), str(app.drive / "run_1")) == ""
+    qtbot.waitUntil(lambda: not app.copies.jobs, timeout=30_000)
+    record = app.record()
+    app.copies.records[record.id] = replace(record, original="/marked")
+    monkeypatch.setattr(app.copies, "in_use", lambda path: "Live is on" if path == "/marked" else "")
+    assert app.copies.refusal(record.id, "unmark") == "Live is on"
