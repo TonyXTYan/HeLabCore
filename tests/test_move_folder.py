@@ -2,6 +2,7 @@
 original left as it was. Real copies and compares run in real helpers, on synthetic runs in the tests' temp folder."""
 from __future__ import annotations
 
+import json
 import os
 import shutil
 from pathlib import Path
@@ -25,6 +26,8 @@ from helab.views.folder_copies import FolderCopies, cache_text
 
 from test_folder_copies import told  # noqa: F401  (The fixture.)
 from test_only_copies import Archive, make_marker
+from test_raw_fill import done, fill
+from test_repoint import converted_on_read, save_as_live, times_lost
 from test_repoint_dialogs import outcome
 from test_transfer import contents
 from test_txy_loading import first, opened, run_load
@@ -182,6 +185,35 @@ def test_a_day_of_runs_moves_whole_and_says_which_constants_stay_behind(moving: 
     record = moving.record()
     assert record.cache_at and moving.cached(target / moving.run.name) == (2, 2)
     assert "constants set on" in record.cache_note and str(day) in record.cache_note
+
+
+@pytest.mark.parametrize("live", [False, True], ids=["a load's", "Live's"])
+def test_shots_converted_when_read_follow_and_are_found_there(moving: Moving, qtbot: QtBot, tmp_path: Path, live: bool) -> None:
+    """Rows made from raw files, and the view that lists them, follow into a copy whose drive changed the files' dates: both
+    name each shot's file alike there, so nothing is read or converted again."""
+    (tmp_path / "raw only").mkdir()
+    archive, choice = converted_on_read(tmp_path / "raw only")
+    source = archive.folders["run"]
+    assert done(fill(source, archive.options))["saved"] == 2
+    if live:
+        save_as_live(archive, choice, tmp_path / "held")
+    moving.archive.options = archive.options  # (What the app's cache uses; read when it is asked for.)
+    target = tmp_path / "other drive"
+    target.mkdir()
+    make_marker(target, archive.options)
+    assert moving.copies.start(str(source), str(target / "run_7")) == ""
+    moving.wait(qtbot)
+    at = times_lost(target / "run_7")
+    assert moving.copies.follow(moving.record().id) == ""
+    moving.wait(qtbot)
+    assert moving.record().cache_at, moving.record().cache_note
+    with opened(archive.options, target) as store:
+        [view] = [json.loads(text) for (text,) in store._conn.execute("SELECT fingerprint FROM txy_views")]
+        [layer] = (store.txy_layers(str(target / "run_7")).value or {}).values()
+        assert [item[2] for item in view] == [at, at] and {item[0]: tuple(item[5]) for item in view} == {
+            shot: (entry.size, entry.mtime_ns, entry.kind) for shot, entry in layer.entries.items()}
+    loaded = first(run_load(target / "run_7", tmp_path, archive.options, txy=choice), "loaded")
+    assert loaded["load_counts"]["reused_disk"] == 2 and not loaded["load_counts"].get("converted")
 
 
 @pytest.mark.parametrize("marked", [False, True])
