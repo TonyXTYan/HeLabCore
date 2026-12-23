@@ -194,8 +194,8 @@ SETTINGS: tuple[Setting, ...] = (
     Setting(COPY_RECENT_MINUTES_SETTING, int, 10,
             "Copy to… and Pack into zip… warn when a file in the folder changed within this many minutes, as something may still be "
             "writing there; 0: never. No control in Settings."),
-    Setting(COPIES_NEEDED_SETTING, int, 1,
-            "How many copies or zips of a whole folder must be read back whole before its original can be marked as "
+    Setting(COPIES_NEEDED_SETTING, int, 2,
+            "How many copies or zips of a whole folder, besides the original, must be read back whole before the original can be marked as "
             "deletable (Window › Copies); never fewer than 1. No control in Settings."),
     Setting(DELETABLE_SUFFIX_SETTING, str, " (deletable)",
             "What marking an original as deletable adds to its folder's name. No control in Settings."),

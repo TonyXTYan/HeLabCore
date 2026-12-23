@@ -23,6 +23,7 @@ from helab.utils.settings_defaults import (COPY_DESTINATION_SETTING, ZIP_COMPRES
                                            ZIP_PRESETS_SETTING, ZIP_SCRATCH_SETTING)
 from helab.utils.settings_store import app_settings
 from helab.views.CopiesWindow import PackFolderDialog
+from helab.views import ZipBenchmark as ZipBenchmarkViews
 from helab.views.ZipBenchmark import ZipBenchmarkDialog, benchmark_of, pack_time, saved_presets
 
 from test_folder_copies import App, app, still  # noqa: F401  (The fixtures.)
@@ -129,6 +130,7 @@ def test_clean_deletes_only_what_it_made(tmp_path: Path) -> None:
     assert not zip_benchmark.clean(str(tmp_path), ID) and os.listdir(scratch) == ["mine.txt"]
     with pytest.raises(ValueError):
         zip_benchmark.clean(str(tmp_path), "../x")
+    assert not zip_benchmark.clean(str(tmp_path / "unplugged"), ID)  # (Nobody can say it is gone.)
 
 
 def test_a_killed_helpers_test_zips_are_cleaned(tmp_path: Path) -> None:
@@ -239,6 +241,27 @@ def test_stopping_deletes_the_test_zips(app: App, qtbot: QtBot) -> None:  # noqa
     qtbot.waitUntil(lambda: not benchmark.running, timeout=30_000)
     qtbot.waitUntil(lambda: not app_settings().value(ZIP_SCRATCH_SETTING), timeout=30_000)
     assert os.listdir(app.drive) == []
+
+
+def test_test_zips_on_a_drive_that_went_away_are_deleted_once_it_is_back(app: App, qtbot: QtBot) -> None:  # noqa: F811
+    benchmark = benchmark_of(app.copies)
+    away = app.tmp / "usb drive"
+    scratch = Path(zip_benchmark.scratch_path(str(away), ID))
+    scratch.mkdir(parents=True)
+    for name in (zip_benchmark.MARK, zip_benchmark.ZIP):
+        (scratch / name).write_text("x")
+    ZipBenchmarkViews.note_scratch([{"place": str(away), "id": ID}])
+    away.rename(app.tmp / "unplugged")
+    assert benchmark.start(str(app.source), str(app.drive), 1_000_000) == ""
+    assert [one["id"] for one in ZipBenchmarkViews.noted_scratch()] == [ID, benchmark.task]
+    qtbot.waitUntil(lambda: not benchmark.running, timeout=60_000)
+    qtbot.waitUntil(lambda: [one["id"] for one in ZipBenchmarkViews.noted_scratch()] == [ID], timeout=30_000)
+    (app.tmp / "unplugged").rename(away)
+    qtbot.waitUntil(lambda: not any(request.operation == "zip_benchmark" for request in (
+        *app.service.active, *app.service.pending, *app.service.retired)), timeout=30_000)
+    benchmark.clean_leftover()
+    qtbot.waitUntil(lambda: not ZipBenchmarkViews.noted_scratch(), timeout=30_000)
+    assert os.listdir(away) == []
 
 
 def test_it_isnt_started_where_live_is_on(still: App, qtbot: QtBot, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811

@@ -38,11 +38,12 @@ unplugged drive or a crash leaves an unfinished one:
 - **Discard…** deletes the unfinished copy, and only that.
 
 For a finished copy, **Check again** reads all its files and compares them with what was copied, which shows if a drive
-has gone bad since. **Remove from list** touches no folder.
+has gone bad since. It also says, apart from that, if a file's date changed (a raw file's date is its shot's time) or a file was added: the
+copied contents are whole then, but the folder may load with other shot times or more shots. **Remove from list** touches no folder.
 
 ## Mark the original as deletable
 
-HeLab never deletes a run. Once a copy or a zip is finished, it can rename the original so that you know it may go:
+HeLab never deletes a run. Once two copies or zips are finished, it can rename the original so that you know it may go:
 
 1. In **Window › Copies**, select the copy and press **Mark original…**.
 2. Type the folder's name to confirm.
@@ -51,9 +52,10 @@ HeLab then reads the copy again from its drive and compares the original with wh
 original, for example to `run_042 (deletable)`. If a file changed, was added or can't be read, the original stays as it is and the window says why.
 **Undo mark** gives the folder its name back. Deleting it is up to you, in Finder or Explorer.
 
-One checked copy is enough unless you ask for more: the setting `copies_before_deletable` is how many must be read back whole at that moment. Copies and
-zips of the whole folder both count, wherever they are, if their drives are connected. A zip that leaves out a kind of file never
-counts.
+HeLab asks for **two** checked copies besides the original, and the window you type the name in says how many there are and where. Copies and
+zips of the whole folder both count, if their drives are connected: each is read back whole at that moment, with its files' dates. Put them on
+different drives, since HeLab counts places and copies on one drive are lost together. The setting `copies_before_deletable` changes how many are
+needed, never fewer than one. A zip that leaves out a kind of file never counts, nor does a copy whose files' dates changed.
 
 ## When it isn't offered
 
@@ -61,4 +63,5 @@ A folder can't be copied while Live follows it, or while it is being converted, 
 folders inside it and folders that hold it. Live and conversions wait for a copy in the same way.
 
 HeLab can't see another computer writing to the folder. If a file changed in the last 10 minutes it says so, and the
-button becomes **Copy anyway**.
+button becomes **Copy anyway**. A file dated ahead of this computer's clock is never copied, because HeLab can't tell whether it is
+still being written: set the clock that is wrong, or wait until that time has passed.

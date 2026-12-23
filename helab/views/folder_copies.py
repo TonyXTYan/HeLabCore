@@ -141,12 +141,13 @@ class FolderCopies(QObject):
 
     # What the user asks for
 
-    def check(self, source: str, target: str, compression: str = "") -> str:
-        """Ask what a copy of ``source`` to ``target`` would be (``compression``: a pack with it); ``checked`` answers
-        with the returned token."""
+    def check(self, source: str, target: str, compression: str = "", kinds: Sequence[str] | None = None) -> str:
+        """Ask what a copy of ``source`` to ``target`` would be (``compression``: a pack with it, of these ``kinds``);
+        ``checked`` answers with the returned token."""
         token = uuid4().hex
         if not self.service.submit(f"{self.owner}:check:{token}", 0, source, "archive_check",
-                                   {"target": target, "compression": compression}, priority=True):
+                                   {"target": target, "compression": compression,
+                                    "kinds": None if kinds is None else list(kinds)}, priority=True):
             token = ""
         return token
 
@@ -190,13 +191,10 @@ class FolderCopies(QObject):
                 return OFFLINE_TOOLTIP
             if action == "unmark":
                 return "" if record.original else "The original isn't marked"
-            if record.step != "placed" or record.left_out or record.error:
-                return "Only a finished, whole and undamaged copy lets its original be marked"
+            if record.step != "placed" or record.left_out or record.error or record.dates_changed:
+                return "Only a finished, whole and unchanged copy lets its original be marked"
             if record.original:
                 return "The original is marked already"
-            if len(self.copies_of(record)) < copies_needed():
-                return (f"{copies_needed()} checked copies are needed (a setting), and there "
-                        f"{'is' if len(self.copies_of(record)) == 1 else 'are'} {len(self.copies_of(record))}")
             return self.in_use(record.source)
         if action == "recheck":
             return ("Only a finished copy" if record.step != "placed" else
@@ -216,12 +214,18 @@ class FolderCopies(QObject):
         """The finished copies and zips of the same whole folder, this one first (each checked again before it counts)."""
         found = {os.path.normcase(other.target): other for other in reversed(self.ordered())
                  if other.step == "placed" and other.content_id == record.content_id and not other.left_out
-                 and not other.error}
+                 and not other.error and not other.dates_changed}
         return sorted(found.values(), key=lambda other: other.id != record.id)
+
+    def copies_short(self, record: Record) -> str:
+        """Why there aren't enough checked copies for the original to be marked ("" when there are)."""
+        have, needed = len(self.copies_of(record)), copies_needed()
+        return "" if have >= needed else (f"{needed} checked copies are needed besides the original, and there "
+                                          f"{'is' if have == 1 else 'are'} {have}")
 
     def mark(self, task: str) -> str:
         """Rename a copy's original to say it may be deleted, once the helper has checked everything again."""
-        return self.refusal(task, "mark") or self._submit(
+        return self.refusal(task, "mark") or self.copies_short(self.records[task]) or self._submit(
             self.records[task], "mark", suffix=str(read_setting(app_settings(), DELETABLE_SUFFIX_SETTING)),
             needed=copies_needed())
 
@@ -305,8 +309,10 @@ class FolderCopies(QObject):
         if kind == "transfer_progress":
             job.progress = event
         elif kind == "transfer_state":
-            before = self.records.get(task)
-            record = self.records[task] = records.parse_fields(event["record"])
+            # (Kept by its own id: before an original is marked, its other copies are checked in the same job.)
+            record = records.parse_fields(event["record"])
+            before = self.records.get(record.id)
+            self.records[record.id] = record
             if record.step == "placed" and (before is None or before.step != "placed"):
                 self.placed.emit(record.target)
             if before is not None and before.original != record.original:

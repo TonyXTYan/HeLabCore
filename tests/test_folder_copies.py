@@ -365,11 +365,14 @@ def test_a_folder_is_packed_from_the_dialog(app: App, qtbot: QtBot, told: list[t
     qtbot.waitUntil(dialog.ok.isEnabled, timeout=30_000)
     assert "4 files" in dialog.facts.text() and dialog.kinds["raw"].text() == "Raw files (d<N>.txt): 3 · 9.0 kB"
     dialog.kinds["other"].setChecked(False)
+    assert not dialog.ok.isEnabled()  # (Whether that fits is looked at again.)
+    qtbot.waitUntil(dialog.ok.isEnabled, timeout=30_000)
     assert "3 files" in dialog.facts.text() and "won't hold the whole folder" in dialog.message.text()
     dialog.kinds["raw"].setChecked(False)
-    assert not dialog.ok.isEnabled() and "at least one kind" in dialog.message.text()
+    qtbot.waitUntil(lambda: "at least one kind" in dialog.message.text(), timeout=30_000)
+    assert not dialog.ok.isEnabled()
     dialog.kinds["raw"].setChecked(True)
-    assert dialog.ok.isEnabled()
+    qtbot.waitUntil(dialog.ok.isEnabled, timeout=30_000)
     dialog.buttons.accepted.emit()
     assert "is being packed" in app.copies.copying(str(app.source))
     qtbot.waitUntil(lambda: not app.copies.jobs, timeout=30_000)
@@ -401,3 +404,14 @@ def test_the_pack_dialogs_methods(still: App, qtbot: QtBot) -> None:
         dialog.set_compression(Compression.parse(key))
         assert dialog.compression() == Compression.parse(key) and dialog.opens.text() == method.opens
         assert dialog.level.isHidden() == (method.levels is None)
+
+
+def test_a_copy_whose_dates_changed_says_so_apart_from_its_contents(still: App, qtbot: QtBot) -> None:
+    window = CopiesWindow(still.copies)
+    qtbot.addWidget(window)
+    record = replace(records.new("copy", str(still.source), str(still.drive / "run_1")), step="placed", verified_at=1.7e9,
+                     drift="1 file was added since (d9.txt)")
+    still.copies.records[record.id] = record
+    window.refresh()
+    assert "but dates or files changed since" in window.tree.topLevelItem(0).text(4)  # type: ignore[union-attr]
+    assert "contents are what was copied, but 1 file was added since (d9.txt)." in window.details.text()

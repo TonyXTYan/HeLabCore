@@ -9,6 +9,7 @@ import sys
 from typing import Any, Callable
 
 import pytest
+from PyQt6.QtWidgets import QLabel
 from pytestqt.qtbot import QtBot
 
 from helab.archive import records
@@ -18,6 +19,7 @@ from helab.io_ops.transfer import TransferError
 from helab.utils.settings_defaults import COPIES_NEEDED_SETTING
 from helab.utils.settings_store import app_settings
 from helab.views.CopiesWindow import CopiesWindow, MarkDialog
+from helab.views.folder_copies import copies_needed
 
 from test_folder_copies import App, app, still, told  # noqa: F401  (The fixtures.)
 from test_transfer import Job, contents, everything
@@ -104,13 +106,30 @@ def test_as_many_copies_as_asked_for_each_read_now(job: Job) -> None:
         mark(job, needed=2)
     second = another(job)
     shutil.rmtree(second.target)  # (Its record says it was checked: it is read now, and isn't there.)
-    with pytest.raises(TransferError, match="Not readable now: .*second"):
+    with pytest.raises(TransferError, match="not readable now: .*second"):
         mark(job, needed=2)
     third = another(job, "pack", "third.zip")
     assert Path(third.target).exists()
     assert mark(job, needed=2).original
     transfer.unmark(job.saved(), job.app, job.send)
     assert transfer.mark(records.load(job.app, third.id), job.app, SUFFIX, 0, job.send).original  # (Never fewer than 1.)
+
+
+def test_a_copy_whose_shot_times_changed_never_counts(job: Job) -> None:
+    """Its bytes are the run's, but a raw file's date is its shot's time, which only the original would still have."""
+    second = another(job)
+    os.utime(Path(second.target) / "d2.txt", ns=(10**18, 10**18))
+    with pytest.raises(TransferError, match="1 was found.*Not whole or not readable now: .*second"):
+        mark(job, needed=2)
+    os.utime(job.target / "d2.txt", ns=(10**18, 10**18))
+    with pytest.raises(TransferError, match="has other dates than the original"):
+        mark(job)
+    job.check_source()
+
+
+def test_a_file_added_to_a_copy_doesnt_stop_it_counting(job: Job) -> None:
+    (job.target / "analysis notes.txt").write_text("mine")
+    assert mark(job).original
 
 
 def test_a_zip_without_every_kind_of_file_never_counts(job: Job) -> None:
@@ -161,7 +180,36 @@ def test_no_permission_leaves_it(job: Job) -> None:
 
 # In the app
 
+def test_two_copies_are_the_default() -> None:
+    assert copies_needed() == 2
+
+
+def test_the_other_copies_checks_stay_in_their_own_lines(app: App, qtbot: QtBot) -> None:  # noqa: F811
+    for name in ("run_1", "second"):
+        assert app.copies.start(str(app.source), str(app.drive / name)) == ""
+        qtbot.waitUntil(lambda: not app.copies.jobs, timeout=30_000)
+    first, second = (next(record for record in app.copies.records.values() if record.target.endswith(name))
+                     for name in ("run_1", "second"))
+    dialog = MarkDialog(app.copies, first)
+    qtbot.addWidget(dialog)
+    shown = "\n".join(label.text() for label in dialog.findChildren(QLabel))
+    assert "2 of the 2 needed" in shown and first.target in shown and second.target in shown
+    (app.drive / "second" / "d2.txt").write_bytes(b"rot")
+    assert app.copies.mark(first.id) == ""
+    qtbot.waitUntil(lambda: not app.copies.jobs, timeout=30_000)
+    assert app.source.exists() and "1 was found" in app.copies.said[first.id]
+    assert app.copies.records[first.id].target == first.target and not app.copies.records[first.id].error
+    assert app.copies.records[second.id].target == second.target and "d2.txt" in app.copies.records[second.id].error
+    shutil.rmtree(app.drive / "second")
+    assert app.copies.pack(str(app.source), str(app.drive / "run_1.zip"), "deflate:1", ["raw", "txy", "helab_txy", "other"]) == ""
+    qtbot.waitUntil(lambda: not app.copies.jobs, timeout=30_000)
+    assert app.copies.mark(first.id) == ""
+    qtbot.waitUntil(lambda: not app.copies.jobs, timeout=30_000)
+    assert app.copies.records[first.id].original and not app.source.exists()
+
+
 def test_the_window_marks_an_original_and_undoes_it(app: App, qtbot: QtBot) -> None:  # noqa: F811
+    app_settings().setValue(COPIES_NEEDED_SETTING, 1)
     assert app.copies.start(str(app.source), str(app.drive / "run_1")) == ""
     qtbot.waitUntil(lambda: not app.copies.jobs, timeout=30_000)
     record = app.record()
@@ -193,12 +241,16 @@ def test_the_name_is_typed_and_the_setting_asks_for_more_copies(app: App, qtbot:
     assert app.copies.start(str(app.source), str(app.drive / "run_1")) == ""
     qtbot.waitUntil(lambda: not app.copies.jobs, timeout=30_000)
     record = app.record()
+    dialog = MarkDialog(app.copies, record)  # (Two are asked for, and it says which one there is.)
+    qtbot.addWidget(dialog)
+    shown = "\n".join(label.text() for label in dialog.findChildren(QLabel))
+    assert "1 of the 2 needed" in shown and record.target in shown and "Not yet: 2 checked copies are needed" in shown
+    dialog.typed.setText("run_1")
+    assert not dialog.ok.isEnabled() and "2 checked copies are needed" in app.copies.mark(record.id)
+    app_settings().setValue(COPIES_NEEDED_SETTING, 0)  # (Never fewer than 1.)
     dialog = MarkDialog(app.copies, record)
     qtbot.addWidget(dialog)
     for text, ready in (("", False), ("run", False), ("run_1", True)):
         dialog.typed.setText(text)
         assert dialog.ok.isEnabled() == ready
-    app_settings().setValue(COPIES_NEEDED_SETTING, 2)
-    assert "2 checked copies are needed" in app.copies.refusal(record.id, "mark")
-    app_settings().setValue(COPIES_NEEDED_SETTING, 0)
-    assert app.copies.refusal(record.id, "mark") == ""
+    assert app.copies.copies_short(record) == ""
