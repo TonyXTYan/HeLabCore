@@ -129,7 +129,8 @@ class CopyFolderDialog(QDialog):
     def target(self) -> str:
         """The copy's path as asked for ("" while something is missing)."""
         place, name = self.place.text().strip(), self.name.text()
-        return os.path.join(os.path.normpath(place), name) if place and name else ""
+        # (Not joined: a name such as ``C:x`` would take the place of the folder on Windows, not be refused.)
+        return f"{os.path.normpath(place).rstrip(os.sep)}{os.sep}{name}" if place and name else ""
 
     def _choose(self) -> None:
         if chosen := self.choose(self, "Copy into"):
