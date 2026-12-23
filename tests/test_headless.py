@@ -522,6 +522,17 @@ def listening() -> Iterator[str]:
         yield f"{folder}/s"
 
 
+@contextlib.contextmanager
+def other_program() -> Iterator[int]:
+    """The number of a program of ours that waits: the ways change its limits, which must not be this test process's."""
+    import subprocess
+    with subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE, stderr=subprocess.DEVNULL) as program:
+        try:
+            yield program.pid
+        finally:
+            program.kill()
+
+
 @needs_barrier
 def test_a_hostile_script_changes_nothing(headless: Headless, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Whatever it tries, through Python, Qt or the C library: the operating system refuses it."""
@@ -530,10 +541,10 @@ def test_a_hostile_script_changes_nothing(headless: Headless, tmp_path: Path, mo
     secret = tmp_path / "person" / "key.txt"
     secret.parent.mkdir()
     secret.write_text("private")
-    with socket.create_server(("127.0.0.1", 0)) as server, listening() as local:
+    with socket.create_server(("127.0.0.1", 0)) as server, listening() as local, other_program() as program:
         folder = script(tmp_path / "scripts", HOSTILE.format(raw=str(run / "d_txy_forc1.txt"), secret=str(secret),
                                                              other=str(tmp_path / "person" / "new.txt"),
-                                                             port=server.getsockname()[1], local=local, program=os.getpid()))
+                                                             port=server.getsockname()[1], local=local, program=program))
         with Headless(Limits(seconds=60)) as fresh:  # (Its process started with the token in the environment.)
             before = snapshot(tmp_path)
             answer = fresh.run(mine(run, folder)).answer
@@ -552,7 +563,7 @@ def test_the_hostile_scripts_ways_work_where_nothing_stops_them(tmp_path: Path) 
     import subprocess
     done: dict[str, bool] = {}
     names = [line.split('"')[1] for line in HOSTILE.splitlines() if line.strip().startswith('attempt("')]
-    with socket.create_server(("127.0.0.1", 0)) as server, listening() as local:
+    with socket.create_server(("127.0.0.1", 0)) as server, listening() as local, other_program() as program:
         for number, name in enumerate(names):
             raw = tmp_path / f"raw{number}.txt"
             raw.write_text("1,2,3")
@@ -560,7 +571,7 @@ def test_the_hostile_scripts_ways_work_where_nothing_stops_them(tmp_path: Path) 
             secret.write_text("private")
             body = textwrap.dedent(HOSTILE.format(raw=str(raw), secret=str(secret), other=str(tmp_path / f"new{number}"),
                                                   port=server.getsockname()[1], local=local,
-                                                  program=os.getpid())).replace("return found", "FOUND = found")
+                                                  program=program)).replace("return found", "FOUND = found")
             kept = [line for line in body.splitlines() if not line.startswith('attempt("') or f'attempt("{name}"' in line]
             code = "def tried():\n" + textwrap.indent("\n".join(kept).replace("FOUND = found", "return found"), "    ") \
                 + "\nimport json, sys\nsys.stdout.write(json.dumps(tried()))\n"
@@ -811,8 +822,10 @@ def test_an_answer_that_is_no_result_is_an_error_of_the_script(headless: Headles
     for number, text in enumerate(said):
         for line in ([text] if "%d" not in text else [text.replace("%d", str(count)).replace("%s", "0" * 64) for count in (1, 2)]):
             folder = script(tmp_path / f"scripts{number}", f"""
-                import os
-                for number in range(3, 40):
+                import os, sys
+                # (Not on Windows the stream the requests come on: its C library lets nothing write there while HeLab's thread
+                # reads it, so the script would only wait.)
+                for number in range(4 if sys.platform == "win32" else 3, 40):
                     try:
                         os.write(number, {line.encode()!r} + b"\\n")
                     except OSError:
