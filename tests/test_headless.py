@@ -603,7 +603,7 @@ LOOK = '''
 
     def by_link(path):
         link = os.path.join(os.environ["TMPDIR"], "link" + str(len(found)))
-        os.symlink(path, link)
+        library.symlink(os.fsencode(path), os.fsencode(link))
         return by_c(link)
 
     def environment():
