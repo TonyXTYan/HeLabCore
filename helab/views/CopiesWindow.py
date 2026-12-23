@@ -462,8 +462,8 @@ class MarkDialog(QDialog):
         places = "\n".join(f"• {other.target} ({'a zip, ' if other.kind == 'pack' else ''}checked {when(other.verified_at)})"
                            for other in found)
         self.short = copies.copies_short(record)
-        text = QLabel(f"HeLab reads {'the copies' if needed > 1 else 'the copy'} again and compares the original's files with what was "
-                      "copied. Only if all is well, it renames the "
+        text = QLabel(f"HeLab reads {'the copies' if needed > 1 else 'the copy'} again, then every file of the original, and compares "
+                      "them with what was copied. That takes as long as copying did. Only if all is well, it renames the "
                       f"original:\n\n{record.source}\nto “{self.wanted}{suffix}”\n\n{record.files:,} files, "
                       f"{byte_size(record.bytes, 'disk')}. Nothing is deleted: that stays yours to do.\n\n"
                       f"Checked copies besides the original: {len(found)} of the {needed} needed.\n{places}")

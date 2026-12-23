@@ -48,14 +48,15 @@ HeLab never deletes a run. Once two copies or zips are finished, it can rename t
 1. In **Window › Copies**, select the copy and press **Mark original…**.
 2. Type the folder's name to confirm.
 
-HeLab then reads the copy again from its drive and compares the original with what was copied, file by file. Only if everything matches does it rename the
-original, for example to `run_042 (deletable)`. If a file changed, was added or can't be read, the original stays as it is and the window says why.
+HeLab then reads the copies again from their drives, and then every file of the original, and compares the contents, names and dates with what was
+copied. So it takes about as long as copying did. Only if everything matches does it rename the original, for example to `run_042 (deletable)`. If a
+file changed, even one that kept its size and date, was added or can't be read, the original stays as it is and the window says why.
 **Undo mark** gives the folder its name back. Deleting it is up to you, in Finder or Explorer.
 
 HeLab asks for **two** checked copies besides the original, and the window you type the name in says how many there are and where. Copies and
 zips of the whole folder both count, if their drives are connected: each is read back whole at that moment, with its files' dates. Put them on
 different drives, since HeLab counts places and copies on one drive are lost together. The setting `copies_before_deletable` changes how many are
-needed, never fewer than one. A zip that leaves out a kind of file never counts, nor does a copy whose files' dates changed.
+needed, never fewer than one. A zip that leaves out a kind of file never counts, nor does a copy whose files' dates changed or that has shots added.
 
 ## When it isn't offered
 

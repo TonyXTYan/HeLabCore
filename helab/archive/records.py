@@ -46,9 +46,11 @@ class Record:
     # Whether every file was read back past the OS's file cache (``diskio``), and every date kept exactly.
     from_disk: bool = False
     dates_exact: bool = True
-    # What a later check found different besides the files' contents, which it read whole: dates changed and files added.
+    # What a later check found different besides the files' contents, which it read whole: dates changed and files added
+    # (``shots_added``: raw or TXY files among them).
     drift: str = ""
     dates_changed: bool = False
+    shots_added: bool = False
     skipped: int = 0  # System files (``manifest.SYSTEM_FILES``) left out.
     # A pack's: its choices (``compression`` as ``methods.Compression`` writes it, ``kinds`` as ``packing.KINDS``),
     # the zip's size, and how many files the kinds left out (then the zip isn't a copy of the whole folder).
@@ -63,6 +65,12 @@ class Record:
     @property
     def unfinished(self) -> bool:
         return self.step in ("started", "copied", "verified")
+
+    @property
+    def counts(self) -> bool:
+        """Whether, when last checked, it was a finished copy of the whole run with the same shots at the same times: only
+        such a copy counts before an original can be marked deletable (``transfer.mark`` checks again)."""
+        return self.step == "placed" and not (self.left_out or self.error or self.dates_changed or self.shots_added)
 
 
 def new(kind: Kind, source: str, target: str, options: dict[str, Any] | None = None) -> Record:

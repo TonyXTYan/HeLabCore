@@ -191,7 +191,7 @@ class FolderCopies(QObject):
                 return OFFLINE_TOOLTIP
             if action == "unmark":
                 return "" if record.original else "The original isn't marked"
-            if record.step != "placed" or record.left_out or record.error or record.dates_changed:
+            if not record.counts:
                 return "Only a finished, whole and unchanged copy lets its original be marked"
             if record.original:
                 return "The original is marked already"
@@ -213,8 +213,7 @@ class FolderCopies(QObject):
     def copies_of(self, record: Record) -> list[Record]:
         """The finished copies and zips of the same whole folder, this one first (each checked again before it counts)."""
         found = {os.path.normcase(other.target): other for other in reversed(self.ordered())
-                 if other.step == "placed" and other.content_id == record.content_id and not other.left_out
-                 and not other.error and not other.dates_changed}
+                 if other.counts and other.content_id == record.content_id}
         return sorted(found.values(), key=lambda other: other.id != record.id)
 
     def copies_short(self, record: Record) -> str:
