@@ -539,6 +539,12 @@ def copy_folder(cache: FolderCache, path: Path) -> QWidget:
     return CopyFolderDialog(FolderCopies(cache, str(path / "app")), str(path))
 
 
+def move_folder(cache: FolderCache, path: Path) -> QWidget:
+    from helab.views.CopiesWindow import MoveFolderDialog
+    from helab.views.folder_copies import FolderCopies
+    return MoveFolderDialog(FolderCopies(cache, str(path / "app")), str(path))
+
+
 def pack_folder(cache: FolderCache, path: Path) -> QWidget:
     from helab.views.CopiesWindow import PackFolderDialog
     from helab.views.folder_copies import FolderCopies
@@ -657,6 +663,7 @@ DIALOGS: dict[str, tuple[Callable[[FolderCache, Path], QWidget], tuple[str, ...]
     "txy list": (txy_list, ("TxyListDialog", "TxyListEditor")),
     "convert folder": (convert_folder, ("ConvertFolderDialog",)),
     "copy folder": (copy_folder, ("CopyFolderDialog",)),
+    "move folder": (move_folder, ("MoveFolderDialog",)),
     "pack folder": (pack_folder, ("PackFolderDialog",)),
     "zip benchmark": (zip_benchmark, ("ZipBenchmarkDialog",)),
     "mark original": (mark_original, ("MarkDialog",)),

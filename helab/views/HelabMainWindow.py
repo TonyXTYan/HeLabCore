@@ -62,7 +62,7 @@ from helab.views.FolderExplorer import (
 from helab.views.explorer_live import ARM_AUTO_CONVERT
 from helab.views.FolderTabWidget import FolderTabWidget
 from helab.views import live_launch, state_dump
-from helab.views.CopiesWindow import CopiesWindow, CopyFolderDialog, PackFolderDialog
+from helab.views.CopiesWindow import CopiesWindow, CopyFolderDialog, MoveFolderDialog, PackFolderDialog
 from helab.views.folder_copies import folder_copies
 from helab.views.ActivityWindow import ActivityActions, ActivitySources, ActivityWindow, ClickOpens
 from helab.views.LastCopiesDialog import ClearQuestions
@@ -83,6 +83,7 @@ from PyQt6.QtWebEngineWidgets import QWebEngineView  # noqa: F401
 PLACE_ROOT_MENU = " Place .helab-root…"
 CONVERT_FOLDER_MENU = " Convert This Folder…"
 COPY_FOLDER_MENU = " Copy This Folder to…"
+MOVE_FOLDER_MENU = " Move This Folder to…"
 PACK_FOLDER_MENU = " Pack This Folder into Zip…"
 
 # Work Offline (cache-only browsing; Tony named it, 2026-10-26: D2).
@@ -389,7 +390,7 @@ class HelabMainWindow(QMainWindow):
                                               "Its raw files to HeLab's TXY, with a profile you pick (this folder only)"))
 
     def update_copy_folder_action(self) -> None:
-        """File › Copy This Folder to… and Pack This Folder into Zip…: named for the tab's selected folder, enabled as
+        """File › Copy This Folder to…, Move This Folder to… and Pack This Folder into Zip…: named for the tab's selected folder, enabled as
         its right-click items."""
         target = self._place_root_target()
         path = target[1] if target is not None else ""
@@ -400,6 +401,8 @@ class HelabMainWindow(QMainWindow):
         for action, empty, text, tip in (
                 (self.action_copy_folder, COPY_FOLDER_MENU, f" Copy “{name}” to…",
                  "To another drive or folder, every file read back and compared"),
+                (self.action_move_folder, MOVE_FOLDER_MENU, f" Move “{name}” to…",
+                 "Copied and checked, then HeLab's cached data follows; the original stays until you delete it"),
                 (self.action_pack_folder, PACK_FOLDER_MENU, f" Pack “{name}” into Zip…",
                  "Into one zip, which HeLab opens like a folder; every file read back and compared")):
             action.setText(text if path else empty)
@@ -410,6 +413,10 @@ class HelabMainWindow(QMainWindow):
     def copy_folder(self, path: str) -> bool:
         """Right-click › Copy to…: ask where ``path`` goes. Whether it was asked."""
         return self._ask_copy(path, CopyFolderDialog)
+
+    def move_folder(self, path: str) -> bool:
+        """Right-click › Move to…: ask where ``path`` goes. Whether it was asked."""
+        return self._ask_copy(path, MoveFolderDialog)
 
     def pack_folder(self, path: str) -> bool:
         """Right-click › Pack into zip…: ask where and how. Whether it was asked."""
@@ -424,6 +431,10 @@ class HelabMainWindow(QMainWindow):
     def copy_folder_in_current_tab(self) -> bool:
         target = self._place_root_target()
         return target is not None and self.copy_folder(target[1])
+
+    def move_folder_in_current_tab(self) -> bool:
+        target = self._place_root_target()
+        return target is not None and self.move_folder(target[1])
 
     def pack_folder_in_current_tab(self) -> bool:
         target = self._place_root_target()
@@ -620,6 +631,10 @@ class HelabMainWindow(QMainWindow):
             self.action_copy_folder.setEnabled(False)  # Until the menu shows (aboutToShow).
             self.action_copy_folder.triggered.connect(self.copy_folder_in_current_tab)
             menu_file.addAction(self.action_copy_folder)
+            self.action_move_folder = QAction(MOVE_FOLDER_MENU, self)
+            self.action_move_folder.setEnabled(False)  # Until the menu shows (aboutToShow).
+            self.action_move_folder.triggered.connect(self.move_folder_in_current_tab)
+            menu_file.addAction(self.action_move_folder)
             self.action_pack_folder = QAction(PACK_FOLDER_MENU, self)
             self.action_pack_folder.setEnabled(False)  # Until the menu shows (aboutToShow).
             self.action_pack_folder.triggered.connect(self.pack_folder_in_current_tab)
@@ -2399,6 +2414,7 @@ class HelabMainWindow(QMainWindow):
                 lambda path, fe=current_folder_explorer: self.show_folder_info(path, fe))
             current_folder_explorer.copyRequested.connect(self.copy_folder)
             current_folder_explorer.packRequested.connect(self.pack_folder)
+            current_folder_explorer.moveRequested.connect(self.move_folder)
             current_folder_explorer.selectionPathChanged.connect(self.update_folder_info_action)
             current_folder_explorer.loadStateChanged.connect(self._update_folder_details)
             current_folder_explorer.loadStateChanged.connect(self._update_cancel_loading_action)

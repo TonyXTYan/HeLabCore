@@ -10,13 +10,19 @@ stays beside its destination under a name of HeLab's own until the user resumes 
 or a conversion works on it, on a folder inside it or on one that holds it, in any tab. ``copying`` is the other
 way round: Live and conversions don't start in a folder being copied. HeLab can't see another computer writing
 there, so the helper also lists the folder again at the end, and the dialog warns about a recent change.
+
+**Move to…** is a copy whose cached data then follows it: once every file of the copy is read back and it has its
+name, ``FolderCache.repoint`` compares its files with what HeLab cached and moves that. It stays with the original if
+anything differs; ``Record.cache_note`` says what became of it and ``follow`` tries again, for any finished copy. The
+original itself stays where it is until the user marks it (``mark``) and deletes it.
 """
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 import logging
 import os
-from typing import TYPE_CHECKING, Any, Callable, Sequence
+import time
+from typing import TYPE_CHECKING, Any, Callable, Mapping, Sequence
 from uuid import uuid4
 
 from PyQt6.QtCore import QObject, pyqtSignal
@@ -31,6 +37,7 @@ from helab.utils.folder_cache import OFFLINE_TOOLTIP, FolderCache
 from helab.utils.number_format import byte_size
 from helab.utils.settings_defaults import COPIES_NEEDED_SETTING, DELETABLE_SUFFIX_SETTING, read_setting, setting
 from helab.utils.settings_store import app_settings
+from helab.views.RepointDialogs import constants_text, refusal_text
 
 if TYPE_CHECKING:
     from helab.utils.io_service import IORequest
@@ -43,7 +50,7 @@ def doing(record: Record, action: str) -> str:
     """What an action is called while it is queued or runs."""
     pack = record.kind == "pack"
     return {"run": "Packing" if pack else "Copying", "recheck": "Checking again",
-            "mark": "Checking before the original is marked", "unmark": "Giving the original its name back",
+            "cache": "Moving its cached data", "mark": "Checking before the original is marked", "unmark": "Giving the original its name back",
             "discard": f"Discarding the unfinished {'zip' if pack else 'copy'}"}[action]
 
 
@@ -53,6 +60,23 @@ TIMEOUT = 300.0
 
 def name_of(path: str) -> str:
     return os.path.basename(path.rstrip("/\\")) or path
+
+
+STAYED = "Its cached data stayed with the original"
+
+
+def cache_text(runs: Sequence[Mapping[str, Any]]) -> str:
+    """What became of the cached data of a copy's original: ``runs`` as ``repointed`` has them, without those HeLab
+    cached nothing of."""
+    refused = [run for run in runs if run["outcome"] != "moved"]
+    if not runs:
+        return "HeLab had no cached data of it."
+    first = f"{name_of(str(refused[0]['path']))}: {refusal_text(refused[0])}" if refused else ""
+    text = ("Its cached data now belongs to the copy." if not refused else
+            f"{STAYED}. {first}." if len(refused) == len(runs) == 1 else
+            f"The cached data of {len(runs) - len(refused):,} of {len(runs):,} runs now belongs to the copy; the rest "
+            f"stayed with the original, such as {first}.")
+    return " ".join(filter(None, (text, constants_text([run for run in runs if run["outcome"] == "moved"]))))
 
 
 def copies_needed() -> int:
@@ -71,8 +95,10 @@ def related(one: str, other: str) -> bool:
 
 @dataclass
 class Job:
-    """An action queued or running on a copy, and its helper's last progress."""
+    """An action queued or running on a copy, and its helper's last progress. ``owner``: the cache's job that moves its
+    cached data (``cache``), whose helper isn't this object's."""
     action: str
+    owner: str = ""
     request: IORequest | None = None
     progress: dict[str, Any] | None = None
     started: bool = False
@@ -96,9 +122,13 @@ class FolderCopies(QObject):
         self._generations: dict[str, int] = {}
         self.owner = f"copies-{uuid4().hex}"
         self.service.resultReady.connect(self._event)
+        cache.repointed.connect(self._repointed)
+        cache.cacheAdminDone.connect(self._cache_ended)
 
     def detach(self) -> None:
         self.service.resultReady.disconnect(self._event)
+        self.cache.repointed.disconnect(self._repointed)
+        self.cache.cacheAdminDone.disconnect(self._cache_ended)
 
     def ordered(self) -> list[Record]:
         """Newest first."""
@@ -158,6 +188,10 @@ class FolderCopies(QObject):
         """Copy ``source`` to the new folder ``target``; why it wasn't started ("" when it was)."""
         return self._new(source, target, "copy", {})
 
+    def move(self, source: str, target: str) -> str:
+        """As ``start``, then its cached data follows the copy. The original stays until the user marks and deletes it."""
+        return self._new(source, target, "move", {})
+
     def pack(self, source: str, target: str, compression: str, kinds: Sequence[str]) -> str:
         """Pack ``source`` into the new zip ``target``, the ``kinds`` of files of ``packing.KINDS``; as ``start``."""
         return self._new(source, target, "pack", {"compression": compression, "kinds": list(kinds)})
@@ -175,7 +209,7 @@ class FolderCopies(QObject):
         return why
 
     def refusal(self, task: str, action: str) -> str:
-        """Why ``action`` (run: Resume, discard, recheck, forget) can't be done to a copy now ("" when it can)."""
+        """Why ``action`` (run: Resume, discard, recheck, cache, mark, unmark, forget) can't be done to a copy now ("" when it can)."""
         record = self.records.get(task)
         if record is None:
             return "Not listed any more"
@@ -185,6 +219,12 @@ class FolderCopies(QObject):
             if not record.unfinished:
                 return "Nothing is unfinished"
             return self.in_use(record.source) if action == "run" else OFFLINE_TOOLTIP if self.service.offline else ""
+        if action == "cache":
+            if record.kind == "pack":
+                return "A zip has cached data of its own"
+            if record.step != "placed" or record.error:
+                return "Only for a finished, undamaged copy"
+            return "It has moved already" if record.cache_at else OFFLINE_TOOLTIP if self.service.offline else ""
         if action in ("mark", "unmark"):
             if self.service.offline:
                 return OFFLINE_TOOLTIP
@@ -228,6 +268,19 @@ class FolderCopies(QObject):
     def unmark(self, task: str) -> str:
         return self.refusal(task, "unmark") or self._submit(self.records[task], "unmark")
 
+    def follow(self, task: str) -> str:
+        """Point what HeLab cached of a finished copy's original at the copy, if its files are the ones it read
+        (``FolderCache.repoint``); also while the original is still there. Why it wasn't started ("" when it was)."""
+        if why := self.refusal(task, "cache"):
+            return why
+        record = self.records[task]
+        owner = self.cache.repoint(record.source, record.target, original=True)
+        if not owner:
+            return "HeLab's disk cache is off, or its work queue is full"
+        self.jobs[task] = Job("cache", owner)
+        self.changed.emit()
+        return ""
+
     def forget(self, task: str) -> str:
         """Take a finished or discarded copy off the list; the folders aren't touched."""
         if why := self.refusal(task, "forget"):
@@ -239,9 +292,10 @@ class FolderCopies(QObject):
 
     def cancel(self, task: str) -> bool:
         """Stop a copy: its helper is killed, and what it had finished stays, to be resumed."""
-        if task not in self.jobs:
+        job = self.jobs.get(task)
+        if job is None:
             return False
-        self.service.cancel(self._owner(task))
+        self.service.cancel(job.owner or self._owner(task))
         return True
 
     def task_of(self, owner: str) -> str:
@@ -337,19 +391,59 @@ class FolderCopies(QObject):
                 record = self.records[task] = records.save(self.app_dir, record, error=message)
             except OSError:
                 logging.exception("Couldn't save a copy's record")
-        name = name_of(record.source)
         if kind == "cancelled":
             return
-        if record.error or kind == "error":
+        if job.action == "run" and record.kind == "move" and record.step == "placed" and kind == "done":
+            if not (why := self.follow(task)):
+                return  # (Told once its cached data has followed, or hasn't.)
+            self._note(task, f"{STAYED}: {why}.")
+            record = self.records[task]
+        self._tell(record, job.action, "" if kind == "done" else message)
+
+    def _repointed(self, owner: str, event: object) -> None:
+        """What became of the cached data of a copy's original: kept in its record."""
+        task = next((task for task, job in self.jobs.items() if job.owner and job.owner == owner), "")
+        if not task or not isinstance(event, Mapping):
+            return
+        runs = [run for run in event["runs"] if run["reason"] != "nothing"]
+        self._note(task, cache_text(runs), time.time() if runs and all(run["outcome"] == "moved" for run in runs) else 0.0)
+
+    def _note(self, task: str, note: str, at: float = 0.0) -> None:
+        record = self.records[task]
+        try:
+            self.records[task] = records.save(self.app_dir, record, cache_note=note, cache_at=at)
+        except OSError:
+            logging.exception("Couldn't save a copy's record")
+            self.records[task] = replace(record, cache_note=note, cache_at=at)
+
+    def _cache_ended(self, owner: str, _action: str, message: str) -> None:
+        task = next((task for task, job in self.jobs.items() if job.owner and job.owner == owner), "")
+        if not task:
+            return
+        del self.jobs[task]
+        if message:
+            self._note(task, f"{STAYED}: {message}.")
+        self._tell(self.records[task], "cache", "")
+        self.changed.emit()
+
+    def _tell(self, record: Record, action: str, message: str) -> None:
+        """One notification for a copy that ended."""
+        name = name_of(record.source)
+        if record.error or message:
             events.notify(events.COPY_STOPPED, f"{name}: {record.error or message}",
                           title=f"HeLab: {'packing' if record.kind == 'pack' else 'copy'} stopped",
                           desktop=True, path=record.source)
-        elif job.action == "run" and record.kind == "pack":
+        elif action != "recheck" and record.kind == "move":
+            events.notify(events.COPY_DONE, f"{name} is copied to {os.path.dirname(record.target)}: "
+                          f"{record.files:,} files ({byte_size(record.bytes, 'disk')}), each read back and checked. "
+                          f"{record.cache_note} The original is still there: Window › Copies › Mark original….".replace("  ", " "),
+                          title="HeLab: folder moved, original kept", desktop=True, path=record.target)
+        elif action == "run" and record.kind == "pack":
             events.notify(events.COPY_DONE, f"{name} is packed into {record.target}: {record.files:,} files, "
                           f"{byte_size(record.bytes, 'disk')} in {byte_size(record.packed_bytes, 'disk')}, each read back "
                           "and checked. The folder is untouched.", title="HeLab: folder packed", desktop=True,
                           path=record.target)
-        elif job.action == "run":
+        elif action == "run":
             events.notify(events.COPY_DONE, f"{name} is copied to {os.path.dirname(record.target)}: "
                           f"{record.files:,} files ({byte_size(record.bytes, 'disk')}), each read back and checked.",
                           title="HeLab: folder copied", desktop=True, path=record.target)

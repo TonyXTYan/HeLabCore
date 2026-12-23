@@ -52,6 +52,10 @@ class Record:
     options: dict[str, Any] = field(default_factory=dict)
     packed_bytes: int = 0
     left_out: int = 0
+    # Its cached data, for a copy or a move whose copy has its name: when HeLab pointed it at the copy (0: not done), and
+    # what there is to say about it (why it stayed, which constants no longer apply).
+    cache_at: float = 0.0
+    cache_note: str = ""
     original: str = ""  # Where the original is since the user marked it deletable ("": still ``source``).
     error: str = ""  # Why it last stopped.
     version: int = VERSION
@@ -125,7 +129,8 @@ def parse(text: str) -> Record:
             or not (isinstance(record.source, str) and isinstance(record.target, str))
             or not all(type(number) in (int, float) for number in (record.created_at, record.updated_at, record.files,
                                                                    record.bytes, record.verified_at,
-                                                                       record.packed_bytes, record.left_out))
+                                                                       record.packed_bytes, record.left_out,
+                                                                   record.cache_at))
                 or not isinstance(record.options, dict)):
         raise ValueError("not a task record this HeLab can read")
     return record

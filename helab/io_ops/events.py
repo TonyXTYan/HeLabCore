@@ -1345,7 +1345,8 @@ TransferPhase = Literal["copy", "pack", "verify"]
 
 class TransferCheckedEvent(TypedDict):
     """What copying ``source`` to ``target`` would be: its files, bytes and subfolders, the system files that stay
-    behind (``skipped``), each kind's number and bytes (``kinds``), the newest file and its age in seconds (negative: dated ahead of this computer's clock),
+    behind (``skipped``), each kind's number and bytes (``kinds``), whether HeLab caches data there (``root``: a
+    ``.helab-root`` in the destination or above it), the newest file and its age in seconds (negative: dated ahead of this computer's clock),
     the free space there (None: not known), and why it can't be done (``problem``, "" when it can)."""
     kind: Literal["transfer_checked"]
     source: str
@@ -1359,6 +1360,7 @@ class TransferCheckedEvent(TypedDict):
     newest: str
     newest_age: float | None
     kinds: dict[str, list[int]]
+    root: bool
 
 
 class TransferProgressEvent(TypedDict):

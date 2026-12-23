@@ -1,7 +1,7 @@
-# Copy a run to another drive
+# Copy or move a run to another drive
 
-**Copy to…** copies a folder, with its subfolders, and checks every file. Use it to put a run on an
-archive drive, or to bring one back.
+**Copy to…** copies a folder, with its subfolders, and checks every file. **Move to…** does the same, then has what HeLab
+cached of the run follow it. Use them to put a run on an archive drive, or to bring one back.
 
 ## Copy a folder
 
@@ -39,6 +39,30 @@ unplugged drive or a crash leaves an unfinished one:
 
 For a finished copy, **Check again** reads all its files and compares them with what was copied, which shows if a drive
 has gone bad since. **Remove from list** touches no folder.
+
+## Move a folder
+
+**Move to…** is beside Copy to…, in the right-click and File menus. It never deletes or renames the folder it moves:
+
+1. HeLab copies the folder and checks every file, as above.
+2. It compares the copy with what it cached of the folder. If all the files match, the cached data, saved results, flags
+   and constants of each run now belong to the copy, which loads at once. If anything differs, they stay with the
+   original and Window › Copies says which file differs.
+3. The original is still where it was. To finish the move, [mark it](#mark-the-original-as-deletable), then delete it yourself.
+
+Good to know:
+
+- The destination has to be in a [data root](data-root.md), or HeLab caches nothing there. The dialog says so before you start.
+- Constants set on a folder **above** the run stay on that folder. If the run's analyses used them, Window › Copies says which folder they
+  are on, so that you can set them on the new one.
+- A file's date is compared too. On a drive that rounds dates (FAT, exFAT), HeLab reads whole files to compare them, which takes longer.
+- If you load the original again, HeLab reads its files again.
+
+**Move cached data** in Window › Copies does step 2 for any finished copy: one made with Copy to…, or one whose cached data couldn't
+follow at the time.
+
+To move a run on the same drive, renaming it in Finder or Explorer is quicker. Then use Settings › Cache › **Find moved runs…** to point
+its cached data at the new folder.
 
 ## Mark the original as deletable
 

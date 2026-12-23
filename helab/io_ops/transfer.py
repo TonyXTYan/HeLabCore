@@ -35,6 +35,7 @@ from helab.io_ops import archives, fingerprints
 from helab.io_ops.events import TransferCheckedEvent, TransferPhase
 from helab.io_ops.infra import Emit, Heartbeat, _entry_stat, _guard, _lstat, _read_gate, _scandir, _trace, _traced_error, emit
 from helab.utils import file_kinds
+from helab.utils.data_roots import MARKER_NAME
 from helab.utils.number_format import byte_size
 
 BLOCK = 1024 * 1024
@@ -234,8 +235,22 @@ def check(source: str, target: str, send: Emit = emit, compression: str = "") ->
         "kind": "transfer_checked", "source": source, "target": target, "problem": problem, "free": free,
         "files": len(listing.files) if listing else 0, "bytes": listing.bytes if listing else 0,
         "folders": len(listing.folders) if listing else 0, "skipped": len(listing.skipped) if listing else 0,
-        "newest": newest.name if newest else "", "newest_age": now - newest.mtime_ns / 1e9 if newest else None, "kinds": kinds}
+        "newest": newest.name if newest else "", "newest_age": now - newest.mtime_ns / 1e9 if newest else None, "kinds": kinds,
+        "root": not problem and _in_root(os.path.dirname(os.path.normpath(target)))}
     send(event)
+
+
+def _in_root(folder: str) -> bool:
+    """Whether ``folder`` is in a data root: a ``.helab-root`` in it or above it (looked for, not read)."""
+    while True:
+        marker = os.path.join(folder, MARKER_NAME)
+        _guard(marker)
+        if os.path.isfile(marker):
+            return True
+        parent = os.path.dirname(folder)
+        if parent == folder:
+            return False
+        folder = parent
 
 
 def _writable(parent: str) -> bool:

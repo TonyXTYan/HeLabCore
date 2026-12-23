@@ -15,7 +15,7 @@ number or behaviour estimated, not measured on lab data).
 | Index with SHA-256, staged and resumable copy, read back from the disk, Live block | built (2026-12-23): [how it works](../.ai/architecture/archives.md) |
 | **Copy to…** for plain folders, Window › Copies | built (2026-12-23) |
 | Mark an original as deletable (rename, never delete) | built (2026-12-23) |
-| **Move to…**, with the cached data following | next |
+| **Move to…**, with the cached data following | built (2026-12-23): a copy, then the cached data; the original stays until the user marks and deletes it |
 | Read a zip as a run folder | built (2026-12-23). Not yet: reusing the original folder's cached data (§6) |
 | **Pack into zip…**, five methods, resumable | built (2026-12-23) |
 | **Compare zip settings**, with three presets | built (2026-12-23) |

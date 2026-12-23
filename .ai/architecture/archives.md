@@ -21,8 +21,8 @@ Reference detail for agents. The plan and Tony's decisions: [roadmap](../../road
 | `helab/io_ops/packing.py` | a record of kind `pack`: `pack`, `verify`, `recheck` |
 | `helab/io_ops/zip_benchmark.py` | the `zip_benchmark` operation: `measure`, `clean` |
 | `helab/io_ops/transfer.py` | the helper's operations: `archive_check` (`check`), `archive_copy` (`run`, `discard`, `recheck`, `mark`, `unmark`) |
-| `helab/views/folder_copies.py` | `FolderCopies`, one per app (`FolderCache.folder_copies`): records and jobs in memory, the Live block |
-| `helab/views/CopiesWindow.py` | `CopyFolderDialog`, `PackFolderDialog`, `CopiesWindow` |
+| `helab/views/folder_copies.py` | `FolderCopies`, one per app (`FolderCache.folder_copies`): records and jobs in memory, the Live block, `move` and `follow` |
+| `helab/views/CopiesWindow.py` | `CopyFolderDialog`, `MoveFolderDialog`, `PackFolderDialog`, `CopiesWindow` |
 | `helab/views/ZipBenchmark.py` | `ZipBenchmark` (one per app, `FolderCopies.benchmark`), `ZipBenchmarkDialog` |
 
 `helab/archive` is standard library only (but `zstandard`, for Zstandard zips) and touches no source folder but through `DiskFile` (whose caller guards the path).
@@ -61,6 +61,21 @@ accepted and recorded (`dates_exact` false: cached data won't match the copy); m
 - **The Live block** (Tony, 2026-12-21: refused, not warned): `FolderCopies.in_use` (Live or a conversion on the folder, inside it or
   above it, in any tab) stops a copy; `copying` stops `live_unavailable` and `convert_unavailable`. Paths compare by text.
 - `placed` lists the destination's parent again in tabs showing it. `events.COPY_DONE` and `COPY_STOPPED` notify.
+
+## Moving (`FolderCopies.move`)
+
+A copy (`Record.kind` `move`; `transfer.run` treats it as `copy`) and then, once it is `placed` and its helper ended well, `follow`:
+`FolderCache.repoint(source, target, original=True)` ([cache-store](cache-store.md)). HeLab has one function that re-keys cached data, and this is it: it compares
+the files itself, moves each run in one transaction or not at all, and never touches a source folder.
+
+- The original stays, unrenamed. `transfer.mark` is a separate step the user types a name for.
+- `Record.cache_note` says what became of the cached data, `cache_at` when all of it moved (0: not, so `follow` may be tried again, from
+  **Move cached data**, also for a copy and also once the original is marked). A crash between the copy and `follow` leaves that button.
+- The cache's job isn't in the transfer lane: `Job.owner` names it, and `repointed` then `cacheAdminDone` end it.
+- With the original still there, settings of folders that hold no cached data themselves (a day of runs) stay on the original's; `constants_above` names
+  them in the note, since a run's analysis would otherwise change its constants unsaid.
+- `transfer_checked.root` (a `.helab-root` in the destination or above it) lets the dialog say beforehand that nothing is cached there.
+- Not for a zip: `run.zip` is a folder with a cache of its own, and nothing re-keys to it yet.
 
 ## Marking an original (`transfer.mark`)
 
