@@ -39,6 +39,7 @@ Tabs = Callable[[], Sequence[tuple[str, "FolderExplorer"]]]
 DOING = {"run": "Copying", "discard": "Discarding the unfinished copy", "recheck": "Checking again"}
 # A file may be fsynced, or its last block read, for longer than a listing goes without progress.
 TIMEOUT = 300.0
+LAST_CHECK = " Before: "  # Between why a check couldn't run and what the one before it found.
 
 
 def name_of(path: str) -> str:
@@ -262,10 +263,13 @@ class FolderCopies(QObject):
         if kind == "cancelled" and not job.started and job.action == "run" and record.updated_at == record.created_at:
             del self.records[task]  # (A new copy cancelled while queued: nothing was written anywhere.)
             return
-        if kind == "error" and not record.error:
-            # (It died or timed out before it could write why.)
+        if kind == "error" and message and message != record.error:
+            # (It died or timed out before it could write why, or a Discard or a check didn't start. What a check found before
+            # stays beside why this one couldn't.)
+            before = record.error.rpartition(LAST_CHECK)[2] if job.action == "recheck" else ""
+            error = f"{message}{LAST_CHECK}{before}" if before else message
             try:
-                record = self.records[task] = records.save(self.app_dir, record, error=message)
+                record = self.records[task] = records.save(self.app_dir, record, error=error)
             except OSError:
                 logging.exception("Couldn't save a copy's record")
         name = name_of(record.source)

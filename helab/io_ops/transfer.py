@@ -209,6 +209,8 @@ def place_problem(source: str, target: str) -> str:
     parent, name = os.path.split(os.path.normpath(target))
     if not os.path.isabs(target) or not name:
         return "Choose a full folder path."
+    if os.path.normpath(target) != target:  # (``../x`` or ``x/``: not the folder the name reads as.)
+        return "Give the new folder a name without / or .., and choose the folder it goes into separately."
     if name != name.strip() or name.endswith(".") or any(char in '<>:"/\\|?*' or ord(char) < 32 for char in name):
         return f"“{name}” isn't a folder name every computer accepts."
     _guard(parent)
@@ -444,19 +446,20 @@ def _still_there(staging: str, copied: Copied) -> bool:
 
 
 def _tidy(staging: str, mark: str, listing: Listing, files: Collection[str]) -> None:
-    """Take everything but the finished ``files`` and the source's folders out of this task's own unfinished copy."""
-    folders = {name for name, _ in listing.folders}
+    """Take everything but the finished ``files`` and the source's folders out of this task's own unfinished copy. Names
+    compare as ``same_name`` does: a macOS drive (HFS+) spells an accent its own way."""
+    files, folders = {same_name(name) for name in files}, {same_name(name) for name, _ in listing.folders}
     for folder, names, found in os.walk(staging, topdown=False):
         prefix = os.path.relpath(folder, staging).replace(os.sep, "/")
         prefix = "" if prefix == "." else prefix + "/"
         for name in found:
-            if prefix + name not in files and (prefix or name != mark):
+            if same_name(prefix + name) not in files and (prefix or name != mark):
                 os.remove(os.path.join(folder, name))
         for name in names:
             path = os.path.join(folder, name)
             if os.path.islink(path):
                 os.remove(path)  # (Not made by HeLab: the link goes, never what it points to.)
-            elif prefix + name not in folders:
+            elif same_name(prefix + name) not in folders:
                 os.rmdir(path)
 
 
@@ -473,6 +476,11 @@ def _names_lost(staging: str, listing: Listing) -> str:
     lost = sorted(set(wanted) - set(found))
     twice = sorted(name for name in set(wanted) if wanted.count(name) > 1) if len(set(wanted)) < len(wanted) else []
     return (lost + twice)[0] if lost or twice else ""
+
+
+def _same_there(name: str) -> TransferError:
+    return TransferError(f"The destination can't hold {name} beside another name it takes for the same (it "
+                         "ignores capitals or accents). Choose another drive.")
 
 
 def read_back(folder: str, entry: FileEntry, progress: Progress) -> tuple[bool, bool]:
@@ -561,14 +569,15 @@ def _run(record: Record, app_dir: str, send: Emit, crash: Crash) -> Record:
                 continue
             progress.file(file.name)
             mark.drop(file.name)
-            copy = _join(staging, file.name)
-            if os.path.lexists(copy):
-                os.remove(copy)
+            if os.path.lexists(_join(staging, file.name)):
+                raise _same_there(file.name)  # (``_tidy`` left finished files only: this is another one's copy.)
             mark.add(_copy_file(source, staging, file, progress))
             progress.finished()
             crash("file")
         step(step="copied")
         crash("copied")
+        if lost := _names_lost(staging, listing):  # (Before reading back, which would blame the drive.)
+            raise _same_there(lost)
 
         progress.start("verify")
         from_disk = True
@@ -582,9 +591,6 @@ def _run(record: Record, app_dir: str, send: Emit, crash: Crash) -> Record:
                                     "untouched. Resume copies it again; if it happens again, don't trust that drive.")
             progress.finished()
         crash("read back")
-        if lost := _names_lost(staging, listing):
-            raise TransferError(f"The destination can't hold {lost} beside another name it takes for the same (it "
-                                "ignores capitals or accents). Choose another drive.")
         if list_run(source, beat, "copy: listing again").contents() != listing.contents():
             raise TransferError("The folder changed while it was copied. Resume copies what changed.")
         entries = tuple(mark.copied[file.name].entry for file in listing.files)
@@ -684,7 +690,7 @@ def recheck(record: Record, app_dir: str, send: Emit = emit) -> Record:
         if not matches:
             bad.append(entry.name)
         progress.finished()
-    drift = _drift(record, manifest)
+    drift = _drift(record, manifest, progress.beat)
     if bad:
         error = (f"{len(bad):,} of {len(manifest.files):,} files no longer match what was copied: "
                  + ", ".join(bad[:5]) + (" …" if len(bad) > 5 else ""))
@@ -695,13 +701,13 @@ def recheck(record: Record, app_dir: str, send: Emit = emit) -> Record:
     return record
 
 
-def _drift(record: Record, manifest: Manifest) -> str:
+def _drift(record: Record, manifest: Manifest, beat: Heartbeat) -> str:
     """How a finished copy's folder differs from its index in dates and added files, in words ("" if it doesn't)."""
     allowed = 0 if record.dates_exact else DATE_TOLERANCE_NS  # (A coarse drive's dates were off from the start.)
     then = {same_name(entry.name): entry.mtime_ns for entry in manifest.files}
     dated: list[str] = []
     added: list[str] = []
-    for file in list_run(record.target, lambda _count: None, "copy: checking again").files:
+    for file in list_run(record.target, beat, "copy: checking again").files:
         if (mtime_ns := then.get(same_name(file.name))) is None:
             if file.name != mark_name(record.id):
                 added.append(file.name)
