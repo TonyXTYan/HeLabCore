@@ -40,6 +40,7 @@ from helab.utils.scan_history import history_tooltip
 from helab.views.ElidedLabel import ElidedLabel
 from helab.views.explorer_convert import ExplorerConverter
 from helab.views.explorer_live import ARM_AUTO_CONVERT, LiveController, LiveSession, live_brief
+from helab.views.RepointDialogs import ACTION as REPOINT_ACTION, TOOLTIP as REPOINT_TOOLTIP, Repointing
 from helab.views import tooltips
 from helab.views.explorer_text import large_text, large_tooltip, middle, plural, refused_tooltip
 
@@ -318,6 +319,8 @@ class FolderExplorer(QWidget):
         self.live_control = LiveController(self)
         # Conversions asked for in Folder details (A39.5; owner ``<tab>:convert``) and the converter's questions.
         self.converter = ExplorerConverter(self)
+        # A moved run's cached data to its new folder (right-click).
+        self.repointing = Repointing(self.model.cache, self)
         if not self.model.cache.foreground_owners:
             # The first tab; FolderTabWidget hands the foreground to the current tab.
             self.claim_foreground()
@@ -2461,6 +2464,12 @@ class FolderExplorer(QWidget):
         if clear and (ram_only or self.model.cache.clear_refused):
             clear.setEnabled(False)
             clear.setToolTip(NEEDS_ROOT_TOOLTIP if ram_only else self.model.cache.clear_refused)
+        moved = menu.addAction(REPOINT_ACTION, lambda: self.repointing.start(
+            path, f"Which folder is {os.path.basename(path)} now?"))
+        if moved:
+            refused = NEEDS_ROOT_TOOLTIP if ram_only else self.repointing.refused()
+            moved.setEnabled(not refused)
+            moved.setToolTip(refused or REPOINT_TOOLTIP)
         menu.addSeparator()
         place = menu.addAction(PLACE_ROOT_ACTION, lambda: self.place_root(path))
         if place:

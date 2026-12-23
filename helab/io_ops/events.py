@@ -880,6 +880,52 @@ class ClearQuestionEvent(TypedDict):
     folders: int
     bytes: int
     whole: bool
+    # Asked by "Find moved runs…" (action ``look``): the runs alone, with nothing to clear.
+    look: NotRequired[bool]
+
+
+class DifferentFile(TypedDict):
+    """A file of a run that isn't in the folder it was pointed at as HeLab read it: ``missing``, another ``size``, other
+    ``contents``, or ``unknown`` (its time differs and nothing says what was in it, or it couldn't be read)."""
+    name: str
+    why: Literal["missing", "size", "contents", "unknown"]
+
+
+class RepointedRun(TypedDict):
+    """What became of one run whose cached data was to move to another folder (``io_ops.repoint``): ``key`` its old folder as
+    stored, ``path`` as the user knows it, ``new`` the folder it was pointed at (``new_key``: as stored, once moved). ``refused``: nothing of it changed, and
+    ``reason`` says why: ``differs`` (``files``: the first of the ``differ`` that do; ``matched`` do match), ``not_there``,
+    ``no_root``, ``same``, ``waiting``, ``occupied``, ``original_there``, ``no_cache``, ``unsettled``, ``changed``, ``failed`` or ``nothing``, with ``detail`` in
+    words. Its cached shots and bytes."""
+    key: str
+    path: str
+    new: str
+    new_key: str
+    outcome: Literal["moved", "refused"]
+    reason: str
+    detail: str
+    matched: int
+    differ: int
+    files: list[DifferentFile]
+    raw_shots: int
+    txy_shots: int
+    bytes: int
+    # Moved: the folders above its old one whose constants it had, and doesn't in the new one.
+    constants_above: list[str]
+
+
+class RepointedEvent(UsageFields):
+    """The end of a ``cache_repoint``: what became of each run, and the folders (old, new) with nothing cached whose flags,
+    constants and choices moved along."""
+    kind: Literal["repointed"]
+    old: str
+    new: str
+    runs: list[RepointedRun]
+    settings: list[list[str]]
+    # What the new folders keep as set there, the old ones having other: the new folder and which (``repoint.SETTINGS``).
+    settings_left: list[list[str]]
+    store: NotRequired[str]
+    next_deadline: float | None
 
 
 class SweptEvent(UsageFields):
@@ -1310,7 +1356,7 @@ HelperEvent = Union[
     ShotsMissingEvent, TooLargeEvent, CachedLoadedEvent, UnchangedCachedLoadedEvent, UnchangedHeldLoadedEvent,
     LoadedEvent, HeldLoadedEvent, LiveLoadedEvent, LiveUnchangedEvent,
     CacheSavedEvent, DiskCachedEvent, CacheSaveFailedEvent, PendingSaveEvent, RemovedEvent, InventoryEvent,
-    PrefsClearedEvent, FolderInfoEvent, AdminResultEvent, ClearQuestionEvent, SweptEvent, SweptReadOnlyEvent,
+    PrefsClearedEvent, FolderInfoEvent, AdminResultEvent, ClearQuestionEvent, RepointedEvent, SweptEvent, SweptReadOnlyEvent,
     MoveCheckEvent, MoveProgressEvent, MoveDoneEvent, MoveFailedEvent, MoveCleanedEvent, MoveAbortedEvent,
     MoveRecoveredEvent, TraceFolderEvent,
     RootFoundEvent, RootChangedEvent, RootDuplicateEvent, RootRekeyedEvent, RootConfirmedEvent, RootCreatedEvent,
@@ -1331,7 +1377,7 @@ KINDS = frozenset({
     "load_source", "progress", "file_started", "file_finished", "shot", "scan_summary", "shots_missing",
     "too_large", "loaded", "live_unchanged",
     "cache_saved", "disk_cached", "cache_save_failed", "cache_full", "cache_approval", "removed", "inventory",
-    "prefs_cleared", "folder_info", "admin_result", "clear_question", "swept",
+    "prefs_cleared", "folder_info", "admin_result", "clear_question", "repointed", "swept",
     "move_check", "move_progress", "move_done", "move_failed", "move_cleaned", "move_aborted", "move_recovered",
     "trace_folder",
     "root_found", "root_changed", "root_duplicate", "root_rekeyed", "root_confirmed", "root_created",

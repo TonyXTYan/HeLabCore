@@ -27,6 +27,7 @@ from helab.io_ops.results import result_find, result_save
 from helab.io_ops.markers import (create_root, reassign_root, remove_root, save_marker_copy, verify_known_roots,
                                   verify_volumes)
 from helab.io_ops.purge import cache_purge
+from helab.io_ops.repoint import cache_repoint
 from helab.io_ops.raw_fill import raw_fill
 from helab.io_ops.save_held import save_held
 from helab.io_ops.scanning import save_scan_history, save_subtrees, scan
@@ -38,7 +39,7 @@ from helab.utils import crash_file
 # writes that update its ``roots`` (tests/test_helper_dispatch.py checks they agree).
 CACHE_ONLY = ("cached", "saved_list", "invalidate", "subtree_save", "scan_history", "cache_admin", "roots_verify",
               "volumes_verify", "root_reassign", "root_remove", "result_find", "result_save", "raw_fill", "cache_purge",
-              "cache_clear")
+              "cache_clear", "cache_repoint")
 
 
 # Requests acting on the source folder they name (``path``, or an icon batch's ``paths``), which
@@ -49,7 +50,8 @@ SOURCE_OPERATIONS = frozenset({"list", "icons", "scan", "details", "load", "root
 
 # Work Offline (cache-only browsing): requests whose cache options say ``offline`` never run these;
 # the app doesn't send them then (``IOService.OFFLINE_OPERATIONS``), and this refuses them anyway.
-OFFLINE_REFUSED = SOURCE_OPERATIONS | {"resolve", "roots_verify", "cache_purge", "cache_clear", "invalidate"}
+OFFLINE_REFUSED = SOURCE_OPERATIONS | {"resolve", "roots_verify", "cache_purge", "cache_clear", "cache_repoint",
+                                      "invalidate"}
 
 
 def main() -> None:
@@ -158,6 +160,9 @@ def main() -> None:
         elif operation == "cache_clear":  # (A Clear of cached data, Make room or a lowered budget: it looks first.)
             cache_clear(request["cache"], str(request["action"]), temps=str(request.get("temps") or ""),
                         **request.get("params", {}))
+        elif operation == "cache_repoint":  # (A moved run's cached data to its new folder, once the files match.)
+            cache_repoint(request["cache"], str(request["old"]), str(request["new"]), only=request.get("only"),
+                          original=bool(request.get("original")), temps=str(request.get("temps") or ""))
         elif operation == "cache_admin":
             cache_admin(request["cache"], request["action"], **request.get("params", {}))
         elif operation == "roots_verify":

@@ -243,6 +243,8 @@ class FolderCache(QObject):
     # A Clear looked in the folders first and may take the only copy of some runs: its owner and the
     # ``clear_question`` event. Nothing was removed; whoever asks the user answers with ``answer_clear``.
     clearAsked = pyqtSignal(str, object)
+    # What became of the runs one ``repoint`` was asked to move (its owner, the ``repointed`` event).
+    repointed = pyqtSignal(str, object)
     # Folder info's read (``folder_info``): its owner and the ``folder_info`` event; a read that fails ends with
     # ``cacheAdminDone`` naming why, and no event here.
     folderInfoRead = pyqtSignal(str, object)
@@ -3687,18 +3689,19 @@ class FolderCache(QObject):
         """Whether this Clear still waits for the user's answer."""
         return owner in self._clear_asks
 
-    def answer_clear(self, owner: str, delete: Sequence[str] | None) -> None:
+    def answer_clear(self, owner: str, delete: Sequence[str] | None, moved: Iterable[str] = ()) -> None:
         """The user's answer to ``clearAsked``: the tokens of the runs to delete all the same (the rest of the list is
         kept, the rest of the Clear goes), or None: nothing is removed. The helper looks again and deletes a run only if
-        it still is exactly what was shown."""
+        it still is exactly what was shown. ``moved``: folders (as stored) runs of the list were pointed at meanwhile:
+        their cached data stays too."""
         question = self._clear_asks.pop(owner, None)
         if question is None:
             return
         action, params = self._clears.pop(owner)
-        message = CLEAR_DECLINED
+        message = "" if action == "look" else CLEAR_DECLINED
         if delete is not None:
             keep = {**{str(run["key"]): str(run["why"]) for run in question["runs"] if run["token"] not in delete},
-                    **dict(question["more"])}
+                    **dict(question["more"]), **dict.fromkeys(moved, "moved")}
             if self._submit_clear(owner, action, {**params, "answered": int(params.get("answered") or 0) + 1,
                                                     "delete": list(delete), "keep": keep}):
                 return
@@ -3711,6 +3714,49 @@ class FolderCache(QObject):
         """While ``cacheAdminDone`` tells of a Clear: the folders whose cached data it kept, as their files weren't
         found, and as they couldn't be looked at or changed."""
         return self._clear_kept.get(owner, (0, 0))
+
+    def repoint(self, old: str, new: str, only: Sequence[str] | None = None, *, original: bool = False) -> str:
+        """Point the cached data of the folder ``old`` (its path, or its key in the store) and of those below it (``only``:
+        these alone, by key) at ``new``, where its files were moved: each run whose files there are the ones HeLab read
+        (``io_ops.repoint``, a background source job, refused by Work Offline). ``original``: also a run still in its old
+        folder. Its owner, or "" if it couldn't be queued; ``repointed`` says what became of each run, then it ends as
+        ``cache_admin``'s jobs do."""
+        from helab.utils.constants import DIR_TEMPS
+        options = store_options()
+        if not options or self.service.closed or self.offline:
+            return ""
+        owner = uuid4().hex
+        if not self.service.submit(owner, 0, options["directory"], "cache_repoint", {
+                "cache": options, "old": old, "new": new, "only": None if only is None else list(only),
+                "original": original, "temps": DIR_TEMPS}, priority=True):
+            logging.warning("Disk cache repoint: queue full")
+            return ""
+        self._admin[owner] = "repoint"
+        self._started[owner] = stamp()
+        return owner
+
+    def _runs_moved(self, event: Mapping[str, Any]) -> None:
+        """Runs' cached data is another folder's now, with its flags, constants and results: what RAM knows of either
+        folder's is out of date (the next listing says)."""
+        for run in event["runs"]:
+            if run["outcome"] != "moved":
+                continue
+            self._settings_moved(run["path"], run["new"])
+            for path in (self.key(run["path"]), self.key(run["new"])):
+                self._root_results_gone(path)
+            new = self.key(run["new"])
+            self._cache_states.pop(new, None)
+            self._set_disk_cached(new, True, notify=True)
+            if snapshot := self.snapshots.get(new):
+                snapshot.checked_at = 0
+            self.snapshotChanged.emit(new)
+        for old, new in event["settings"]:
+            self._settings_moved(old, new)
+
+    def _settings_moved(self, *paths: str) -> None:
+        for path in map(self.key, paths):
+            self._root_prefs_gone(path)
+            self._root_constants_gone(path)
 
     def purge(self, what: str, cutoff: float, include_failures: bool = False) -> str:
         """Settings › Cache's Remove old … of cached data, TXY data, raw pulses or everything (``what``; asked
@@ -4159,6 +4205,10 @@ class FolderCache(QObject):
         if kind == "folder_info":
             self.folderInfoRead.emit(producer.owner, event)
             return
+        if kind == "repointed":
+            self._runs_moved(event)
+            self.repointed.emit(producer.owner, event)
+            return
         if kind == "convert_prefs":
             self._remember_convert_prefs(event["path"], event["prefs"])
             return
@@ -4338,8 +4388,10 @@ class FolderCache(QObject):
                 if kind != "done":
                     self._budget_timer.start(int(self.SWEEP_RETRY * 1000))  # Not recorded: again.
             clears, chosen_at = self._pref_clears.pop(producer.owner, ("", 0.0))
-            if clears and kind == "done" and not self.quitting \
-                    and float((self.prefs.get(clears) or {}).get("set_at", 0.0)) == chosen_at:
+            choice = self.prefs.get(clears) or {}
+            # (Its flag too: Windows' clock can give two choices one time.)
+            if clears and kind == "done" and not self.quitting and choice.get("no_cache") \
+                    and float(choice.get("set_at", 0.0)) == chosen_at:
                 # Don't cache is saved, so no load saves it again: now its cached data goes, as a Clear, while that is
                 # still the choice (the store checks it again as each part goes).
                 self.cache_admin("clear_folder", paths=[clears], chosen_at=chosen_at,
@@ -5036,8 +5088,9 @@ def get_folder_cache(service: IOService) -> FolderCache:
 OFFLINE_TOOLTIP = "Not while working offline"
 # How a Clear ends that the user, shown the runs that may be the only copies, didn't go on with.
 CLEAR_DECLINED = "nothing was removed"
-# ``cache_admin``'s actions that remove cached data: ``cache_clear``'s (``io_ops.clearing.CLEARS``), which looks first.
-LOOKING_CLEARS = frozenset({"clear_raw", "clear_txy", "clear_root", "clear_folder", "clear_converted_txy",
+# ``cache_admin``'s actions that remove cached data: ``cache_clear``'s (``io_ops.clearing.CLEARS``), which looks first
+# (``look`` only does that: Find moved runs…).
+LOOKING_CLEARS = frozenset({"look", "clear_raw", "clear_txy", "clear_root", "clear_folder", "clear_converted_txy",
                             "clear_legacy", "trim"})
 
 

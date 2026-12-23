@@ -100,7 +100,8 @@ For the selected row:
   raw pulses and saved folder status. HeLab looks for the runs' files first, and lists any it can't
   find, which stay unless you tick them
   ([runs whose files HeLab can't find](../explanation/cache.md#runs-whose-files-helab-cant-find)). The marker,
-  folder flags and cached analysis stay.
+  folder flags and cached analysis stay. A run you only moved can keep its cache:
+  [when you move a run folder](../explanation/cache.md#when-you-move-a-run-folder).
 - **Clear cached analysis…**: removes only the saved analysis results below that root.
 - **Forget location…**: forgets this location. If its `.helab-root` is still there, the next
   listing finds it again.

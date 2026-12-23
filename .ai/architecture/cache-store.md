@@ -306,6 +306,33 @@ raw file is listed; the two priority modes share one view; whole rows in Make ro
   (`root_usage`'s `only_copy_folders` and `only_copy_shots`; its `bytes` count layers too). store-v3 has only `datasets`. The
   inventory's `txy` (shots, folders, bytes, tags,
   `only_copy_folders`) and `ages` (`txy`, `raw`) feed Settings › Cache.
+- **Pointing a moved run's cache at its new folder** (Tony, 2026-12-23): `helab/io_ops/repoint.py`, with no UI in it.
+  `repoint(store, old, new, send, *, only=None, original=False, temps="")` takes each run cached at or below `old` (a path, or a
+  `root://` key) to the same place below `new`, each by itself, and returns a `Repointed`: `runs`, a `RepointedRun` for each
+  (`moved`, or `refused` with a `reason` and, for `differs`, the files), and `settings`, the folders with nothing cached whose
+  flags and constants moved along (only without `only`, once the folder is gone and left no cached run: constants are
+  inherited, so a day's must not go while it holds other runs; `constants_above` names those a moved run lost). A tool that moves run folders calls it after its copy is verified, with
+  `original=True` if the old folder is still there. The app's operation is `cache_repoint` (background lane, pausable, refused
+  offline; `FolderCache.repoint` → `repointed`).
+    - **The match:** every file the cached data was read from must be in the new folder: the same size and time (then `SAMPLE`
+      raw and TXY files are read and compared all the same), else the whole file is read: raw against `raw_layers.sha256` (or
+      the conversion record's `raw_sha256`), TXY rows against the cached ones. One that can't be told is `unknown`: no match.
+      HeLab's own converted TXY count by the raw file their record names.
+    - **The move:** `CacheStore.repoint`, one transaction, only while both folders' cached data is what was compared
+      (`Held.token`). Raw layers, TXY layers with their views, the dataset, results and `SETTINGS_TABLES` change `path`; times
+      are set to the new files' (layer entries, fingerprints, `raw_times`, signatures). What `new` has stays, and shots only `old` has join its layers (`_merge_txy`, their segments
+      renumbered); of results the newer one. A setting set in both stays in
+      `new`, and `old`'s row is left if it differs (`settings_left`): the user's settings are never removed. `old`'s epochs are bumped, what moves gets a new `job_seq`,
+      so a job of `new` already running can't replace it. A layer joined from two TXY readers' data loses its views'
+      `txy_reader`, so the next load reads it again. Its records (summary, history,
+      listing) stay behind. Then HeLab's folder of converted TXY is renamed with its index rows (`TxyIndex.move_folder`).
+    - **Refused:** `differs`, `not_there`, `no_root`, `same`, `waiting` (a save or result waits for an answer), `occupied` (`new` has cached
+      data of other files), `original_there`, `no_cache` (`new` is set to Don't cache), `unsettled` (a file there is within the
+      settle time or dated in the future: nothing is read), `changed` (a save, or its files there, meanwhile), `failed` (its cached data can't be
+      read; the other runs go on), `nothing`.
+    - **UI:** `helab/views/RepointDialogs.py` (`Repointing`), from `LastCopiesDialog`'s button, a folder's right-click menu and
+      Settings › Cache › Find moved runs… (`cache_clear` action `look`: the question with nothing to clear). Runs moved while a
+      Clear's list is open are left alone by that Clear (`keep`: `moved`).
 - **Seeds** (Q45.4, Q45.5): a folder with no view yet reuses store-v4's own `datasets` row, else store-v3's
   under Keep (`LegacyStore.dataset_row`, `CacheStore.legacy_dataset`; never one store-v4 removed); the load's
   save then writes them into the layers. **A42.1:** a store-v3 result `result_find` returns is copied into
