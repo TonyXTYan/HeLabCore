@@ -35,6 +35,20 @@ def tree(folder: str | Path) -> dict[str, bytes]:
             and not (path.name.endswith("-wal") and not path.stat().st_size)}
 
 
+@pytest.fixture
+def closed_first(monkeypatch: pytest.MonkeyPatch) -> None:
+    """This process has no file of a store open as it renames it: Windows would refuse."""
+    rename = os.rename
+
+    def check(source: str, target: str) -> None:
+        if sys.platform == "linux":
+            held = [os.readlink(link) for link in Path("/proc/self/fd").iterdir() if link.is_symlink()]
+            assert not [file for file in held if file.startswith(f"{source}{os.sep}")]
+        rename(source, target)
+
+    monkeypatch.setattr(os, "rename", check)
+
+
 def age(root: Path, seconds: float = DAY) -> None:
     old = time.time() - seconds
     for path in root.rglob("*"):
@@ -72,6 +86,7 @@ def lose(root: Path, how: str) -> None:
         conn.close()
 
 
+@pytest.mark.usefixtures("closed_first")
 @pytest.mark.parametrize("how", ["missing", "empty", "zeros", "text", "cut", "no tables"])
 def test_a_store_whose_records_are_lost_is_kept_whole(archived: Path, how: str) -> None:
     lose(archived, how)
@@ -178,6 +193,7 @@ def test_a_full_disk_keeps_the_old_store_and_the_next_start_goes_on(archived: Pa
 
 @pytest.mark.parametrize("key", ["store_id", "layout_version", "format"])
 @pytest.mark.parametrize("value", ["'x' || value", "CAST(x'ff31' AS TEXT)"], ids=["not JSON", "not UTF-8"])
+@pytest.mark.usefixtures("closed_first")
 def test_damage_in_what_every_answer_rests_on_is_found(archived: Path, key: str, value: str) -> None:
     """The database opens, but its ``meta`` doesn't read."""
     with sqlite3.connect(archived / "records.sqlite") as conn:

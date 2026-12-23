@@ -91,7 +91,9 @@ def damaged(exc: sqlite3.Error) -> bool:
 def check_meta(conn: sqlite3.Connection) -> None:
     """``RecordsLost`` unless ``meta``, which every answer rests on, reads as this HeLab writes it."""
     try:
-        meta = {str(key): json.loads(value) for key, value in conn.execute("SELECT key, value FROM meta")}
+        # (Read whole first: a row half way, held by the error's traceback, would keep the file open after ``close``.)
+        rows = conn.execute("SELECT key, value FROM meta").fetchall()
+        meta = {str(key): json.loads(value) for key, value in rows}
     except (ValueError, TypeError) as exc:
         raise RecordsLost(f"its records file is damaged ({exc})") from exc
     if not isinstance(meta.get("layout_version"), int) or not isinstance(meta.get("store_id"), str):
