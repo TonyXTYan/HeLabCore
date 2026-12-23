@@ -8,8 +8,8 @@ last used.
 
     python -P -m helab.headless.reader CONFIG.json
 
-``CONFIG.json`` (removed once read): ``temp``, the folder it may write to, and ``sqlite``, the folders of the
-databases it reads: SQLite may make a ``-shm`` file beside one, so the operating system lets it write there while
+``CONFIG.json`` (removed once read): ``temp``, its own folder, ``runs``, where the copies go, and ``sqlite``, the folders of
+the databases it reads: SQLite may make a ``-shm`` file beside one, so the operating system lets it write there while
 the guard inside Python doesn't. Requests: ``{"id", "load": path, "out": folder, "settings": RunSettings,
 "links": bool}``. Answers: ``{"id", "progress": …}``, then ``{"id", "done": record}`` or ``{"id", "error": …}``.
 """
@@ -87,6 +87,8 @@ def load_run(path: str, out: str, settings: RunSettings, links: bool, progress: 
     def hear(event: Any) -> None:
         if event.get("kind") == "progress":
             progress({"read": event.get("checked_files"), "files": event.get("total_files")})
+        elif event.get("kind") == "heartbeat":
+            progress({})  # (A long listing: it goes on.)
         else:
             events.append(dict(event))
     os.makedirs(out, exist_ok=True)
@@ -138,12 +140,12 @@ def main(argv: list[str]) -> int:
     os.remove(argv[0])
     barrier.private_environment(config["temp"])
     try:
-        held = barrier.close_in([config["temp"], *config["sqlite"]], None)
+        held = barrier.close_in([config["temp"], config["runs"], *config["sqlite"]], None)
         why = ""
     except barrier.BarrierUnavailable as error:
         held, why = barrier.Barrier(), str(error)
     refused: list[str] = []
-    barrier.install_guard([config["temp"]], refused.append)
+    barrier.install_guard([config["temp"], config["runs"]], refused.append)
     # (Loaded before the first run, not in its time. A checkout's ``build_info`` asks git, which is refused here.)
     from helab.headless import folder as _folder  # noqa: F401
     from helab.io_ops import loading as _loading  # noqa: F401

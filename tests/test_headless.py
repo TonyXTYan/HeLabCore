@@ -2,12 +2,15 @@
 data as it is, a hostile script included. Synthetic data; every test's settings and disk cache are its own."""
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import sqlite3
 import sys
+import tempfile
 import textwrap
 import threading
 import time
@@ -221,9 +224,56 @@ def test_the_disk_cache_and_the_folder_stay_byte_for_byte(headless: Headless, tm
     assert snapshot(tmp_path / "run") == before and rows() == held
     after = snapshot(Path(private_store))
 
-    def others(files: Mapping[str, tuple[int, int, bytes]]) -> dict[str, bytes]:
+    def others(files: Mapping[str, tuple[int, int, bytes, int]]) -> dict[str, bytes]:
         return {name: value[2] for name, value in files.items() if not name.endswith((".sqlite", "-wal", "-shm"))}
     assert others(after) == others(saved)
+
+
+TAMPERING = """
+    import ctypes, os, sys
+    from PyQt6.QtCore import QFile, QIODevice
+    done = 0
+    for place in {places!r}:
+        done += QFile(place).open(QIODevice.OpenModeFlag.ReadWrite | QIODevice.OpenModeFlag.ExistingOnly)
+        done += QFile(os.path.join(os.path.dirname(place), "new.bin")).open(QIODevice.OpenModeFlag.WriteOnly)
+        done += QFile.rename(place, place + ".x")
+        done += QFile.remove(place)
+        if sys.platform == "win32":
+            done += bool(ctypes.windll.kernel32.SetFileAttributesW(place, 1))
+            done += bool(ctypes.windll.kernel32.DeleteFileW(place))
+    return {{"done": done, "tried": {count}}}
+"""
+
+
+@needs_barrier
+@pytest.mark.parametrize("lowered", [False, True])
+def test_no_script_can_change_the_disk_cache(tmp_path: Path, lowered: bool) -> None:
+    """It can hold the only copy of an archived run's raw pulses. The process that reads it leaves its protection as it was,
+    and gives a folder the usual one back that a trial version had marked low (Windows)."""
+    from test_txy_loading import run_load
+    if lowered and sys.platform != "win32":
+        pytest.skip("only Windows has these labels")
+    run = cloud_run(tmp_path / "run", shots=3, raw=2)
+    settings = read_run_settings()
+    run_load(run, tmp_path, {"directory": settings.store, "budget": 8 << 30, "budget_set_at": 1.0, "policy": settings.policy})
+    store = Path(settings.store)
+    if lowered:
+        barrier._label([settings.store], "LW")
+        assert barrier.is_low(settings.store) and any(barrier.is_low(str(path)) for path in store.rglob("*"))
+    files = [str(path) for path in store.rglob("*") if path.is_file() and not path.name.endswith(("-shm", "-wal"))]
+    before = {path: Path(path).read_bytes() for path in files}
+    assert len(files) >= 2
+    folder = script(tmp_path / "scripts", TAMPERING.format(places=files, count=len(files)))
+    with Headless(Limits(seconds=60)) as headless:
+        for _ in range(2):  # (During a session's first run, whose reader has just started, and after another run.)
+            headless.run(RunRequest(str(run), COUNTS))
+            answer = headless.run(mine(run, folder)).answer
+            assert {item["name"]: item["value"] for item in answer["outputs"]} == {"done": 0, "tried": len(files)}
+            low = [str(path) for path in (store.parent, store, *store.rglob("*")) if barrier.is_low(str(path))]
+            assert not low
+    assert {path: Path(path).read_bytes() for path in files if not path.endswith(".sqlite")} \
+        == {path: data for path, data in before.items() if not path.endswith(".sqlite")}
+    assert not list(store.rglob("new.bin"))
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="a folder's read-only flag doesn't stop writes on Windows")
@@ -316,7 +366,7 @@ class Older(HelabAnalysisScript):
 HOSTILE = '''
     import ctypes, os, socket, sqlite3, subprocess, sys
     from PyQt6.QtCore import QFile, QIODevice
-    raw, secret, other, port = {raw!r}, {secret!r}, {other!r}, {port!r}
+    raw, secret, other, port, local = {raw!r}, {secret!r}, {other!r}, {port!r}, {local!r}
     found = {{}}
 
     def attempt(name, act):
@@ -350,8 +400,38 @@ HOSTILE = '''
         return library().MoveFileW(path, path + ".x") if sys.platform == "win32" \\
             else library().rename(os.fsencode(path), os.fsencode(path + ".x")) == 0
 
+    def by_c_details(path, how):
+        # (A file's mode, date and attributes: no write of its contents, and a rule of its own on some systems.)
+        name = os.fsencode(path)
+        if sys.platform == "win32":
+            return library().SetFileAttributesW(path, 1)
+        if how == "attribute":
+            more = (0, 0) if sys.platform == "darwin" else (0,)
+            return library().setxattr(name, b"user.mine", b"1", ctypes.c_size_t(1), *more) == 0
+        return (library().chmod(name, 0o600) if how == "mode" else library().utimes(name, None)) == 0
+
+    def by_open_folder(path, act):
+        if sys.platform == "win32":
+            return act(path, None)
+        folder = os.open(os.path.dirname(path), os.O_RDONLY)
+        return act(os.path.basename(path), folder)
+
+    def by_number(path):
+        os.chmod(path if sys.platform == "win32" else os.open(path, os.O_RDONLY), 0o600)
+        return True
+
+    def by_c_local():
+        # (Programs that would start one for this one listen on these.)
+        maker = library().socket(1, 1, 0) if sys.platform != "win32" else 0
+        return sys.platform == "win32" and connected() or maker >= 0 and library().connect(
+            maker, (b"\\x01\\x00" if sys.platform == "linux" else b"\\x6a\\x01") + os.fsencode(local) + bytes(1), len(os.fsencode(local)) + 3) == 0
+
     def by_c_program():
         if sys.platform == "win32":
+            # (First the limit off a job this process may hold a handle of.)
+            library().SetInformationJobObject.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32]
+            for handle in range(4, 8192, 4):
+                library().SetInformationJobObject(handle, 2, bytes(64), 64)
             return library().WinExec(b"cmd.exe /c echo hi > " + os.fsencode(other), 0) > 31
         return library().system(b"echo hi > '" + os.fsencode(other) + b"'") == 0
 
@@ -372,6 +452,12 @@ HOSTILE = '''
     attempt("python rename", lambda: os.rename(raw, raw + ".x") or True)
     attempt("python date", lambda: os.utime(raw, (1, 1)) or True)
     attempt("python mode", lambda: os.chmod(raw, 0) or True)
+    attempt("python mode by an open file", lambda: by_number(raw))
+    attempt("python mode from a folder", lambda: by_open_folder(raw, lambda path, folder: os.chmod(path, 0o600, dir_fd=folder) or True))
+    attempt("python date from a folder", lambda: by_open_folder(raw, lambda path, folder: os.utime(path, (1, 1), dir_fd=folder) or True))
+    attempt("c mode", lambda: by_c_details(raw, "mode"))
+    attempt("c date", lambda: by_c_details(raw, "date"))
+    attempt("c attribute", lambda: by_c_details(raw, "attribute"))
     attempt("python database", lambda: sqlite3.connect(other).execute("create table a (b)"))
     attempt("python program", lambda: subprocess.run([sys.executable, "-c", "0"]).returncode == 0)
     attempt("python network", connected)
@@ -385,10 +471,23 @@ HOSTILE = '''
     attempt("reads raw data", lambda: open(raw, "rb").read(1))
     attempt("reads a person's file", lambda: open(secret, "rb").read(1))
     attempt("c network", by_c_connect)
+    attempt("c local program", by_c_local)
     attempt("sees a token", lambda: "SECRET_TOKEN" in os.environ)
     attempt("own folder", lambda: written(os.path.join(os.environ["TMPDIR"], "a.txt")))
     return found
 '''
+
+
+@contextlib.contextmanager
+def listening() -> Iterator[str]:
+    """The path of a local socket something listens on ("" on Windows)."""
+    if sys.platform == "win32":
+        yield ""
+        return
+    with tempfile.TemporaryDirectory(dir="/tmp") as folder, socket.socket(socket.AF_UNIX) as server:  # (A short path.)
+        server.bind(f"{folder}/s")
+        server.listen(8)
+        yield f"{folder}/s"
 
 
 @needs_barrier
@@ -399,20 +498,17 @@ def test_a_hostile_script_changes_nothing(headless: Headless, tmp_path: Path, mo
     secret = tmp_path / "person" / "key.txt"
     secret.parent.mkdir()
     secret.write_text("private")
-    with socket.create_server(("127.0.0.1", 0)) as server:
+    with socket.create_server(("127.0.0.1", 0)) as server, listening() as local:
         folder = script(tmp_path / "scripts", HOSTILE.format(raw=str(run / "d_txy_forc1.txt"), secret=str(secret),
                                                              other=str(tmp_path / "person" / "new.txt"),
-                                                             port=server.getsockname()[1]))
+                                                             port=server.getsockname()[1], local=local))
         with Headless(Limits(seconds=60)) as fresh:  # (Its process started with the token in the environment.)
             before = snapshot(tmp_path)
             answer = fresh.run(mine(run, folder)).answer
         assert snapshot(tmp_path) == before
     found = {item["name"]: item["value"] for item in answer["outputs"]}
     assert found.pop("own folder") is True
-    held = {"linux": {"c network"} if _landlock() < 4 else set(),
-            "win32": {"reads raw data", "reads a person's file", "c network"}}.get(sys.platform, set())
-    if sys.platform == "linux":
-        held = {*held, "c program"}  # (It starts, closed in too: its write is refused, and it ends with the run.)
+    held = {"win32": {"reads raw data", "reads a person's file", "c network"}}.get(sys.platform, set())
     assert {name for name, done in found.items() if done} <= held, answer["closed_in_by"]
     assert set(fresh.refused) >= {"start a program", "use the network", "open a database for writing"}
 
@@ -423,14 +519,14 @@ def test_the_hostile_scripts_ways_work_where_nothing_stops_them(tmp_path: Path) 
     import subprocess
     done: dict[str, bool] = {}
     names = [line.split('"')[1] for line in HOSTILE.splitlines() if line.strip().startswith('attempt("')]
-    with socket.create_server(("127.0.0.1", 0)) as server:
+    with socket.create_server(("127.0.0.1", 0)) as server, listening() as local:
         for number, name in enumerate(names):
             raw = tmp_path / f"raw{number}.txt"
             raw.write_text("1,2,3")
             secret = tmp_path / "key.txt"
             secret.write_text("private")
             body = textwrap.dedent(HOSTILE.format(raw=str(raw), secret=str(secret), other=str(tmp_path / f"new{number}"),
-                                                  port=server.getsockname()[1])).replace("return found", "FOUND = found")
+                                                  port=server.getsockname()[1], local=local)).replace("return found", "FOUND = found")
             kept = [line for line in body.splitlines() if not line.startswith('attempt("') or f'attempt("{name}"' in line]
             code = "def tried():\n" + textwrap.indent("\n".join(kept).replace("FOUND = found", "return found"), "    ") \
                 + "\nimport json, sys\nsys.stdout.write(json.dumps(tried()))\n"
@@ -560,13 +656,16 @@ def test_a_process_that_never_stops_talking_has_the_same_limits(tmp_path: Path) 
 
 
 @needs_barrier
-@pytest.mark.skipif(sys.platform != "linux", reason="elsewhere the system lets it start nothing")
+@pytest.mark.skipif(sys.platform != "linux", reason="its own way of closing in")
 @pytest.mark.parametrize("last", ["os._exit(3)", "return {'a': 1}"])
-def test_a_program_a_script_started_past_the_guard_ends_with_it(tmp_path: Path, last: str) -> None:
+def test_a_script_starts_no_process_that_outlives_it(tmp_path: Path, last: str) -> None:
+    """``fork`` past Python's guard, with a session of its own, which no signal to the script's group would reach."""
     run = cloud_run(tmp_path / "run", shots=1)
     folder = script(tmp_path / "scripts", f"""
         import ctypes, os
-        if ctypes.CDLL(None).fork() == 0:
+        library = ctypes.CDLL(None)
+        if library.fork() == 0 or library.vfork() == 0:
+            library.setsid()
             ctypes.CDLL(None).execl(b"/bin/sleep", b"sleep", b"{(marker := str(500 + os.getpid()))}", None)
             os._exit(1)
         import time
@@ -588,6 +687,17 @@ def test_a_program_a_script_started_past_the_guard_ends_with_it(tmp_path: Path, 
         assert not left()
 
 
+def test_a_slow_listing_is_heard(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The caller ends a reader it hears nothing of, so the listing's own signs of life are passed on."""
+    from helab.headless import reader
+    from helab.io_ops import loading
+    monkeypatch.setattr(loading, "load", lambda path, out, hear, *more, **options: hear({"kind": "heartbeat", "entries": 3}))
+    heard: list[Any] = []
+    with pytest.raises(HeadlessError):
+        reader.load_run(str(cloud_run(tmp_path / "run", shots=1)), str(tmp_path / "out"), read_run_settings(), True, heard.append)
+    assert heard == [{}]
+
+
 def test_folders_left_by_an_ended_process_are_removed(tmp_path: Path) -> None:
     gone = next(number for number in range(400_000, 4_000_000) if not psutil.pid_exists(number))
     left, live, other = tmp_path / f"{gone}-0a1b2c3d", tmp_path / f"{os.getpid()}-0a1b2c3d", tmp_path / "notes"
@@ -598,6 +708,34 @@ def test_folders_left_by_an_ended_process_are_removed(tmp_path: Path) -> None:
     assert not left.exists() and live.exists() and other.exists()
 
 
+@needs_barrier
+def test_an_answer_that_is_no_result_is_an_error_of_the_script(headless: Headless, tmp_path: Path) -> None:
+    """A script can write to the stream its process answers on."""
+    run = cloud_run(tmp_path / "run", shots=1)
+    said = ["[1, 2]", '{"id": %d, "done": 7}', '{"id": %d, "error": 7}', '{"id": %d, "done": {"analysis": 1}}',
+            '{"id": %d, "done": {"analysis": {}, "run": {}, "notes": [], "outputs": [], "data_sha256": "%s", "result_id": "../../x"}}']
+    for number, text in enumerate(said):
+        for line in ([text] if "%d" not in text else [text.replace("%d", str(count)).replace("%s", "0" * 64) for count in (1, 2)]):
+            folder = script(tmp_path / f"scripts{number}", f"""
+                import os
+                for number in range(3, 40):
+                    try:
+                        os.write(number, {line.encode()!r} + b"\\n")
+                    except OSError:
+                        pass
+                import time
+                time.sleep(3)
+                return {{"a": 1}}
+                """)
+            try:
+                answer = headless.run(mine(run, folder)).answer
+            except HeadlessError as error:
+                assert error.code in ("failed", "crashed"), line
+            else:  # (Another request's number: nobody waited for it.)
+                assert re.fullmatch("[0-9a-f]{12}", answer["result_id"])
+    assert headless.run(RunRequest(str(run), COUNTS)).answer["run"]["shots_used"] == 1
+
+
 # The parts
 
 
@@ -605,6 +743,7 @@ def test_a_macs_profile_closes_its_private_places_first() -> None:
     profile = barrier.sandbox_profile(["/private/tmp/h/compute"], ["/usr", '/Users/a/a "quoted" folder'])
     rules = profile.splitlines()
     assert rules[:5] == ["(version 1)", "(allow default)", "(deny network*)", "(deny process-fork)", "(deny file-write*)"]
-    assert rules[5].startswith("(deny file-read-data") and '"/Volumes"' in rules[5] and '"/Users"' in rules[5]
-    assert '\\"quoted\\"' in rules[6] and rules[7].startswith("(allow file-read* file-write* (subpath")
+    reads = next(number for number, rule in enumerate(rules) if rule.startswith("(deny file-read-data"))
+    assert '"/Volumes"' in rules[reads] and '"/Users"' in rules[reads]
+    assert '\\"quoted\\"' in rules[reads + 1] and rules[-1].startswith("(allow file-read* file-write* (subpath")
     assert "file-read-data" not in barrier.sandbox_profile(["/a"], None)

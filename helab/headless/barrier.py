@@ -7,23 +7,25 @@ Two layers, because neither is enough alone:
   is given, with a message that says so. It stops mistakes. It isn't a sandbox: code that goes around Python
   (Qt's ``QFile``, ``ctypes``) isn't seen by it.
 - ``close_in``: the operating system refuses instead, whatever the code does. Linux: Landlock (kernel 6.2 or
-  later), set by the process on itself. macOS: the process is started through ``sandbox-exec`` (``wrapped``).
+  later) and a filter on system calls, set by the process on itself. macOS: the process is started through ``sandbox-exec`` (``wrapped``).
   Windows: the process gives up its integrity level (low), which may write nothing but folders marked low, and
-  may start no program.
+  may start no program. The process that runs HeLab's own code alone, on the person's cache, keeps its level: any low
+  process could write to a folder marked for it.
 
 What the system's layer covers differs, and ``Barrier`` says what holds here:
 
 =========  =============================  ==============================  =======================
 System     Writes outside its folders     Reads outside the readable ones Network
 =========  =============================  ==============================  =======================
-Linux      refused                        refused                         TCP refused (6.7+)
+Linux      refused                        refused                         refused
 macOS      refused                        home folders and volumes        refused
                                           refused
 Windows    refused on local drives; a     not refused                     not refused
            network drive's server decides
 =========  =============================  ==============================  =======================
 
-Dates and permissions are the exception on Linux: Landlock doesn't cover them, the guard does.
+Landlock doesn't cover a file's dates, mode and attributes, nor local sockets, through which another program can be asked to
+start one: the filter refuses those, and every new process.
 
 Standard library only, and nothing of HeLab's: it runs before any other import, since on Linux it holds only
 for threads started later.
@@ -34,6 +36,7 @@ import ctypes
 from dataclasses import dataclass
 import errno
 import os
+import platform
 import sys
 from typing import Any, Callable, Iterable, Sequence
 
@@ -68,7 +71,13 @@ _CHANGES = frozenset({"os.remove", "os.rename", "os.rmdir", "os.mkdir", "os.trun
                       "shutil.copytree", "shutil.chown", "shutil.make_archive", "shutil.unpack_archive",
                       "tempfile.mkstemp", "tempfile.mkdtemp"})
 # Of those, the ones whose first path is only read.
-_READS_FIRST = frozenset({"shutil.copyfile", "shutil.copymode", "shutil.copystat", "shutil.copytree", "os.link", "os.symlink"})
+_READS_FIRST = frozenset({"shutil.copyfile", "shutil.copymode", "shutil.copystat", "shutil.copytree", "os.symlink"})
+# How many of their arguments are paths, and where the open folders are that those start from (``dir_fd``, -1 without one).
+_FROM_FOLDERS: dict[str, tuple[int, tuple[int, ...]]] = {
+    "os.remove": (1, (1,)), "os.rmdir": (1, (1,)), "os.mkdir": (1, (2,)), "os.chmod": (1, (2,)), "os.chown": (1, (3,)),
+    "os.utime": (1, (3,)), "os.rename": (2, (2, 3)), "os.link": (2, (2, 3)), "os.symlink": (2, (-1, 2))}
+# Events whose first path can be an open file, which may be open for reading alone.
+_BY_NUMBER = frozenset({"os.chmod", "os.chown", "os.utime", "os.setxattr", "os.removexattr", "os.chflags"})
 _PROGRAMS = frozenset({"subprocess.Popen", "os.system", "os.exec", "os.posix_spawn", "os.spawn", "os.fork", "os.forkpty",
                        "os.startfile", "pty.spawn", "_winapi.CreateProcess"})
 _NETWORK = frozenset({"socket.connect", "socket.bind", "socket.sendto", "socket.sendmsg", "socket.getaddrinfo",
@@ -87,7 +96,6 @@ def private_environment(temp: str) -> None:
         os.environ[name] = folder
     if sys.platform == "win32":
         # (Python 3.11 asks ``cmd /c ver`` once for what ``platform`` says, which it can't once it may start no program.)
-        import platform
         platform.uname()
     os.environ["HELAB_TEST_SETTINGS_FILE"] = os.path.join(temp, "own", "settings.ini")
     os.environ["HELAB_NO_CONSOLE_FILE"] = "1"
@@ -131,9 +139,15 @@ def install_guard(writable: Iterable[str], refused: Callable[[str], None] = lamb
             if wants and not inside(path):
                 stop(f"write to {_short(path)}")
         elif event in _CHANGES:
-            paths = [item for item in arguments if isinstance(item, (str, bytes, os.PathLike))]
+            paths: list[Any] = [item for item in arguments if isinstance(item, (str, bytes, os.PathLike))]
+            if event in _FROM_FOLDERS:
+                count, places = _FROM_FOLDERS[event]
+                paths = [_from_folder(path, arguments[place] if 0 <= place < len(arguments) else -1)
+                         for path, place in zip(arguments[:count], places) if not isinstance(path, int)]
+            if event in _BY_NUMBER and isinstance(arguments[0], int):
+                paths = [_opened(arguments[0])]
             for path in paths[1:] if event in _READS_FIRST else paths:
-                if not inside(path):
+                if path is None or not inside(path):
                     stop(f"{event} on {_short(path)}")
         elif event in _PROGRAMS:
             stop("start a program")
@@ -149,12 +163,90 @@ def install_guard(writable: Iterable[str], refused: Callable[[str], None] = lamb
     sys.addaudithook(hook)
 
 
+def _opened(number: int) -> str | None:
+    """The path of the open file or folder ``number``; None when the system doesn't say."""
+    try:
+        if sys.platform == "linux":
+            return os.readlink(f"/proc/self/fd/{number}")
+        if sys.platform == "darwin":
+            import fcntl
+            return os.fsdecode(fcntl.fcntl(number, 50, bytes(1024)).rstrip(b"\0"))  # (F_GETPATH)
+    except OSError:
+        pass
+    return None
+
+
+def _from_folder(path: Any, number: Any) -> Any:
+    """``path`` as it is meant from the open folder ``number`` (-1: from the current one). None when that isn't known."""
+    if not isinstance(number, int) or number < 0 or os.path.isabs(os.fsdecode(path)):
+        return path
+    folder = _opened(number)
+    return None if folder is None else os.path.join(folder, os.fsdecode(path))
+
+
 def _short(path: Any) -> str:
     """The name of a path, never where it is."""
     try:
         return repr(os.path.basename(os.fsdecode(path)))
     except (TypeError, ValueError):
         return "a file"
+
+
+# Linux: a filter on system calls (seccomp), for what Landlock leaves open
+
+_AUDIT_ARCH = {"x86_64": 0xC000003E, "aarch64": 0xC00000B7}
+# Calls that start a program, act on another process, or reach a program that would act for this one (a local socket, as D-Bus
+# has; ``io_uring``, whose requests no filter sees).
+_CALLS: dict[str, tuple[int, ...]] = {
+    "x86_64": (57, 58, 59, 322, 200, 129, 297, 424, 101, 310, 311, 41, 425),
+    "aarch64": (221, 281, 130, 138, 240, 424, 117, 270, 271, 198, 425)}
+# Calls that change a file's mode, owner, times or attributes, which Landlock doesn't cover: by its name alone, any file.
+_METADATA_CALLS: dict[str, tuple[int, ...]] = {
+    "x86_64": (90, 91, 268, 452, 92, 93, 94, 260, 132, 235, 261, 280, 188, 189, 190, 197, 198, 199, 463, 466, 469),
+    "aarch64": (52, 53, 452, 54, 55, 88, 5, 6, 7, 14, 15, 16, 463, 466, 469)}
+_CLONE = {"x86_64": 56, "aarch64": 220}
+_KILL = {"x86_64": 62, "aarch64": 129}
+_TGKILL = {"x86_64": 234, "aarch64": 131}
+_CLONE3 = 435
+
+
+class _Filter(ctypes.Structure):
+    _fields_ = [("code", ctypes.c_uint16), ("yes", ctypes.c_uint8), ("no", ctypes.c_uint8), ("value", ctypes.c_uint32)]
+
+
+class _Program(ctypes.Structure):
+    _fields_ = [("length", ctypes.c_uint16), ("filter", ctypes.POINTER(_Filter))]
+
+
+def call_filter(machine: str, pid: int, metadata: bool) -> list[tuple[int, int, int, int]]:
+    """The filter's instructions (code, steps if so, steps if not, value) for process ``pid``. ``metadata``: whether files'
+    modes and times may change. New threads are let through, new processes not."""
+    load, equal, at_least, has, give = 0x20, 0x15, 0x35, 0x45, 0x06
+    allow, refuse, unknown = 0x7FFF0000, 0x00050000 | errno.EPERM, 0x00050000 | errno.ENOSYS
+    number, architecture, first = 0, 4, 16  # (Where ``struct seccomp_data`` has them.)
+    steps = [(load, 0, 0, architecture), (equal, 1, 0, _AUDIT_ARCH[machine]), (give, 0, 0, refuse), (load, 0, 0, number)]
+    if machine == "x86_64":  # (The other set of numbers it knows, x32.)
+        steps += [(at_least, 0, 1, 0x40000000), (give, 0, 0, refuse)]
+    for call in (*_CALLS[machine], *(() if metadata else _METADATA_CALLS[machine])):
+        steps += [(equal, 0, 1, call), (give, 0, 0, refuse)]
+    # (Its flags are in memory, where a filter can't look; the C library then uses ``clone``.)
+    steps += [(equal, 0, 1, _CLONE3), (give, 0, 0, unknown)]
+    steps += [(equal, 0, 4, _CLONE[machine]), (load, 0, 0, first), (has, 1, 0, 0x00010000), (give, 0, 0, refuse), (give, 0, 0, allow)]
+    steps += [(equal, 0, 5, _KILL[machine]), (load, 0, 0, first), (equal, 2, 0, 0), (equal, 1, 0, pid), (give, 0, 0, refuse), (give, 0, 0, allow)]
+    steps += [(equal, 0, 4, _TGKILL[machine]), (load, 0, 0, first), (equal, 1, 0, pid), (give, 0, 0, refuse), (give, 0, 0, allow)]
+    return [*steps, (give, 0, 0, allow)]
+
+
+def _filter_calls(metadata: bool) -> None:
+    """Refuse those calls from now on. After ``PR_SET_NO_NEW_PRIVS``, in the process's only thread."""
+    machine = platform.machine()
+    if machine not in _AUDIT_ARCH or sys.maxsize < 2 ** 32:
+        raise BarrierUnavailable(f"HeLab knows no filter for {machine}")
+    steps = [_Filter(*step) for step in call_filter(machine, os.getpid(), metadata)]
+    program = _Program(len(steps), (_Filter * len(steps))(*steps))
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.prctl(22, ctypes.c_ulong(2), ctypes.byref(program), ctypes.c_ulong(0), ctypes.c_ulong(0)) != 0:
+        raise BarrierUnavailable(f"seccomp: {os.strerror(ctypes.get_errno())}")
 
 
 # Linux: Landlock (uapi/linux/landlock.h)
@@ -224,7 +316,8 @@ def _landlock(writable: Sequence[str], readable: Sequence[str] | None) -> Barrie
         call(_LANDLOCK_RESTRICT, ctypes.c_int(ruleset), ctypes.c_uint32(0))
     finally:
         os.close(ruleset)
-    return Barrier("Landlock", True, readable is not None, version >= 4)
+    _filter_calls(metadata=readable is None)  # (SQLite sets the mode of a file it makes beside a database.)
+    return Barrier("Landlock", True, readable is not None, True)
 
 
 # macOS: sandbox-exec
@@ -244,7 +337,10 @@ def sandbox_profile(writable: Sequence[str], readable: Sequence[str] | None) -> 
     """The profile ``sandbox-exec`` gets: later rules win. ``readable`` None: reads aren't limited."""
     def under(paths: Iterable[str]) -> str:
         return " ".join(f"(subpath {_quoted(os.path.realpath(path))})" for path in paths)
-    rules = ["(version 1)", "(allow default)", "(deny network*)", "(deny process-fork)", "(deny file-write*)"]
+    rules = ["(version 1)", "(allow default)", "(deny network*)", "(deny process-fork)", "(deny file-write*)",
+             "(deny signal)", "(allow signal (target self))"]
+    # (Asking another program to start one. Not every macOS has a rule of each name.)
+    rules += [f"(if (defined? '{name}) (deny {name}))" for name in ("lsopen", "appleevent-send", "job-creation")]
     if readable is not None:
         rules.append(f"(deny file-read-data {' '.join(f'(subpath {_quoted(path)})' for path in _MAC_PRIVATE)})")
         # (The writable folders too, by the same name: a rule for ``file-read-data`` is asked before one for
@@ -265,36 +361,74 @@ def wrapped(command: Sequence[str], writable: Sequence[str], readable: Sequence[
 
 # Windows: a low integrity level, and a job that allows one process
 
-def _low_integrity(writable: Sequence[str]) -> Barrier:
+def _need(ok: Any, what: str) -> None:
+    if sys.platform == "win32" and not ok:
+        raise BarrierUnavailable(f"{what}: {ctypes.FormatError(ctypes.get_last_error()).strip()}")
+
+
+def _label(paths: Iterable[str], level: str) -> None:
+    """Give ``paths`` (and what is made in them) the integrity level ``level`` (``LW`` low, ``ME`` the usual one)."""
     if sys.platform != "win32":
         raise BarrierUnavailable("not Windows")
     from ctypes import wintypes
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
-
-    def need(ok: Any, what: str) -> None:
-        if not ok:
-            raise BarrierUnavailable(f"{what}: {ctypes.FormatError(ctypes.get_last_error()).strip()}")
-
-    # The writable folders first, marked low (and what is made in them): S:(ML;OICI;NW;;;LW).
     convert = advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW
     convert.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p]
     descriptor = ctypes.c_void_p()
-    need(convert("S:(ML;OICI;NW;;;LW)", 1, ctypes.byref(descriptor), None), "the folder's label")
+    _need(convert(f"S:(ML;OICI;NW;;;{level})", 1, ctypes.byref(descriptor), None), "the folder's label")
     get_sacl = advapi32.GetSecurityDescriptorSacl
     get_sacl.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.BOOL), ctypes.POINTER(ctypes.c_void_p),
                          ctypes.POINTER(wintypes.BOOL)]
     present, defaulted, sacl = wintypes.BOOL(), wintypes.BOOL(), ctypes.c_void_p()
-    need(get_sacl(descriptor, ctypes.byref(present), ctypes.byref(sacl), ctypes.byref(defaulted)), "the folder's label")
+    _need(get_sacl(descriptor, ctypes.byref(present), ctypes.byref(sacl), ctypes.byref(defaulted)), "the folder's label")
     set_info = advapi32.SetNamedSecurityInfoW
     set_info.argtypes = [wintypes.LPWSTR, ctypes.c_int, wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
                          ctypes.c_void_p]
-    for folder in writable:
-        code = set_info(ctypes.create_unicode_buffer(folder), 1, 0x10, None, None, None, sacl)
-        if code:
+    for path in paths:
+        if code := set_info(ctypes.create_unicode_buffer(path), 1, 0x10, None, None, None, sacl):
             raise BarrierUnavailable(f"the folder's label: {ctypes.FormatError(code).strip()}")
 
-    # One process: no program can be started (JOB_OBJECT_LIMIT_ACTIVE_PROCESS).
+
+def is_low(path: str) -> bool:
+    """Windows: whether ``path`` has the low label, so a process closed in here could change it."""
+    if sys.platform != "win32":
+        return False
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    get_info = advapi32.GetNamedSecurityInfoW
+    get_info.argtypes = [ctypes.c_wchar_p, ctypes.c_int, ctypes.c_uint32, *[ctypes.c_void_p] * 5]
+    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    sacl, descriptor = ctypes.c_void_p(), ctypes.c_void_p()
+    if get_info(path, 1, 0x10, None, None, None, ctypes.byref(sacl), ctypes.byref(descriptor)):
+        return False
+    try:
+        if not sacl.value or int.from_bytes(ctypes.string_at(sacl.value + 4, 2), "little") == 0:
+            return False
+        # (An ACL's header is 8 bytes; its entry's 4, then 4 of what it refuses, then the SID, whose first number is at 8.)
+        return int.from_bytes(ctypes.string_at(sacl.value + 8 + 8 + 8, 4), "little") <= 0x1000
+    finally:
+        kernel32.LocalFree(descriptor)
+
+
+def usual_label(folder: str) -> int:
+    """Windows: give ``folder`` and everything in it the usual integrity level back, where it has the low one; how many had.
+    Only a trial version from before release marked HeLab's cache low."""
+    if not is_low(folder):
+        return 0
+    inside = [os.path.join(place, name) for place, folders, files in os.walk(folder) for name in (*folders, *files)]
+    _label([folder], "ME")  # (What inherited the low label follows.)
+    left = [path for path in inside if is_low(path)]
+    _label(left, "ME")
+    return 1 + len(left)
+
+
+def one_process() -> None:
+    """Windows: a job that lets this process start no other, for good (``JOB_OBJECT_LIMIT_ACTIVE_PROCESS``)."""
+    if sys.platform != "win32":
+        raise BarrierUnavailable("not Windows")
+    from ctypes import wintypes
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
     class BasicLimits(ctypes.Structure):
         _fields_ = [("process_time", ctypes.c_int64), ("job_time", ctypes.c_int64), ("flags", wintypes.DWORD),
                     ("least", ctypes.c_size_t), ("most", ctypes.c_size_t), ("processes", wintypes.DWORD),
@@ -305,25 +439,38 @@ def _low_integrity(writable: Sequence[str]) -> Barrier:
     kernel32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
     kernel32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
     job = kernel32.CreateJobObjectW(None, None)
-    need(job, "the job")
+    _need(job, "the job")
     limits = BasicLimits(flags=0x8, processes=1)
-    need(kernel32.SetInformationJobObject(job, 2, ctypes.byref(limits), ctypes.sizeof(limits)), "the job")
-    need(kernel32.AssignProcessToJobObject(job, kernel32.GetCurrentProcess()), "the job")
-    # (The handle stays open for the process's life.)
+    _need(kernel32.SetInformationJobObject(job, 2, ctypes.byref(limits), ctypes.sizeof(limits)), "the job")
+    _need(kernel32.AssignProcessToJobObject(job, kernel32.GetCurrentProcess()), "the job")
+    # (The job lasts as long as the process. Closed: with the handle, code in the process could take the limit off.)
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    _need(kernel32.CloseHandle(job), "the job")
+
+
+def _low_integrity(writable: Sequence[str]) -> Barrier:
+    if sys.platform != "win32":
+        raise BarrierUnavailable("not Windows")
+    from ctypes import wintypes
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    _label(writable, "LW")
+    one_process()
 
     # The process's own level, last: S-1-16-4096.
     class Label(ctypes.Structure):
         _fields_ = [("sid", ctypes.c_void_p), ("attributes", wintypes.DWORD)]
     sid = ctypes.c_void_p()
     advapi32.ConvertStringSidToSidW.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_void_p)]
-    need(advapi32.ConvertStringSidToSidW("S-1-16-4096", ctypes.byref(sid)), "the integrity level")
+    _need(advapi32.ConvertStringSidToSidW("S-1-16-4096", ctypes.byref(sid)), "the integrity level")
     token = wintypes.HANDLE()
     advapi32.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
-    need(advapi32.OpenProcessToken(kernel32.GetCurrentProcess(), 0x0080 | 0x0008, ctypes.byref(token)), "the token")
+    _need(advapi32.OpenProcessToken(kernel32.GetCurrentProcess(), 0x0080 | 0x0008, ctypes.byref(token)), "the token")
     advapi32.GetLengthSid.argtypes = [ctypes.c_void_p]
     advapi32.SetTokenInformation.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
     label = Label(sid.value, 0x20)
-    need(advapi32.SetTokenInformation(token, 25, ctypes.byref(label), ctypes.sizeof(label) + advapi32.GetLengthSid(sid)),
+    _need(advapi32.SetTokenInformation(token, 25, ctypes.byref(label), ctypes.sizeof(label) + advapi32.GetLengthSid(sid)),
          "the integrity level")
     kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
     kernel32.CloseHandle(token)
@@ -332,8 +479,8 @@ def _low_integrity(writable: Sequence[str]) -> Barrier:
 
 def close_in(writable: Sequence[str], readable: Sequence[str] | None) -> Barrier:
     """Have the operating system refuse this process every write outside ``writable`` and, where it can, every
-    read outside ``readable`` and ``writable`` (None: reads aren't limited) and the network, from now on and for
-    good. Call it first, before any other import: on Linux only threads started later are held.
+    read outside ``readable`` and ``writable`` (None: reads aren't limited, for HeLab's own code) and the network, from now on
+    and for good. Call it first, before any other import: on Linux only threads started later are held.
 
     Raises:
         BarrierUnavailable: It can't here; nothing changed that matters.
@@ -345,6 +492,11 @@ def close_in(writable: Sequence[str], readable: Sequence[str] | None) -> Barrier
             raise BarrierUnavailable("the process wasn't started through sandbox-exec")
         return Barrier("sandbox-exec", True, readable is not None, True)
     if sys.platform == "win32":
+        if readable is None:
+            # (HeLab's own code, which reads the cache. The low level needs its folders marked low, open then to every process
+            # with that level: never those.)
+            one_process()
+            return Barrier("one process")
         return _low_integrity(writable)
     raise BarrierUnavailable(f"HeLab knows no way on {sys.platform}")
 

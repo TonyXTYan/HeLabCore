@@ -18,6 +18,7 @@ import json
 import logging
 import os
 import queue
+import re
 import secrets
 import shutil
 import stat
@@ -40,6 +41,7 @@ LOG = logging.getLogger("helab.headless")
 FOLDER = "headless"  # (In HeLab's temp folder: one folder of a session's own in it, ``<pid>-<8 hex>``.)
 FROZEN_ARGUMENT = "--helab-headless"
 MAX_OUTPUT_BYTES = 256 * 2 ** 20
+ODD_ANSWER = "The script's process gave an answer that is no result."
 MAX_LINE = 16 * 2 ** 20
 MAX_LEFT_BYTES = 4 * 2 ** 30  # (What a script may write in its folder: a full disk would stop an acquisition.)
 # What the compute process gets of the caller's environment: nothing of the person's, no keys or tokens.
@@ -144,7 +146,7 @@ class Child:
         command = [sys.executable, *([FROZEN_ARGUMENT, kind] if frozen else ["-P", "-m", f"helab.headless.{kind}"]), path]
         compute = kind == "compute"
         readable = barrier.readable_here(runs, *config.get("folders", ())) if compute else None
-        command, extra = barrier.wrapped(command, [temp, *config.get("sqlite", ())], readable)
+        command, extra = barrier.wrapped(command, [temp, *(() if compute else (runs,)), *config.get("sqlite", ())], readable)
         environment = ({name: os.environ[name] for name in KEPT_ENVIRONMENT if name in os.environ} if compute
                        else dict(os.environ))
         self.errors = open(os.path.join(temp, "errors.txt"), "w+b")
@@ -170,7 +172,9 @@ class Child:
         assert stream is not None
         try:
             while line := stream.readline(MAX_LINE):
-                self.answers.put(json.loads(line))
+                if not isinstance(answer := json.loads(line), dict):
+                    break  # (Not the protocol either.)
+                self.answers.put(answer)
         except (OSError, ValueError):  # (Closed, or not the protocol: the process is ended by who waits.)
             pass
         self.answers.put(None)
@@ -197,9 +201,17 @@ class Child:
         except HeadlessError:
             self.end()
             raise
-        self.refused = [str(item) for item in answer.get("refused", ())]
-        if "error" in answer:
-            raise HeadlessError.from_json(answer["error"])
+        # (A script can write to the stream in the process's place.)
+        try:
+            self.refused = [str(item) for item in answer.get("refused", ())]
+            error = HeadlessError.from_json(answer["error"]) if "error" in answer else None
+            if error is None and not isinstance(answer["done"], dict):
+                raise TypeError("not an answer")
+        except (KeyError, TypeError, ValueError, AttributeError) as problem:
+            self.end()
+            raise HeadlessError("failed", ODD_ANSWER) from problem
+        if error is not None:
+            raise error
         done: dict[str, Any] = answer["done"]
         return done
 
@@ -232,7 +244,7 @@ class Child:
             if number is not None and answer.get("id") != number:
                 continue
             if "progress" in answer:
-                if progress is not None:
+                if progress is not None and answer["progress"] and isinstance(answer["progress"], dict):
                     progress(answer["progress"])
                 continue
             return answer
@@ -267,8 +279,8 @@ class Child:
             return ""
 
     def _end_group(self) -> None:
-        """End whatever is in the process's own group: on Linux a script can start a program past Python's guard, and it
-        outlives the process, even one that has already ended by itself. Once: the number can belong to others later."""
+        """End whatever is in the process's own group, were the barrier to have let something start or not to be there. Once:
+        the number can belong to others later."""
         if sys.platform == "win32" or self._group_ended:
             return
         import signal
@@ -345,6 +357,7 @@ class Headless:
                 self.refused = [*reader.refused, *compute.refused]
                 if request.folder:
                     compute.end()  # (First, so nothing a script left running changes the files while they are read.)
+                    _believable(answer)
                     answer["analysis"] = {**answer["analysis"], "origin": request.origin}  # (Said here, not by the script.)
                 answer["closed_in_by"] = compute.barrier
                 return _outcome(answer, out)
@@ -416,22 +429,27 @@ class Headless:
         self._instance = instance
         base = os.path.join(settings.temps, FOLDER)
         remove_left(base)
+        for place in _databases(settings):
+            try:
+                if count := barrier.usual_label(place):
+                    LOG.warning("%d entries of a cache folder had the low integrity level and have the usual one again", count)
+            except (OSError, barrier.BarrierUnavailable) as error:
+                instance.unlock()
+                self._instance = None
+                raise HeadlessError("barrier", "HeLab's disk cache is open to closed-in processes on this computer, and that "
+                                               f"can't be put right: {error}") from error
         self._home = os.path.join(base, f"{os.getpid()}-{secrets.token_hex(4)}")
         for name in ("runs", "reader", "compute"):
             os.makedirs(os.path.join(self._home, name), mode=0o700)
 
     def _reading(self, settings: RunSettings) -> Child:
-        from helab.io_ops.convert import FOLDER_NAME
-        # (SQLite may make its ``-shm`` beside a database it reads: the store's, and the converted TXY's index.)
-        bases = [os.path.dirname(settings.store)] if settings.store else []
-        places = tuple(folder for folder in (settings.store, *(os.path.join(base, FOLDER_NAME) for base in (*bases, settings.temps)))
-                       if folder and os.path.isdir(folder))
+        places = _databases(settings)
         if self._reader is not None and (not self._reader.alive() or self._reads != places):
             self._reader.end()
             self._reader = None
         if self._reader is None:
-            # (Its folder is the copies' too: the compute process may read them there, never change them.)
-            self._reader = Child("reader", {"sqlite": list(places)}, os.path.join(self._home, "runs"),
+            # (Beside its own folder it writes the copies: the compute process may read those, never change them.)
+            self._reader = Child("reader", {"sqlite": list(places)}, os.path.join(self._home, "reader"),
                                  os.path.join(self._home, "runs"), self.limits, settings)
             self._reads = places
         return self._reader
@@ -460,6 +478,25 @@ class Headless:
         self._timer.start()
 
 
+def _databases(settings: RunSettings) -> tuple[str, ...]:
+    """The folders of the databases a run reads, where SQLite may make its ``-shm`` beside one: the store's, and the
+    converted TXY's indexes."""
+    from helab.io_ops.convert import FOLDER_NAME
+    bases = [os.path.dirname(settings.store)] if settings.store else []
+    return tuple(folder for folder in (settings.store, *(os.path.join(base, FOLDER_NAME) for base in (*bases, settings.temps)))
+                 if folder and os.path.isdir(folder))
+
+
+def _believable(answer: Mapping[str, Any]) -> None:
+    """``HeadlessError`` unless what a script's process answered has the form of a result: callers use its IDs."""
+    good = (isinstance(answer.get("analysis"), dict) and isinstance(answer.get("run"), dict) and isinstance(answer.get("notes"), list)
+            and isinstance(answer.get("outputs"), list) and all(isinstance(item, dict) for item in answer["outputs"])
+            and re.fullmatch("[0-9a-f]{12}", str(answer.get("result_id"))) is not None
+            and re.fullmatch("[0-9a-f]{64}", str(answer.get("data_sha256"))) is not None)
+    if not good:
+        raise HeadlessError("failed", ODD_ANSWER)
+
+
 def _outcome(answer: dict[str, Any], out: str) -> Outcome:
     """What the compute process left in ``out``. Its files are data, whoever wrote them: read without pickle,
     only up to ``MAX_OUTPUT_BYTES``, and never through a link, which could stand for any file of the person's."""
@@ -472,28 +509,32 @@ def _outcome(answer: dict[str, Any], out: str) -> Outcome:
             raise HeadlessError("too_large", f"The result's {name} are over {MAX_OUTPUT_BYTES // 2 ** 20} MiB.")
     columns, figures = os.path.join(out, COLUMNS_FILE), os.path.join(out, OUTPUTS_FILE)
 
-    def plain(path: str) -> None:
+    def opened(path: str) -> BinaryIO:
+        # (Looked at once it is open, and never through a link: what is read is what was looked at.)
         if not stat.S_ISREG(os.lstat(path).st_mode):
             raise ValueError("not a file")
+        file = os.fdopen(os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)), "rb")
+        if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+            file.close()
+            raise ValueError("not a file")
+        return file
     try:
         if not stat.S_ISDIR(os.lstat(out).st_mode):
             raise ValueError("not a folder")
-        plain(columns)
-        plain(figures)
-        with zipfile.ZipFile(columns) as archive:
-            small("tables", sum(entry.file_size for entry in archive.infolist()))
-        with np.load(columns, allow_pickle=False) as arrays:
-            found = {name: arrays[name] for name in arrays.files}
-        small("figures", os.path.getsize(figures))
-        with open(figures, encoding="utf-8") as file:
-            drawn = json.load(file)["figures"]
+        with opened(columns) as file:
+            with zipfile.ZipFile(file) as archive:
+                small("tables", sum(entry.file_size for entry in archive.infolist()))
+            file.seek(0)
+            with np.load(file, allow_pickle=False) as arrays:
+                found = {name: arrays[name] for name in arrays.files}
+        with opened(figures) as file:
+            small("figures", os.fstat(file.fileno()).st_size)
+            drawn = json.loads(file.read().decode("utf-8"))["figures"]
         picture = b""
         if answer.pop("picture", ""):
-            path = os.path.join(out, PICTURE_FILE)
-            plain(path)
-            small("pictures", os.path.getsize(path))
-            with open(path, "rb") as image:
-                picture = image.read()
+            with opened(os.path.join(out, PICTURE_FILE)) as file:
+                small("pictures", os.fstat(file.fileno()).st_size)
+                picture = file.read()
             if not picture.startswith(b"\x89PNG\r\n\x1a\n"):
                 raise ValueError("not a picture")
     except (OSError, ValueError, KeyError, TypeError, MemoryError, RecursionError, zipfile.BadZipFile) as error:

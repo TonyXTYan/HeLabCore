@@ -70,9 +70,13 @@ needs a local web server); a plot only Plotly can draw gives a note instead.
 
 | System | How | Not covered |
 |---|---|---|
-| Linux 6.2+ | Landlock, set by the process on itself before any thread or NumPy import | UDP; TCP before 6.7; dates and permissions (the hook refuses them); programs start, closed in too, and are killed with the process group |
+| Linux 6.2+ (x86-64, ARM64) | Landlock and a seccomp filter (`call_filter`: no new process, socket, `io_uring`, signal to others, or change of a file's mode, dates or attributes), set by the process on itself before any thread or NumPy import | nothing known |
 | macOS | started through `sandbox-exec` with a profile | reads of system files |
 | Windows | low integrity level and a one-process job | reads and the network; a network drive's server decides about writes |
+
+The reader (HeLab's code alone) has no such level on Windows, only the job: a low process writes to every folder marked low,
+and the reader needs the disk cache's, which can hold the only copy of an archived run's raw pulses. `usual_label` gives a
+cache folder its usual level back (a trial version had marked it) before the first process starts.
 
 - The reader may write beside the databases it reads, because SQLite may make a `-shm` there; the hook still refuses Python's own
   writes there.

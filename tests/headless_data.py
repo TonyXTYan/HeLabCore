@@ -38,11 +38,11 @@ def cloud_run(folder: Path, shots: int = 12, raw: int = 0, seed: int = 3) -> Pat
     return folder
 
 
-def snapshot(folder: Path) -> dict[str, tuple[int, int, bytes]]:
-    """Every file below ``folder`` with its size, date and bytes, and every folder with its date."""
+def snapshot(folder: Path) -> dict[str, tuple[int, int, bytes, int]]:
+    """Every file below ``folder`` with its size, date, bytes and mode, and every folder with its date and mode."""
     found = {}
     for path in sorted(folder.rglob("*")):
         info = path.stat()
         found[str(path.relative_to(folder))] = (info.st_size if path.is_file() else -1, info.st_mtime_ns,
-                                                path.read_bytes() if path.is_file() else b"")
+                                                path.read_bytes() if path.is_file() else b"", info.st_mode)
     return found
