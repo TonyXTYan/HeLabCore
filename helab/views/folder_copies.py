@@ -80,6 +80,7 @@ class FolderCopies(QObject):
         self.tabs: Tabs = lambda: ()  # Set by the main window.
         self.records: dict[str, Record] = {record.id: record for record in records.load_all(self.app_dir)}
         self.jobs: dict[str, Job] = {}
+        self.benchmark: QObject | None = None  # ``ZipBenchmark``, once asked for.
         self._generations: dict[str, int] = {}
         self.owner = f"copies-{uuid4().hex}"
         self.service.resultReady.connect(self._event)

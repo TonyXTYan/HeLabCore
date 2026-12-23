@@ -22,18 +22,20 @@ from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, Q
 
 from helab.archive import methods
 from helab.archive.methods import METHODS, Compression
+from helab.archive.presets import PRESETS
 from helab.archive.records import Record
 from helab.utils import file_manager
 from helab.utils.accessible import identify, identify_buttons
 from helab.utils.colours import AMBER
 from helab.utils.number_format import byte_size
 from helab.utils.settings_defaults import (COPY_DESTINATION_SETTING, COPY_RECENT_MINUTES_SETTING,
-                                           ZIP_COMPRESSION_SETTING, read_setting, setting)
+                                           ZIP_COMPRESSION_SETTING, ZIP_PRESET_SETTING, read_setting, setting)
 from helab.utils.settings_store import app_settings
 from helab.utils.time_format import span
 from helab.utils.wheel_guard import guard_wheel
 from helab.views import folder_dialog
 from helab.views.folder_copies import FolderCopies, doing, name_of
+from helab.views.ZipBenchmark import ZipBenchmarkDialog, saved_presets, speed
 
 SHOW = "Show in Explorer" if sys.platform == "win32" else "Show in Finder" if sys.platform == "darwin" else "Show copy"
 INTRO = ("HeLab copies every file, reads each one back from the destination and compares it with the original (SHA-256). "
@@ -271,7 +273,49 @@ class PackFolderDialog(CopyFolderDialog):
             box.addWidget(check)
         form.addRow("Files", box)
         self.method.currentIndexChanged.connect(self._method_changed)
+        self.preset = identify(QComboBox(), "pack_folder_preset", "Preset",
+                               "How to compress: your own choice, or a preset measured on your files")
+        self.compare = identify(QPushButton("Compare…"), "pack_folder_compare",
+                                description="Measure each method on this run and save presets")
+        self.compare.setToolTip("Measure size and speed of each method on a sample of this run, and save presets")
+        self.compare.clicked.connect(self._compare)
+        row = QHBoxLayout()
+        row.addWidget(self.preset, 1)
+        row.addWidget(self.compare)
+        form.insertRow(form.rowCount() - 3, "Preset", row)
         self.set_compression(choice)
+        self.fill_presets(str(read_setting(app_settings(), ZIP_PRESET_SETTING)))
+        self.preset.activated.connect(self._preset_chosen)
+        self.level.valueChanged.connect(self._own_choice)
+
+    def fill_presets(self, chosen: str) -> None:
+        """The saved presets, ``chosen`` applied (one not saved: the user's own choice)."""
+        presets = saved_presets()
+        self.preset.clear()
+        self.preset.addItem("My own choice below", "")
+        for name, label in PRESETS.items():
+            if presets is not None and (item := presets.of(name)) is not None and methods.available(item.choice.method):
+                self.preset.addItem(f"{label}: {item.choice.label} ({item.ratio:.2f}× smaller, packs {speed(item.pack_speed)}, "
+                                    f"reads {speed(item.read_speed)})", name)
+        if presets is not None:
+            self.preset.setToolTip(f"Measured on {presets.folder}, {when(presets.measured_at)}, with zips in {presets.drive}")
+        self.preset.setCurrentIndex(max(0, self.preset.findData(chosen)))
+        self._preset_chosen()
+
+    def _preset_chosen(self, *_: object) -> None:
+        name = str(self.preset.currentData() or "")
+        presets = saved_presets()
+        if name and presets is not None:
+            self.set_compression(Compression.parse(presets.choices[name]))
+            self.preset.setCurrentIndex(self.preset.findData(name))  # (Setting the method made it an own choice.)
+
+    def _own_choice(self) -> None:
+        self.preset.setCurrentIndex(0)
+
+    def _compare(self) -> None:
+        dialog = ZipBenchmarkDialog(self.copies, self.source, self)
+        dialog.finished.connect(lambda _result: self.fill_presets(str(read_setting(app_settings(), ZIP_PRESET_SETTING))))
+        dialog.show()
 
     def compression(self) -> Compression:
         key = str(self.method.currentData())
@@ -295,6 +339,8 @@ class PackFolderDialog(CopyFolderDialog):
             self.level.setRange(*levels)
             self.level.setValue(method.default)
         self.opens.setText(method.opens)
+        if hasattr(self, "preset"):
+            self._own_choice()
         if self._checked_with and (method.key == "store") != (self._checked_with == "store"):
             self._edited()  # (Only a store's size is known before, so only its space is checked.)
 
@@ -335,7 +381,10 @@ class PackFolderDialog(CopyFolderDialog):
     def _begin(self) -> str:
         why = self.copies.pack(self.source, self.target(), str(self.compression()), self.chosen_kinds())
         if not why:
-            app_settings().setValue(ZIP_COMPRESSION_SETTING, str(self.compression()))
+            preset = str(self.preset.currentData() or "")
+            app_settings().setValue(ZIP_PRESET_SETTING, preset)
+            if not preset:
+                app_settings().setValue(ZIP_COMPRESSION_SETTING, str(self.compression()))
         return why
 
 

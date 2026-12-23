@@ -178,7 +178,8 @@ def test_a_real_window_and_settings_read_only_listed_keys_with_their_defaults(
         settings_defaults.MATLAB_PATH, settings_defaults.WOLFRAM_PATH, settings_defaults.EXTERNAL_TIME_LIMIT,
         # Read when Copy to… opens and answers.
         settings_defaults.COPY_DESTINATION_SETTING, settings_defaults.COPY_RECENT_MINUTES_SETTING,
-        settings_defaults.ZIP_COMPRESSION_SETTING,
+        settings_defaults.ZIP_COMPRESSION_SETTING, settings_defaults.ZIP_PRESET_SETTING,
+        settings_defaults.ZIP_PRESETS_SETTING, settings_defaults.ZIP_SCRATCH_SETTING,
         # Read once per process, at the first ``cache_store.store_root`` (an earlier test may have).
         settings_defaults.STORE_V4_SETTING}
     for key, default in reads:

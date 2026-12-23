@@ -7,7 +7,8 @@ files; as one zip it is smaller, quicker to copy, and HeLab [opens it like a fol
 
 1. Right-click the folder in the tree › **Pack into zip…**, or select it and use File › **Pack “…” into Zip…**.
 2. Choose the folder the zip goes **into**, on any drive, and its name.
-3. Choose the **compression**, and leave out kinds of files if you want to.
+3. Choose a **preset** ([measured on your own files](#compare-the-settings-on-your-own-run)) or the **compression**, and leave
+   out kinds of files if you want to.
 4. Press **Pack**.
 
 It runs in the background, like [a copy](copy-folders.md): one at a time, pausing while HeLab lists, loads or follows folders,
@@ -29,6 +30,30 @@ HeLab's tests open Store and Deflate zips with Windows Explorer's zip folders, P
 macOS may not open them.
 
 A file that compression wouldn't make smaller is stored as it is.
+
+## Compare the settings on your own run
+
+How small and how fast each method is depends on the files, the computer and the drive. **Compare…**, beside the presets, measures
+it:
+
+1. Choose the folder to **test on**, on the drive your zips go to, and how much of the run to use (64 MB is usually enough).
+2. Press **Compare**. HeLab reads files evenly spaced through the run, packs them with each method, writes each test zip to the drive, reads it back and
+   deletes it. It takes one to three minutes. The run is only read.
+3. Look at the table: each method's size, packing and reading speed, and what the whole run would take.
+4. Choose which preset packing uses, and press **Save presets**.
+
+| Preset | Picks |
+|---|---|
+| Smallest zip | the best ratio |
+| Fastest to pack | the most files per second into the zip, on as many cores as packing uses |
+| Fastest to read | the most files per second out of it, on one core, as loading a run does |
+
+Differences too small to mean anything don't decide: within 5% in speed the smaller zip wins, and within 0.5% in size the one that packs quicker.
+Store is measured for comparison but is never a preset, since it compresses nothing; you can still choose it by hand.
+The presets keep to methods that Explorer and macOS open, unless you untick that.
+
+HeLab asks the computer to read the test zips from the drive, not from memory. A network share's server or a drive's own memory
+may still make reading look faster than it is. For steady numbers, let nothing else use the computer or the drive.
 
 ## What HeLab checks
 

@@ -176,11 +176,11 @@ class IOService(QObject):
                         "volumes_verify", "result_find", "result_save", "raw_fill", "cache_purge")
     LOCAL_CAP = 2
     # Operations in the transfer lane (``TRANSFER``), one at a time.
-    TRANSFER_OPERATIONS = ("archive_copy",)
+    TRANSFER_OPERATIONS = ("archive_copy", "zip_benchmark")
     # A look at a folder and a destination for a dialog the user has open: starts at once, in no lane's way.
     AT_ONCE = ("archive_check",)
     PAUSABLE = ("load", "list", "details", "scan", "icons", "roots_verify", "convert", "raw_fill", "cache_purge",
-                "archive_copy")
+                "archive_copy", "zip_benchmark")
     # Held while cached data doesn't match several folders (``mismatch_hold``): loads and scans.
     # Browsing, cached reads, cache writes, saves, Live checks and icons go on (``mismatch_spared``).
     MISMATCH_HELD = ("load", "details", "scan")
@@ -203,7 +203,7 @@ class IOService(QObject):
               "result_find": "Read cached analysis", "result_save": "Save analysis to disk cache",
               "convert": "Convert raw files to TXY", "raw_fill": "Cache raw pulses",
               "cache_purge": "Remove old cached data", "archive_check": "Check a copy's folders",
-              "archive_copy": "Copy folder"}
+              "archive_copy": "Copy folder", "zip_benchmark": "Compare zip settings"}
     NOUNS = {"load": "load", "cached": "cached data read", "saved_list": "saved listing read", "list": "folder listing", "details": "folder details scan",
              "scan": "folder status check", "resolve": "folder lookup", "invalidate": "cache clear",
              "scan_history": "scan-history save", "icons": "folder icon lookup",
@@ -215,7 +215,7 @@ class IOService(QObject):
              "result_find": "cached analysis read", "result_save": "analysis save",
              "convert": "TXY conversion", "raw_fill": "raw pulse caching",
              "cache_purge": "removal of old cached data", "archive_check": "check of a copy's folders",
-             "archive_copy": "folder copy"}
+             "archive_copy": "folder copy", "zip_benchmark": "comparison of zip settings"}
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -757,7 +757,7 @@ class IOService(QObject):
                   "marker_save": "Saving .helab-root", "trace_check": "Checking the I/O trace folder",
                   "result_find": "Reading cached analysis", "result_save": "Saving analysis to disk cache",
                   "cache_purge": "Removing old cached data", "archive_check": "Checking folders for a copy",
-                  "archive_copy": "Copying a folder"}
+                  "archive_copy": "Copying a folder", "zip_benchmark": "Comparing zip settings"}
 
     def activity_summary(self) -> str:
         """App-wide status-bar phrase from memory; zero counts are left out."""

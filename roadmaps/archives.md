@@ -17,7 +17,7 @@ number or behaviour estimated, not measured on lab data).
 | **Move to…**, with the cached data following | next |
 | Read a zip as a run folder | built (2026-12-23). Not yet: reusing the original folder's cached data (§6) |
 | **Pack into zip…**, five methods, resumable | built (2026-12-23) |
-| Compare zip settings, with presets | next |
+| **Compare zip settings**, with three presets | built (2026-12-23) |
 | Per-drive catalogue, pointer files, other formats, cloud | not started |
 
 **Where the built copy differs from the text below:**
