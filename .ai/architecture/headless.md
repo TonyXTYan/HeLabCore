@@ -82,7 +82,8 @@ cache folder its usual level back (a trial version had marked it) before the fir
   writes there.
 - Without the system's barrier (an old Linux), a script folder doesn't run (`need_barrier`), bundled analyses do.
 - What a script leaves is data: read after its process has ended, without pickle, up to a size, and never through a
-  link, which could stand for a file only the caller may read.
+  link, which could stand for a file only the caller may read. An array's header must fit the bytes that follow it and the table
+  or grid it belongs to, and figures are refused by what they would take in RAM (`_arrays`, `_fits`, `MAX_READ_BYTES`).
 - A script folder gets a compute process of its own, ended after the run; bundled runs share one. Each gets a new
   folder that `mkdir` makes: a script could have put a link in the last one's place.
 - Limits: time, silence while loading, RAM (HeLab's stop for analyses, Settings › Cache), disk (`MAX_LEFT_BYTES`).
