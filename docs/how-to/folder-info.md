@@ -52,10 +52,9 @@ files are gone and can't be rebuilt from raw pulses. HeLab learns that a file is
 lists the folder, so the line says when it **last looked**. If the files are back (a drive that wasn't
 mounted, a folder restored), **Retry / Refresh** lists the folder again and clears the mark.
 
-Clear loaded data cache and Don't cache's "remove cached data" keep only copies. This window's
-**Clear raw pulses…** removes the folder's only copies too, and its question says how many there are.
-Settings › Cache's **Clear raw pulses** and **Clear all** remove every folder's along with everything
-else.
+No Clear removes an only copy unasked: HeLab looks for the files in their folder first, lists what it
+can't find, and keeps it unless you tick it
+([runs whose files HeLab can't find](../explanation/cache.md#runs-whose-files-helab-cant-find)).
 
 ### When a read fails
 
@@ -99,20 +98,23 @@ greyed out for a RAM-only folder, with the reason in their tooltip.
 
 Each of these removes one kind of HeLab's cached data of this folder, and nothing of any other folder.
 Each asks first, naming the size and count from the window's last read, and the only copies among
-them. The buttons are greyed out when there is nothing to remove, when the last read failed, or while
-the Clear runs.
+them. The first and the last look for the folder's `d<N>.txt` files before they remove anything, and
+list what they can't match, as every Clear of cached data does. The buttons are greyed out when there
+is nothing to remove, when the last read failed, while the Clear runs, or (those two) while working offline.
 
 | Button | What it removes | What stays |
 |---|---|---|
-| **Clear raw pulses…** | HeLab's cached raw pulses of the folder, only copies included (they're cached again the next time the folder loads, unless it is set to Don't cache or its cache policy is TXY only: the question says which) | your `d<N>.txt` files, the folder's TXY data and loads saved |
+| **Clear raw pulses…** | HeLab's cached raw pulses of the folder (they're cached again the next time the folder loads, unless it is set to Don't cache or its cache policy is TXY only: the question says which) | your `d<N>.txt` files, the folder's TXY data and loads saved |
 | **Clear this folder's saved results…** | the folder's saved plot results | plots open on it (they keep what they show), its cached data and flags |
 | **Clear this folder's converted TXY…** | the TXY HeLab converted from the folder into its cache or temp folder | your `d<N>.txt` files, and TXY written beside them: never touched |
 
 For converted TXY, the question says how many are the only copy of that TXY: shots whose `d<N>.txt`
-files were gone when HeLab last looked. HeLab knows that only for shots whose raw pulses it cached,
-and it never lists the folder to find out.
+files were gone when HeLab last looked. HeLab knows that only for shots whose raw pulses it cached;
+the Clear itself then looks for every shot's file. While any is missing or changed, the folder's converted
+TXY are kept together, unless you tick them.
 
-A Clear that worked shows **Removed …** under the header, with the time. One that HeLab refused (a
+A Clear that worked shows **Removed …** under the header, with the time, or **Kept …** when some of it
+stayed because HeLab didn't find its files. One that HeLab refused (a
 drive not checked yet this session, a disk cache a newer HeLab wrote) or that failed shows **Couldn't
 remove …** and why. Either way the window reads the folder again, so its lines show what is left.
 

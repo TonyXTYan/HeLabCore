@@ -465,6 +465,13 @@ def missing_shots(cache: FolderCache, path: Path) -> QWidget:
     return window
 
 
+def last_copies(cache: FolderCache, path: Path) -> QWidget:
+    from helab.views.LastCopiesDialog import LastCopiesDialog
+    run = {"token": "t", "path": str(path / "run1"), "why": "gone", "detail": "", "missing": 2, "changed": 0,
+           "raw_shots": 2, "txy_shots": 2, "converted_shots": 0, "bytes": 1000, "seen_at": 1.7e9}
+    return LastCopiesDialog({"runs": [run], "more": 0, "folders": 1, "bytes": 1000, "whole": False})
+
+
 def root_duplicates(cache: FolderCache, path: Path) -> QWidget:
     from helab.views.RootDuplicatesWindow import RootDuplicatesWindow
     window = RootDuplicatesWindow(cache)
@@ -637,6 +644,7 @@ DIALOGS: dict[str, tuple[Callable[[FolderCache, Path], QWidget], tuple[str, ...]
     "presets inspector": (presets_inspector, ("PresetsInspector",)),
     "folder constants": (folder_constants, ("FolderConstantsDialog", "PresetCombo")),
     "missing shots": (missing_shots, ("MissingShotsWindow",)),
+    "last copies": (last_copies, ("LastCopiesDialog",)),
     "root duplicates": (root_duplicates, ("RootDuplicatesWindow",)),
     "copy root": (copy_root, ("CopyRootDialog",)),
     "manual marker": (manual_marker, ("ManualMarkerDialog",)),

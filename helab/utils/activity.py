@@ -51,7 +51,7 @@ LOG_LINES = 500  # Warnings kept in memory for the details pane (``LogLines``).
 LOAD_OPERATIONS = frozenset({"load", "cached", "list", "resolve", "details", "scan", "saved_list", "icons", "drives"})
 SAVE_OPERATIONS = frozenset({"result_save", "scan_history", "subtree_save", "marker_save", "root_create",
                              "root_reassign", "root_remove"})
-UPKEEP_OPERATIONS = frozenset({"raw_fill", "cache_admin", "cache_purge", "cache_move", "invalidate", "volumes_verify",
+UPKEEP_OPERATIONS = frozenset({"raw_fill", "cache_admin", "cache_purge", "cache_clear", "cache_repoint", "cache_move", "invalidate", "volumes_verify",
                                "roots_verify", "trace_check"})
 COPY_OPERATIONS = frozenset({"archive_check", "archive_copy", "zip_benchmark"})
 ANALYSIS_OPERATIONS = frozenset({"result_find"})
