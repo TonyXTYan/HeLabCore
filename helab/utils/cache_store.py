@@ -493,9 +493,17 @@ TXY_ITEM, TXY_SEEN_ITEM, TXY_ONLY_ITEM = "txy:", "txy-seen:", "txy-only:"
 class Look:
     """What a look at the folders has found so far (``io_ops.looking``), for Make room and ``trim``: of ``folders`` (as
     stored), only the data ``there`` names (``HeldItem.id``: exactly what the look compared with its files) still has its
-    files; the rest of those folders' cached data may be the only copy. Folders not looked at go by their marks."""
+    files; the rest of those folders' cached data may be the only copy. Folders not looked at go by their marks. ``until``
+    (steady and wall clock; None: a plan only, nothing goes by it): after it, nothing it found counts."""
     folders: Collection[str] = ()
     there: Collection[str] = ()
+    until: tuple[float, float] | None = None
+
+    def now(self) -> Look:
+        """It, or once it is too old, the same folders with nothing found."""
+        if self.until is None or time.monotonic() <= self.until[0] and time.time() <= self.until[1]:
+            return self
+        return Look(self.folders)
 
 
 @dataclass(frozen=True)
@@ -3933,7 +3941,7 @@ class CacheStore:
         of a folder it didn't look in goes."""
         removed: list[Removal] = []
         only_looked = look is not None and not only_copies
-        look = look or Look()
+        look = (look or Look()).now()
         unfound = "(gone_at IS NOT NULL OR (path IN (SELECT value FROM json_each(?)) " \
                   "AND 'raw:' || file NOT IN (SELECT value FROM json_each(?))))"
         unfound_args = (_dumps(sorted(look.folders)), _dumps([name for name in look.there if name.startswith("raw:")]))
@@ -4314,11 +4322,12 @@ class CacheStore:
             raise StoreError(f"Disk cache could not be read: {exc}") from exc
 
     def remove_held(self, items: Iterable[tuple[Held, bool]], unused_since: float | None = None,
-                    chosen_at: float | None = None) -> Removal:
+                    chosen_at: float | None = None, fresh: Callable[[str], bool] = lambda key: True) -> Removal:
         """A Clear's or a purge's one removal of cached data, in one transaction: exactly the items of each folder named,
         those still in the store as they were read (``HeldItem.id``). With each, whether the user chose it by name; one
         not chosen, whose files a look found, stays if a listing marked it an only copy since, or it was used since
-        ``unused_since``. ``chosen_at``: nothing of a folder whose Don't cache isn't that choice any more. Each folder's epochs are bumped, so a save already running can't bring it back."""
+        ``unused_since``. ``chosen_at``: nothing of a folder whose Don't cache isn't that choice any more; ``fresh``: asked once the
+        store is this one's, whether the look at a folder still holds (else it stays). Each folder's epochs are bumped, so a save already running can't bring it back."""
         now = time.time()
         asked = list(items)
         used = "" if unused_since is None else f" AND last_used < {float(unused_since)!r}"
@@ -4327,7 +4336,8 @@ class CacheStore:
             return [(key, item) for key, item, ticked in chosen if item.kind == kind and ticked == named]
         try:
             with self.transaction():
-                chosen = [(held.key, item, named) for held, named in asked if self._still_chosen(held.key, chosen_at)
+                chosen = [(held.key, item, named) for held, named in asked
+                          if fresh(held.key) and self._still_chosen(held.key, chosen_at)
                           for item in held.items]
                 waiting = {str(pending_id): str(path) for pending_id, path in self._conn.execute(
                     "SELECT pending_id, path FROM pending_saves WHERE pending_id IN (SELECT value FROM json_each(?))",

@@ -31,7 +31,7 @@ def cache_purge(cache_options: dict[str, Any], what: str, cutoff: float, send: E
         for key in store.old_folders(cutoff, kinds):
             Pause.checkpoint(send)
             if (held := store.held(key, kinds, cutoff)) is not None:
-                batches.take(held, named=False)
+                batches.take(held)
         batches.flush()
         purge_by_age(store, what, cutoff, result, send, include_failures=include_failures, removed=batches.removed)
         result.update(_kept(batches.kept))
