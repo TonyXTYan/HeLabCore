@@ -141,7 +141,8 @@ def test_the_cache_remembers_unwritten_last_uses_and_flushes_them_once_as_a_quit
     # A save like the others: its own entry (its kind), with its start.
     assert cache.quit_saves() == [TXY_LAST_USED]
     started = cache.quit_save_started(TXY_LAST_USED)
-    assert started is not None and before <= started <= time.monotonic()
+    # (Kept as its deadline: in floating point that less the timeout may be a hair later than the clock.)
+    assert started is not None and before - 1e-6 <= started <= time.monotonic() + 1e-6
     assert cache.quit_save_started("/data/run") is None
     assert not cache.flush_txy_marks()  # (Once.)
     cache.service.resultReady.emit(request, {"kind": "admin_result", "action": "mark_used", "next_deadline": None})

@@ -21,6 +21,7 @@ from uuid import uuid4
 
 from PyQt6.QtCore import QObject, pyqtSignal
 
+from helab.archive import names as archive_names
 from helab.archive import records
 from helab.archive.records import Record
 from helab.utils import events
@@ -93,6 +94,8 @@ class FolderCopies(QObject):
         """Why ``path`` can't be copied now ("" when it can), from memory."""
         if self.service.offline:
             return OFFLINE_TOOLTIP
+        if archive_names.within(path):
+            return "HeLab can read a zip file but not copy one yet: copy it with Finder or Explorer"
         for tab, explorer in self.tabs():
             live = explorer.live_control.live
             if live is not None and related(live.path, path):

@@ -16,6 +16,7 @@ import weakref
 from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QInputDialog, QMenu, QMessageBox
 
+from helab.archive import names as archive_names
 from helab.convert.profile import file_tag
 from helab.convert.raw import ReadStop
 from helab.utils import activity, app_log, cache_location, events
@@ -351,6 +352,8 @@ class LiveController:
             return "This tab is closing"
         if explorer.model.cache.offline:
             return OFFLINE_LIVE
+        if archive_names.within(path):
+            return "Live watches folders: a zip file doesn't get new shots"
         if why := copying(explorer.model.cache, path):
             return why
         if path in explorer.model.cache.mismatched:

@@ -15,7 +15,8 @@ It runs on macOS, Windows and Linux.
   [marking a data root](how-to/data-root.md) so HeLab can cache a folder on disk,
   [following a folder live](how-to/live.md),
   [converting raw files to TXY](how-to/convert-txy.md),
-  [copying a run to another drive](how-to/copy-folders.md) and
+  [copying a run to another drive](how-to/copy-folders.md),
+  [opening a zipped run](how-to/zip-folders.md) and
   [writing your own analysis script](how-to/write-a-script.md).
 - **Working in a group?** [Share scripts and detector profiles](how-to/share-scripts.md) using a folder or your own repository.
 - **Looking something up?** See the [command line](reference/command-line.md), the
