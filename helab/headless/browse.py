@@ -2,7 +2,8 @@
 
 A request names a folder by the allowed folder (path and data root) and a name below it, ``"2026-12/run 7"``. ``resolve``
 follows it one level at a time through names that are really there, never a path: ``..``, an absolute path, a link and a
-mounted folder match nothing. Read only, like all of the reader.
+mounted folder match nothing. Nor may one stand between the data root and the allowed folder: the root's UUID would then say
+nothing of where the path leads. What a person allows is a place below that root. Read only, like all of the reader.
 """
 from __future__ import annotations
 
@@ -17,6 +18,9 @@ from helab.headless.access import clean_name
 from helab.headless.errors import HeadlessError
 
 GONE = "This allowed folder isn't there now, or another drive is in its place. Allow it again in HeLab if it has moved."
+LINKED = "A link leads to this allowed folder now, which isn't followed. Allow the folder it leads to in HeLab."
+MOUNTED = ("Another drive is mounted between this allowed folder and its data root. Place a .helab-root on that drive in HeLab, and "
+           "allow the folder again.")
 NAME_LENGTH = 120
 PAGE = 50
 DELETABLE = " (deletable)"  # (Put at the end of a folder's name once it has verified copies elsewhere.)
@@ -64,18 +68,24 @@ def _folders(path: str) -> list[os.DirEntry[str]]:
 
 def resolve(within: Mapping[str, str], name: str) -> str:
     """The folder ``name`` below the allowed folder ``within`` (``path``, ``root``). ``HeadlessError`` when the drive is
-    another, or nothing there has that name."""
-    from helab.headless.folder import find_root
-    root = find_root(within["path"])
+    another, a link leads there, or nothing there has that name. Asked again once the folder has been read (``reader.answer``):
+    a folder on the way can be moved, and a link put in its place, meanwhile."""
+    from helab.headless.folder import _above, find_root
+    path = os.path.abspath(within["path"])
+    root = find_root(path)
     if root is None or root[1] != within["root"]:
         raise HeadlessError("not_found", GONE)
-    path = within["path"]
-    try:
-        info = os.lstat(path)
-    except OSError as error:
-        raise HeadlessError("not_found", GONE) from error
-    if stat.S_ISLNK(info.st_mode) or _junction(info):
-        raise HeadlessError("links", "This allowed folder is a link now, which isn't followed.")
+    for place in _above(path, root[0]):
+        if place == root[0] != path:
+            break  # (Its marker says which drive it is, however it is reached.)
+        try:
+            info = os.lstat(place)
+        except OSError as error:
+            raise HeadlessError("not_found", GONE) from error
+        if stat.S_ISLNK(info.st_mode) or _junction(info):
+            raise HeadlessError("links", LINKED)
+        if place != root[0] and os.path.ismount(place):
+            raise HeadlessError("not_found", MOUNTED)
     parts = [part for part in name.split("/") if part]
     if len(parts) > DEPTH:
         raise HeadlessError("bad_request", "This name is too deep.")
@@ -99,7 +109,10 @@ def runs(within: Mapping[str, str], under: str, page: int) -> dict[str, Any]:
     prefix = "/".join(part for part in under.split("/") if part)
     found = [_described(entry.path, "/".join(filter(None, (prefix, shown(entry.name)))))
              for entry in entries[(page - 1) * PAGE:page * PAGE]]
-    return {"this_folder": _described(top, prefix), "runs": found, "page": page, "pages": max(1, -(-len(entries) // PAGE)),
+    described = _described(top, prefix)
+    if resolve(within, under) != top:
+        raise HeadlessError("not_found", GONE)
+    return {"this_folder": described, "runs": found, "page": page, "pages": max(1, -(-len(entries) // PAGE)),
             "folders": len(entries)}
 
 

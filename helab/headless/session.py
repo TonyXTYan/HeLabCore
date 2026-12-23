@@ -16,6 +16,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import json
 import logging
+import math
+import mmap
 import os
 import queue
 import re
@@ -43,6 +45,11 @@ FOLDER = "headless"  # (In HeLab's temp folder: one folder of a session's own in
 FROZEN_ARGUMENT = "--helab-headless"
 MAX_OUTPUT_BYTES = 256 * 2 ** 20
 END_WAIT = 10.0
+# What a result may take once it is read, which its files' sizes don't say: ``{},`` is 3 bytes, and about 70 as an object.
+MAX_READ_BYTES = 2 ** 30
+VALUE_BYTES = 80  # (An object of JSON and its place in a list, at most, for each ``,``, ``:``, ``[`` and ``{``.)
+MAX_ARRAYS = 100_000
+MAX_EMPTY = 2 ** 20  # (Elements of an array whose elements take no bytes, or rows without a column.)
 ODD_ANSWER = "The script's process gave an answer that is no result."
 MAX_LINE = 16 * 2 ** 20
 MAX_LEFT_BYTES = 4 * 2 ** 30  # (What a script may write in its folder: a full disk would stop an acquisition.)
@@ -567,16 +574,65 @@ def _believable(answer: Mapping[str, Any]) -> None:
         raise HeadlessError("failed", ODD_ANSWER)
 
 
-def _outcome(answer: dict[str, Any], out: str) -> Outcome:
-    """What the compute process left in ``out``. Its files are data, whoever wrote them: read without pickle,
-    only up to ``MAX_OUTPUT_BYTES``, and never through a link, which could stand for any file of the person's."""
+def _arrays(file: BinaryIO) -> dict[str, npt.NDArray[Any]]:
+    """The arrays in ``columns.npz``. ``ValueError`` for one whose header says anything but what follows it: how much is made
+    room for, and how long a list of it gets, never comes from the header alone."""
     import numpy as np
+    with mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as whole:
+        # (Counted first: opening the archive makes an object for each entry.)
+        if sum(1 for _ in zip(re.finditer(b"PK\x01\x02", whole), range(MAX_ARRAYS + 1))) > MAX_ARRAYS:
+            raise ValueError("too many arrays")
+    found: dict[str, npt.NDArray[Any]] = {}
+    with zipfile.ZipFile(file) as archive:
+        entries = archive.infolist()
+        if any(entry.compress_type != zipfile.ZIP_STORED for entry in entries):
+            raise ValueError("not as HeLab saves it")
+        if sum(entry.file_size for entry in entries) > MAX_OUTPUT_BYTES:
+            raise too_large("tables")
+        for entry in entries:
+            with archive.open(entry) as stream:
+                version = np.lib.format.read_magic(stream)
+                if version not in ((1, 0), (2, 0)):
+                    raise ValueError("not as HeLab saves it")
+                read = np.lib.format.read_array_header_1_0 if version == (1, 0) else np.lib.format.read_array_header_2_0
+                shape, _, dtype = read(stream)
+                body = entry.file_size - stream.tell()
+                if dtype.kind not in "biufUS" or any(length < 0 for length in shape) or math.prod(shape) * dtype.itemsize != body \
+                        or math.prod(length or 1 for length in shape) > max(MAX_EMPTY, body):
+                    raise ValueError("an array that isn't what its header says")
+                stream.seek(0)
+                array: npt.NDArray[Any] = np.lib.format.read_array(stream, allow_pickle=False)
+                found[entry.filename.removesuffix(".npy")] = array
+    return found
 
+
+def _fits(outputs: Sequence[Mapping[str, Any]], arrays: Mapping[str, npt.NDArray[Any]]) -> bool:
+    """Whether the arrays have the shapes that the tables and grids they belong to say."""
+    for item in outputs:
+        if item["kind"] == "table":
+            rows = item["rows"]
+            if type(rows) is not int or any(arrays[column["array"]].shape != (rows,) for column in item["columns"]):
+                return False
+        elif item["kind"] == "grid":
+            x, y, z = (arrays[item[axis]["array"]].shape for axis in ("x", "y", "z"))
+            if len(x) != 1 or len(y) != 1 or z != (*y, *x) or item["shape"] != list(z):
+                return False
+    return True
+
+
+def too_large(name: str) -> HeadlessError:
+    """The error for a result whose ``name`` take too much."""
+    return HeadlessError("too_large", f"The result's {name} are over {MAX_OUTPUT_BYTES // 2 ** 20} MiB, or would be once read.")
+
+
+def _outcome(answer: dict[str, Any], out: str) -> Outcome:
+    """What the compute process left in ``out``. Its files are data, whoever wrote them: read without pickle, only up to
+    ``MAX_OUTPUT_BYTES`` (``MAX_READ_BYTES`` in RAM), and never through a link, which could stand for any file of the person's."""
     from helab.headless.compute import COLUMNS_FILE, OUTPUTS_FILE, PICTURE_FILE
 
     def small(name: str, size: int) -> None:
         if size > MAX_OUTPUT_BYTES:
-            raise HeadlessError("too_large", f"The result's {name} are over {MAX_OUTPUT_BYTES // 2 ** 20} MiB.")
+            raise too_large(name)
     columns, figures = os.path.join(out, COLUMNS_FILE), os.path.join(out, OUTPUTS_FILE)
 
     def opened(path: str) -> BinaryIO:
@@ -593,14 +649,16 @@ def _outcome(answer: dict[str, Any], out: str) -> Outcome:
             if not stat.S_ISDIR(os.lstat(folder).st_mode):
                 raise ValueError("not a folder")
         with opened(columns) as file:
-            with zipfile.ZipFile(file) as archive:
-                small("tables", sum(entry.file_size for entry in archive.infolist()))
-            file.seek(0)
-            with np.load(file, allow_pickle=False) as arrays:
-                found = {name: arrays[name] for name in arrays.files}
+            small("tables", os.fstat(file.fileno()).st_size)
+            found = _arrays(file)
+        if not _fits(answer["outputs"], found):
+            raise ValueError("not the numbers it describes")
         with opened(figures) as file:
             small("figures", os.fstat(file.fileno()).st_size)
-            drawn = json.loads(file.read().decode("utf-8"))["figures"]
+            text = file.read()
+            if VALUE_BYTES * sum(map(text.count, (b",", b":", b"[", b"{"))) > MAX_READ_BYTES:
+                raise too_large("figures")
+            drawn = json.loads(text.decode("utf-8"))["figures"]
         picture = b""
         if answer.pop("picture", ""):
             with opened(os.path.join(out, PICTURE_FILE)) as file:

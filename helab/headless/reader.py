@@ -146,14 +146,16 @@ def answer(request: Mapping[str, Any], progress: Any) -> dict[str, Any]:
     if "runs" in request:
         return browse.runs(request["within"], request["runs"], int(request["page"]))
     checking = "check" in request
-    path = request["check"] if checking else request["load"]
+    asked = path = request["check"] if checking else request["load"]
     if within:
-        path = browse.resolve(within, path)
+        path = browse.resolve(within, asked)
         if browse.deletable(path):
             raise HeadlessError("not_found", "This folder is marked deletable: use the copy that is kept.")
     record = load_run(path, request["out"], RunSettings.from_json(request["settings"]),
                       bool(request.get("links")) and not within, progress,
                       (browse.shown(os.path.basename(path)) if path != within["path"] else within["label"]) if within else "")
+    if within and browse.resolve(within, asked) != path:
+        raise HeadlessError("not_found", browse.GONE)
     return browse.checked(record, request["out"]) if checking else record
 
 

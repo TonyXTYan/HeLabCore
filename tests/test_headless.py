@@ -14,7 +14,7 @@ import tempfile
 import textwrap
 import threading
 import time
-from typing import Any, Iterator, Mapping
+from typing import Any, Iterator, Mapping, Sequence
 
 import numpy as np
 import psutil
@@ -845,6 +845,70 @@ def test_an_answer_that_is_no_result_is_an_error_of_the_script(headless: Headles
 
 
 # The parts
+
+
+def left_by_a_script(folder: Path, files: Mapping[str, bytes], outputs: Sequence[Mapping[str, Any]] = (), figures: bytes = b'{"figures": []}',
+                     packed: int = 0) -> Any:
+    """What the caller makes of a script's files, which can be anything."""
+    import zipfile
+    from helab.headless.session import _outcome
+    folder.mkdir()
+    with zipfile.ZipFile(folder / "columns.npz", "w", packed) as archive:
+        for name, content in files.items():
+            archive.writestr(name, content)
+    (folder / "outputs.json").write_bytes(figures)
+    return _outcome({"outputs": list(outputs)}, str(folder))
+
+
+def array_file(shape: tuple[int, ...], kind: str = "<f8", body: bytes = b"") -> bytes:
+    import io
+    file = io.BytesIO()
+    np.lib.format.write_array_header_1_0(file, {"descr": kind, "fortran_order": False, "shape": shape})
+    return file.getvalue() + body
+
+
+TABLE = {"kind": "table", "name": "t", "rows": 2, "columns": [{"name": "a", "array": "c0"}]}
+GRID = {"kind": "grid", "name": "g", "shape": [1, 2], "x": {"array": "x"}, "y": {"array": "y"}, "z": {"array": "z"}}
+
+
+def test_an_array_is_read_only_as_large_as_its_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import tracemalloc
+    import zipfile
+    from helab.headless import session
+    two, one = array_file((2,), body=bytes(16)), array_file((1,), body=bytes(8))
+    read = left_by_a_script(tmp_path / "right", {"c0.npy": two, "x.npy": two, "y.npy": one, "z.npy": array_file((1, 2), body=bytes(16)),
+                                                 "none.npy": array_file((0,)), "texts.npy": array_file((2,), "<U3", bytes(24))}, [TABLE, GRID])
+    assert {name: array.shape for name, array in read.arrays.items()} == {
+        "c0": (2,), "x": (2,), "y": (1,), "z": (1, 2), "none": (0,), "texts": (2,)}
+    wrong: list[tuple[dict[str, bytes], list[Mapping[str, Any]], int]] = [
+        ({"c0.npy": array_file(shape, kind, bytes(8))}, [], 0) for shape, kind in (
+            ((10 ** 9,), "<f8"), ((10 ** 15,), "<f8"), ((10 ** 30,), "<f8"), ((-1,), "<f8"), ((2, -1), "<f8"), ((1,), "<c8"), ((1,), "|O"))]
+    wrong += [({"c0.npy": array_file(shape, kind)}, [], 0) for shape, kind in (((10 ** 15,), "|S0"), ((10 ** 15, 0), "<f8"))]
+    wrong += [({"c0.npy": two + b"more"}, [], 0), ({"c0.npy": b"no array"}, [], 0), ({"c0.npy": two}, [], zipfile.ZIP_DEFLATED),
+              ({"c0.npy": one}, [TABLE], 0), ({"c0.npy": two}, [{**TABLE, "rows": "2"}], 0), ({}, [TABLE], 0),
+              ({"x.npy": two, "y.npy": one, "z.npy": two}, [GRID], 0),
+              ({"x.npy": one, "y.npy": one, "z.npy": array_file((1, 2), body=bytes(16))}, [GRID], 0)]
+    tracemalloc.start()
+    try:
+        for number, (files, outputs, packed) in enumerate(wrong):
+            with pytest.raises(HeadlessError) as caught:
+                left_by_a_script(tmp_path / str(number), files, outputs, packed=packed)
+            assert caught.value.code == "failed", number
+        assert tracemalloc.get_traced_memory()[1] < 50e6
+        monkeypatch.setattr(session, "MAX_ARRAYS", 3)
+        with pytest.raises(HeadlessError):
+            left_by_a_script(tmp_path / "many", {f"{number}.npy": b"" for number in range(4)})
+    finally:
+        tracemalloc.stop()
+
+
+def test_figures_that_would_fill_the_ram_are_not_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from helab.headless import session
+    monkeypatch.setattr(session, "MAX_READ_BYTES", 10 ** 6)
+    assert len(left_by_a_script(tmp_path / "right", {}, figures=b'{"figures": [' + b"{}," * 1000 + b"{}]}").figures) == 1001
+    with pytest.raises(HeadlessError) as caught:
+        left_by_a_script(tmp_path / "wrong", {}, figures=b'{"figures": [' + b"{}," * 20_000 + b"{}]}")
+    assert caught.value.code == "too_large"
 
 
 def entry(kind: int, flags: int, sid: bytes) -> bytes:

@@ -5,6 +5,7 @@ from collections.abc import Iterator
 import os
 from pathlib import Path
 import sys
+from typing import Any
 
 import pytest
 
@@ -178,6 +179,70 @@ def test_an_allowed_folder_that_became_a_junction_isnt_followed(headless: Headle
         with pytest.raises(HeadlessError) as caught:
             headless.runs(allowed(root / "open", uuid))
         assert caught.value.code == "links"
+
+
+def lead(place: Path, target: Path) -> None:
+    """``place`` becomes a link (on Windows a junction, which needs no privilege) to ``target``."""
+    if sys.platform == "win32":
+        import _winapi
+        _winapi.CreateJunction(str(target), str(place))
+    else:
+        place.symlink_to(target, target_is_directory=True)
+
+
+def two_places(tmp_path: Path) -> tuple[Path, AllowedFolder, Path]:
+    """The folder above an allowed one, the allowed one, and another folder with the same names in it."""
+    root, uuid = drive(tmp_path / "drive" / "beam")
+    other, _ = drive(tmp_path / "other")
+    return root, allowed(root / "open", uuid), other
+
+
+def test_a_folder_above_an_allowed_one_that_became_a_link_isnt_followed(headless: Headless, tmp_path: Path) -> None:
+    root, place, other = two_places(tmp_path)
+    assert headless.check(place, "run a")["shots"] == 12
+    root.rename(tmp_path / "moved")
+    lead(root, other)
+    for ask in (lambda: headless.runs(place), lambda: headless.check(place, "run a"),
+                lambda: headless.run(RunRequest("run a", "helab.counts_per_shot", within=place))):
+        with pytest.raises(HeadlessError) as caught:
+            ask()
+        assert caught.value.code == "links"
+    # (By another folder of the person's own in its place it is the same place again, as with any drive's folder.)
+    os.rmdir(root) if sys.platform == "win32" else root.unlink()
+    (tmp_path / "moved").rename(root)
+    assert headless.check(place, "run a")["shots"] == 12
+
+
+def test_a_drive_mounted_above_an_allowed_folder_needs_a_root_of_its_own(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root, place, _ = two_places(tmp_path)
+    within = {"path": place.path, "root": place.root}
+    assert browse.resolve(within, "run a") == str(root / "open" / "run a")
+    mounted = os.path.ismount
+    monkeypatch.setattr(os.path, "ismount", lambda path: os.fspath(path) == str(root) or mounted(path))
+    with pytest.raises(HeadlessError, match="root") as caught:
+        browse.resolve(within, "run a")
+    assert caught.value.code == "not_found"
+
+
+@pytest.mark.parametrize("what", ["load", "check", "runs"])
+def test_a_folder_moved_while_it_is_read_gives_no_answer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, what: str) -> None:
+    from helab.headless import reader
+    from helab.headless.settings import read_run_settings
+    root, place, other = two_places(tmp_path)
+    request = {what: "" if what == "runs" else "run a", "out": str(tmp_path / "out"), "settings": read_run_settings().to_json(), "page": 1,
+               "within": {"path": place.path, "root": place.root, "label": place.label}}
+    assert reader.answer(request, lambda step: None)
+    told = browse._described if what == "runs" else reader.load_run
+
+    def moved(*given: Any, **more: Any) -> Any:
+        if not (tmp_path / "moved").exists():
+            root.rename(tmp_path / "moved")
+            lead(root, other)
+        return told(*given, **more)
+    monkeypatch.setattr(browse if what == "runs" else reader, told.__name__, moved)
+    with pytest.raises(HeadlessError) as caught:
+        reader.answer(request, lambda step: None)
+    assert caught.value.code == "links"
 
 
 def test_an_allowed_folder_that_is_gone_is_said(headless: Headless, tmp_path: Path) -> None:
