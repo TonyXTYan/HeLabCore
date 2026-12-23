@@ -92,7 +92,7 @@ HeLab installed with pip or uv from a release tag of the repository into a venv,
 
 ```bash
 uv venv .venv
-uv pip install "helab @ git+{repo_url}@v0.0.12a1" -c {repo_url}/raw/v0.0.12a1/requirements.lock
+uv pip install "helab @ git+{repo_url}@v0.0.13a1" -c {repo_url}/raw/v0.0.13a1/requirements.lock
 ```
 
 updates the same way, from release to release, with **Update and restart…** and **Quit and update**. HeLab
@@ -136,10 +136,10 @@ count, so a lab sharing one address stays well below that.
 A pip install, with HeLab closed: install the release you want again (as above), into the same venv.
 
 From a checkout, with HeLab closed, fetch and check out the released tag. This example assumes
-`v0.0.12a1` has been published and `origin` points to HeLabCore. Substitute the remote and release tag you want:
+`v0.0.13a1` has been published and `origin` points to HeLabCore. Substitute the remote and release tag you want:
 
 ```bash
-git fetch origin tag v0.0.12a1
-git checkout --detach v0.0.12a1
-uv pip install -r requirements.lock -e .   # only if requirements.lock changed
+git fetch origin tag v0.0.13a1
+git checkout --detach v0.0.13a1
+uv pip install -r requirements.lock -e .   # only if requirements.lock or setup.py changed
 ```

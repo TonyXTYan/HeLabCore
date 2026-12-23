@@ -232,6 +232,10 @@ How to use it:
 
 - [ ] **`test_activity_actions.py::test_iosevice_reports_each_requests_end_once` needed a RERUN** (2026-12-22,
   Windows, PR #27's CI). It passed on the second try. Cause unknown.
+- [ ] **`test_folder_cache.py::test_load_timeout_retry_resumes_files_for_shared_subscribers` needed a RERUN**
+  (2026-12-23, Windows py3.12, PR #28's CI). The test's timing: it queues five messages and calls `_tick()` twice, but a
+  tick stops after 8 ms, so a slow runner leaves some unread. Making a tick stop after two messages gives the same
+  failure on `main` before #28. Fix: tick until the queue is empty.
 - [ ] **A test process crashed in `test_pyqtgraph_and_matplotlib_draw_at_most_their_dots[every bin-Matplotlib]`**
   (2026-12-22, Windows, main's CI for `ad52b63`). It passed on the second try, and the log shows no cause.
 - [ ] **`tests/test_basic_plots_v2_hist2d.py` prints "RuntimeError: wrapped C/C++ object of type FigureCanvasQTAgg

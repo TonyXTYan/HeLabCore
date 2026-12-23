@@ -24,7 +24,7 @@ in a subprocess: no PyQt6, `helab.utils.constants`, `dash_server` or `cache_lock
 The installed `helab` script runs `helab/entry.py`'s `main` (`setup.py`), which imports `helab.main` only when
 called. The script is imported again as `__mp_main__` by every process `spawn` starts for it, so a script that
 imports `helab.main` at its top dispatches `convert` again inside each converter worker, and nothing is converted
-once two shots wait (fixed after v0.0.12a1). An editable install made before that keeps its old script until
+once two shots wait (fixed in v0.0.13a1). An editable install made before that keeps its old script until
 `uv pip install -e .` (the updater's rebuilt venv has the new one). `python -m helab` and the frozen app never
 had it. `tests/test_convert_helab.py` runs the script as pip writes it, with two workers.
 

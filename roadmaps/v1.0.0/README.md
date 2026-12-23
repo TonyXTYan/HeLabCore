@@ -33,7 +33,8 @@ the affected calculation and give a reference example in the release notes.
 | Version | What we would learn or deliver |
 | --- | --- |
 | `0.0.11a1` | Pre-release. Try updating a pip install from one release tag to the next. Passed on macOS (2026-12-22), Restore only in an isolated copy. |
-| `0.0.12a1` | Pre-release. Fixes from that trial: an update shows its steps, and leftover or shared locks no longer stop it. Then the same trial on a Windows lab PC. |
+| `0.0.12a1` | Pre-release. Fixes from that trial: an update shows its steps, and leftover or shared locks no longer stop it. |
+| `0.0.13a1` | Pre-release. Fixes from a code review (#27 to #30): helper modules per script folder, `helab convert` with several shots waiting, loads held up by one bad file, settings and only copies kept, He-3's mass per folder or plot. Then the update trial on a Windows lab PC, from `0.0.12a1`: the first update that shows its steps. |
 | `0.1.0` | First stable release. HeLab offers it with default settings. Includes the standalone example and Python Quick Scripts, with MATLAB and Wolfram as experimental integrations with local runtimes. |
 | `0.1.1`, `0.1.2` … | Bug fixes. |
 | `0.2.0`, `0.3.0` … | New features. |
@@ -44,7 +45,7 @@ the affected calculation and give a reference example in the release notes.
 
 Alpha, beta and release candidate numbers can repeat with increasing suffixes.
 
-Up to `0.0.12a1` every HeLabCore release is a pre-release, offered only where
+Up to `0.0.13a1` every HeLabCore release is a pre-release, offered only where
 **Settings › General › Include pre-releases** is on. An unsuffixed version such as
 `0.1.0` is offered to everyone, so from then on a trial build needs a suffix
 (`0.2.0a1`).
