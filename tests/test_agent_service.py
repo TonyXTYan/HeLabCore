@@ -153,6 +153,8 @@ def test_a_page_holds_text_as_text_and_none_is_ever_deleted(tmp_path: Path, monk
     data = re.search(r'id="figures">(.*?)</script>', text, re.DOTALL)
     assert data is not None and json.loads(data[1])[0]["data"][0]["name"] == evil
     before = {item.name: item.read_bytes() for item in tmp_path.iterdir()}
+    with pytest.raises(ValueError):
+        pages.save_page(tmp_path, {**answer, "result_id": "../../0123"}, [figure])
     with pytest.raises(pages.PagesFull, match="3 pages already"):
         pages.save_page(tmp_path, answer, [figure])
     assert {item.name: item.read_bytes() for item in tmp_path.iterdir()} == before and {"mine.html", *names} <= set(before)
