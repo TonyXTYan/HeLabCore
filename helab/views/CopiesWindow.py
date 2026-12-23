@@ -54,10 +54,7 @@ def recent_seconds() -> float:
 
 
 def saved_compression() -> Compression:
-    try:
-        return Compression.parse(str(read_setting(app_settings(), ZIP_COMPRESSION_SETTING)))
-    except ValueError:
-        return methods.DEFAULT
+    return Compression.known(str(read_setting(app_settings(), ZIP_COMPRESSION_SETTING))) or methods.DEFAULT
 
 
 def found_text(found: dict[str, Any]) -> str:
@@ -379,7 +376,9 @@ def details_text(copies: FolderCopies, record: Record) -> str:
         packed = record.packed_bytes
         lines[-1] += (f" in {byte_size(packed, 'disk')} ({record.bytes / packed:.2f}× smaller)"
                       if packed and record.step in ("verified", "placed") else "")
-        lines.append(f"Compression: {Compression.parse(str(record.options.get('compression') or 'store')).label}")
+        named = str(record.options.get("compression") or "store")
+        choice = Compression.known(named)
+        lines.append(f"Compression: {choice.label if choice is not None else f'{named} (not known to this HeLab)'}")
         if record.left_out:
             lines.append(f"Not the whole folder: {record.left_out:,} files of kinds you left out aren't in it.")
     if record.step == "placed":

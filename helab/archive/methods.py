@@ -66,6 +66,14 @@ class Compression:
             raise ValueError(f"Unknown compression method {method!r}")
         return cls(method, int(level) if level else METHODS[method].default)
 
+    @classmethod
+    def known(cls, text: str) -> Compression | None:
+        """``parse``, or None for one this HeLab doesn't know (a record a newer one wrote)."""
+        try:
+            return cls.parse(text)
+        except ValueError:
+            return None
+
     def __str__(self) -> str:
         return f"{self.method}:{self.level}" if METHODS[self.method].levels else self.method
 

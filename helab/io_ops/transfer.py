@@ -260,6 +260,9 @@ def check(source: str, target: str, send: Emit = emit, compression: str = "", ki
                                        0 if compression and compression != "store" else sum(file.size for file in taken))
         if not problem and not listing.files:
             problem = "The folder has no files to copy."
+        if not problem and compression:
+            from helab.io_ops import packing
+            problem = packing.name_problem(Listing(tuple(taken), listing.folders, (), 0))
         if not problem and (busy := still_written(tuple(taken), now)) is not None:
             problem = _writing(busy, now, "Try again")
         if not problem and not _writable(os.path.dirname(os.path.normpath(target))):
