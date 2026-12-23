@@ -14,10 +14,12 @@ from typing import Any, Callable
 from PyQt6.QtCore import QObject, QTimer
 from PyQt6.QtWidgets import QAbstractButton, QApplication, QMessageBox, QWidget
 
-from helab.utils import folder_cache
+from helab.utils import file_manager, folder_cache
 from helab.utils.accessible import identify_buttons
 from helab.utils.folder_cache import FolderCache
 from helab.utils.number_format import byte_size
+from helab.utils.settings_defaults import KEPT_CACHES_TOLD_SETTING, read_setting
+from helab.utils.settings_store import app_settings
 from helab.views.LastCopiesDialog import run_text, runs_text
 
 
@@ -189,8 +191,23 @@ def result_room_text(room: dict[str, Any] | None) -> str:
             "Cached data isn't touched.")
 
 
+def kept_text(inventory: dict[str, Any]) -> str:
+    """What HeLab keeps because its records were lost, for Settings › Cache's row: stores set aside (``store_aside``),
+    and files in the store in use that no row names. "" for none."""
+    kept, lost = inventory.get("kept_stores") or [], inventory.get("lost_rows") or {}
+    parts = []
+    if kept:
+        size = byte_size(sum(int(store["bytes"]) for store in kept), "disk")
+        parts.append(f"{size} · {', '.join(str(store['name']) for store in kept)}")
+    if count := int(lost.get("count") or 0):
+        parts.append(f"{count:,} file{'' if count == 1 else 's'} without a record "
+                     f"({byte_size(int(lost['bytes']), 'disk')})")
+    return " · ".join(parts)
+
+
 # The store-v3 question's place in ``CacheDialogs._asking`` (no pending save of that id exists).
 LEGACY_QUESTION = "store-v3"
+KEPT_NOTICE = "kept"  # (The same for the notice of stores set aside.)
 
 
 class CacheDialogs(QObject):
@@ -231,6 +248,7 @@ class CacheDialogs(QObject):
         cache.autoLoadPauseChanged.connect(self._pause_changed)
         cache.cacheAdminDone.connect(self._answer_done)
         cache.legacyChanged.connect(self.next)
+        cache.keptStoresChanged.connect(self.next)
         cache.offlineChanged.connect(self.next)  # (Make room looks in the folders: not while working offline.)
 
     def detach(self) -> None:
@@ -241,6 +259,7 @@ class CacheDialogs(QObject):
         self.cache.autoLoadPauseChanged.disconnect(self._pause_changed)
         self.cache.cacheAdminDone.disconnect(self._answer_done)
         self.cache.legacyChanged.disconnect(self.next)
+        self.cache.keptStoresChanged.disconnect(self.next)
         self.cache.offlineChanged.disconnect(self.next)
         self._close()
 
@@ -300,7 +319,7 @@ class CacheDialogs(QObject):
         if self.dialog is not None:
             pending_id, question = self._asking
             if (not pending_id or pending_id in pending and self.question(pending[pending_id]) == question
-                    or pending_id == LEGACY_QUESTION):
+                    or pending_id in (LEGACY_QUESTION, KEPT_NOTICE)):
                 return
             self._close()  # Its save was answered elsewhere, superseded, expired or changed.
         modal = QApplication.activeModalWidget()
@@ -311,6 +330,8 @@ class CacheDialogs(QObject):
                       if self._answered.get(entry["pending_id"]) != self.question(entry)), None)
         if entry is not None:
             self._ask_pending(entry)
+        elif kept := self._kept_untold():
+            self._tell_kept(kept)
         elif self._legacy_due():
             self._ask_legacy()
         elif self._warn_full and self.cache.auto_load_paused:
@@ -453,6 +474,36 @@ class CacheDialogs(QObject):
         else:
             # Still "not now"; the save waits in the store until it expires.
             self.notify(f"Disk cache: couldn't drop a waiting save — {message}")
+
+    def _kept_untold(self) -> list[dict[str, Any]]:
+        if not self.cache.kept_stores:
+            return []
+        told = str(read_setting(app_settings(), KEPT_CACHES_TOLD_SETTING, typed=True)).split(",")
+        return [store for store in self.cache.kept_stores if store["name"] not in told]
+
+    def _tell_kept(self, kept: list[dict[str, Any]]) -> None:
+        """HeLab found the cache's records missing, empty or damaged, kept that cache whole and began a new one."""
+        box = QMessageBox(self.parent_widget)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle("The disk cache was started afresh")
+        where = "\n".join(f"{store['path']} ({byte_size(int(store['bytes']), 'disk')})" for store in kept)
+        box.setText("The records of HeLab's disk cache were missing or damaged, so HeLab kept that cache as it was and "
+                    "started a new one.")
+        box.setInformativeText(f"The old one is in:\n{where}\n\nNothing in it was deleted, and your data folders weren't "
+                               "touched. HeLab can't read it any more, and never removes it. Keep it if it may hold the only "
+                               "copy of a run's raw pulses; otherwise you can delete the folder. Folders are cached again "
+                               "as you load them. Presets and folder settings kept in the old cache start afresh too.")
+        show = box.addButton("Show the folder", QMessageBox.ButtonRole.ActionRole)
+        box.setDefaultButton(box.addButton(QMessageBox.StandardButton.Ok))
+
+        def answer(clicked: QAbstractButton | None) -> None:
+            settings = app_settings()
+            told = str(read_setting(settings, KEPT_CACHES_TOLD_SETTING, typed=True)).split(",")
+            settings.setValue(KEPT_CACHES_TOLD_SETTING, ",".join(sorted({*filter(None, told), *(
+                str(store["name"]) for store in kept)})))
+            if clicked is show:
+                file_manager.show(os.path.dirname(str(kept[-1]["path"])))
+        self._open(box, (KEPT_NOTICE, KEPT_NOTICE), answer)
 
     def _legacy_due(self) -> bool:
         """The store-v3 question, once, while Keep still reads store-v3 (through v0.0.8, V~3); from v0.0.9 it is

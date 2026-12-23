@@ -163,8 +163,10 @@ Each rule names the area file with the detail.
   `SCHEMA`.
 - **HeLab never removes the user's data, cached datasets, records, folder flags, constants or
   presets without asking.** Housekeeping is the exception, and only what is listed here:
-  - the sweep deletes retired dataset and layer files, and store files no row names (store-v4's
-    `raw/` and `txy/` too) once over an hour old;
+  - the sweep deletes retired dataset and layer files, and what a save that never finished left (`tmp-` files, and
+    files still with their `unsaved-` mark; store-v4's `raw/` and `txy/` too) once over an hour old. Any other file no row
+    names stays: its row may be what was lost. A store whose records are missing, empty or damaged is renamed whole
+    to `store-v<N>.kept-<date>-<time>-<4 hex>` (`store_aside`), which HeLab never removes;
   - pending saves and results expire after `PENDING_MAX_AGE` (1 h);
   - startup deletes the old diskcache folders and log files beyond the kept count;
   - session-only lists drop their oldest entries;

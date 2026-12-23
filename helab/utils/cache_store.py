@@ -7,6 +7,9 @@ and the reasons behind them: ``roadmaps/cache-storage-and-settings.md``.
 - Datasets are files in ``datasets/``, never inside SQLite. A replaced or removed
   file is retired, and only the sweep deletes it, after a grace period, so a
   reader that looked up the old row can still open it.
+- A file no row names isn't deleted for that alone (the row may be what was lost):
+  only one whose save never finished is, which an ``unsaved-`` mark beside it says.
+  A store whose records are lost is set aside whole (``store_aside``).
 - Reads answer found, missing or error. An error is never "nothing saved".
 - Every write checks a :class:`SaveGuard` taken when its job started, so a save
   that was already running can't bring back removed data or overwrite newer data.
@@ -30,7 +33,7 @@ from typing import (Any, Callable, Collection, Generator, Generic, Iterable, Lit
 import uuid
 
 from helab.io_ops.events import PresetRowFields, ResultCountField, UsageFields
-from helab.utils import store_v4
+from helab.utils import store_aside, store_v4
 from helab.utils.legacy_store import LegacyStore, LegacyUnavailable
 
 LAYOUT_VERSION = 3
@@ -45,6 +48,7 @@ BUSY_TIMEOUT = 30.0
 OPEN_ATTEMPTS = 5
 OPEN_RETRY_SECONDS = 0.1
 _sleep = time.sleep  # (Tests replace it.)
+UNMARK_ATTEMPTS = 5
 OPEN_FAILED = "Disk cache could not be opened"
 # Retired dataset files outlive any reader that looked up their row.
 RETIRE_GRACE = 600.0
@@ -1079,6 +1083,10 @@ class CacheStore:
         # ``verified_volumes``): a folder there has no key until they are verified.
         self._unverified_mounts: list[str] = []
         self._writing = False
+        # The files this connection wrote that no row it committed names yet (``_publish``).
+        self._unsaved: list[str] = []
+        self.set_aside = ""  # Where this opening put a store whose records were lost.
+        self._file: tuple[int, int] | None = None  # (``_identity`` of the records database opened.)
         for attempt in range(OPEN_ATTEMPTS):
             conn: sqlite3.Connection | None = None
             self.read_only = False  # (An attempt that failed may have set it.)
@@ -1124,21 +1132,88 @@ class CacheStore:
         return conn
 
     def _open(self, busy_timeout: float) -> sqlite3.Connection:
+        """The store's connection, its records read once; a store whose records are lost is set aside first (again
+        for one another helper was just setting aside, up to ``OPEN_ATTEMPTS`` times)."""
+        for attempt in range(OPEN_ATTEMPTS):
+            conn: sqlite3.Connection | None = None
+            try:
+                # (Until the first read: SQLite then has the files it goes on with, whatever the folder is called.)
+                with store_aside.in_place():
+                    if why := store_aside.missing(self.root):  # (SQLite would delete an empty one's ``-wal``.)
+                        raise store_aside.RecordsLost(why)
+                    conn = self._open_or_create(busy_timeout)
+                    if not self.read_only:
+                        store_aside.check_meta(conn)
+                    else:
+                        conn.execute("SELECT count(*) FROM sqlite_master").fetchone()
+                    self._file = self._identity()
+                    return conn
+            except (sqlite3.Error, store_aside.RecordsLost, ValueError, TypeError) as exc:
+                if conn is not None:
+                    conn.close()
+                if isinstance(exc, sqlite3.Error) and not store_aside.damaged(exc):
+                    raise
+                if self.read_only or attempt + 1 == OPEN_ATTEMPTS:
+                    raise sqlite3.DatabaseError(str(exc)) from exc
+                self._set_aside()
+            except store_aside.NotKept as exc:
+                raise StoreError(f"{OPEN_FAILED}: {exc}") from exc
+        raise AssertionError("unreachable")
+
+    def _set_aside(self) -> None:
+        """Keep a store whose records are lost, whole, under another name (``store_aside``): a new one starts here."""
+        try:
+            self.set_aside = store_aside.set_aside(self.root) or self.set_aside
+        except OSError as exc:
+            raise StoreError(f"{OPEN_FAILED}: its records are missing or damaged, and its folder couldn't be set aside "
+                             f"({exc}). Nothing was deleted.") from exc
+
+    def _identity(self) -> tuple[int, int] | None:
+        """Which file the records database is now (None: gone)."""
+        try:
+            found = os.stat(self.database)
+        except OSError:
+            return None
+        return found.st_dev, found.st_ino
+
+    def _check_in_place(self) -> None:
+        """No write into a store that isn't here any more (set aside by another helper, or deleted): its rows would go
+        there and its files here."""
+        if self._identity() != self._file:
+            raise StoreError("The disk cache was replaced while it was in use")
+
+    def _probe(self, busy_timeout: float) -> tuple[int | None, bool]:
+        """The layout there, read only, and whether it is a store-v4 of a newer format (read, never rewritten)."""
+        probe = self._connect(busy_timeout, read_only=True)
+        try:
+            version = _layout_version(probe)
+            return version, version == store_v4.LAYOUT and _store_format(probe) > store_v4.FORMAT
+        finally:
+            probe.close()
+
+    def _open_or_create(self, busy_timeout: float) -> sqlite3.Connection:
         if os.path.exists(self.database):
             # Read the layout before writing anything: a newer layout is left untouched.
-            probe = self._connect(busy_timeout, read_only=True)
             try:
-                version = _layout_version(probe)
-                # (A store-v4 of a newer format: read, never rewritten.)
-                newer_format = version == store_v4.LAYOUT and _store_format(probe) > store_v4.FORMAT
-            finally:
-                probe.close()
+                version, newer_format = self._probe(busy_timeout)
+            except sqlite3.OperationalError as exc:
+                if (getattr(exc, "sqlite_errorcode", None) or 0) & 0xFF != sqlite3.SQLITE_READONLY:
+                    raise
+                # A helper was killed as it made the store: only a writable connection can undo its last step.
+                undo = self._connect(busy_timeout, read_only=False)
+                try:
+                    undo.execute("SELECT count(*) FROM sqlite_master").fetchone()
+                finally:
+                    undo.close()
+                version, newer_format = self._probe(busy_timeout)
             if version is not None and version > self._expected_layout or (
                     version == self._expected_layout and newer_format):
                 self.read_only = True
                 return self._connect(busy_timeout, read_only=True)
             if version is not None and version < self._expected_layout:
                 raise sqlite3.DatabaseError(f"unsupported layout version {version}")
+            if version is None and store_aside.has_data(self.root):
+                raise store_aside.RecordsLost("its records file has no records")
         os.makedirs(self.datasets_dir, exist_ok=True)
         os.makedirs(self.results_dir, exist_ok=True)
         if self.layout >= store_v4.LAYOUT:
@@ -1882,19 +1957,34 @@ class CacheStore:
         except sqlite3.Error as exc:
             raise StoreError(f"Disk cache is busy or unavailable: {exc}") from exc
         self._depth, self._writing = 1, write
+        saved: list[str] = []
         try:
             if write:
+                self._check_in_place()
                 # Counts write transactions: orders usage measurements (see :meth:`usage`).
                 self._conn.execute("INSERT INTO meta (key, value) VALUES ('writes', '1') "
                                    "ON CONFLICT (key) DO UPDATE SET value = CAST(value AS INTEGER) + 1")
             yield
+            saved = [file for file in self._unsaved if self._named(file)] if write and self._unsaved else []
+            for file in saved:
+                if not os.path.exists(self._store_file(file)):  # (Another process's sweep took it: over an hour old.)
+                    raise StoreError("Cached data file is gone")
+            if write:
+                self._check_in_place()
+            self._unmark(saved)
             self._conn.execute("COMMIT")
         except BaseException:
             with contextlib.suppress(sqlite3.Error):
                 self._conn.execute("ROLLBACK")
+                for file in saved:
+                    if not self._named(file):  # (So it wasn't committed. If that can't be told, it is kept.)
+                        with contextlib.suppress(OSError), open(self._mark(file), "wb"):
+                            pass
             raise
         finally:
             self._depth, self._writing = 0, False
+        for file in saved:
+            self._unsaved.remove(file)
 
     # Folder preferences (S10): set by the user, never removed to make room or by Clear all.
 
@@ -2305,11 +2395,68 @@ class CacheStore:
 
     # Datasets
 
+    def _mark(self, file: str) -> str:
+        """The empty file beside ``file`` that says no committed row has named it yet."""
+        folder, name = os.path.split(self._store_file(file))
+        return os.path.join(folder, store_aside.UNSAVED + name)
+
+    def _unmark(self, files: Sequence[str]) -> None:
+        """Take the marks off, just before the commit that names ``files``: a writer killed after it would leave a
+        saved file marked, which the sweep would delete were its row then lost. (One killed in between leaves a file
+        that is kept for nothing.) No commit without it."""
+        for file in files:
+            for attempt in range(UNMARK_ATTEMPTS):
+                try:
+                    os.remove(self._mark(file))
+                except FileNotFoundError:
+                    pass
+                except OSError as exc:  # (Windows: a virus scanner has it open for a moment.)
+                    if attempt + 1 == UNMARK_ATTEMPTS:
+                        raise StoreError(f"Cached data file could not be marked as saved: {exc}") from exc
+                    _sleep(0.05)
+                    continue
+                break
+        for folder in {os.path.dirname(self._mark(file)) for file in files}:
+            _fsync_dir(folder)
+
+    def _publish(self, temporary: str, file: str) -> None:
+        """Give a written file its final name, marked as unsaved first: the mark goes as a transaction that names
+        the file commits (``_unmark``), so the sweep can tell a killed writer's leftover from a file whose row was
+        lost."""
+        with open(self._mark(file), "wb"):
+            pass
+        try:
+            os.replace(temporary, self._store_file(file))
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.remove(self._mark(file))
+            raise
+        self._unsaved.append(file)
+
+    def _named(self, file: str, *, retired: bool = True) -> bool:
+        """Whether a row names ``file`` (inside a transaction): ``_known_files`` for one file; without ``retired``,
+        a row that still uses it."""
+        asked = ["SELECT 1 FROM retired_files WHERE file = ?"] if retired else []
+        folder = file.partition("/")[0] if "/" in file else ""
+        if folder == RESULTS_DIRNAME:
+            asked += [f"SELECT 1 FROM {table} WHERE file = ?" for table, there in (
+                ("results", self._results_table), ("pending_results", self._pending_results)) if there]
+        elif folder == store_v4.RAW_DIRNAME:
+            asked.append("SELECT 1 FROM raw_layers WHERE file = ?")
+        elif folder == store_v4.TXY_DIRNAME:
+            asked += ["SELECT 1 FROM txy_segments WHERE file = ?", "SELECT 1 FROM pending_saves WHERE file = ?"]
+            if self._pending_parts:
+                asked.append("SELECT 1 FROM pending_saves, json_each(pending_saves.parts) AS part "
+                             "WHERE json_extract(part.value, '$.file') = ?")
+        else:
+            asked += ["SELECT 1 FROM datasets WHERE file = ?", "SELECT 1 FROM pending_saves WHERE file = ?"]
+        return any(self._conn.execute(query, (file,)).fetchone() is not None for query in asked)
+
     def write_dataset_file(self, packed: bytes) -> str:
         """Publish a compressed dataset under its final name; no row names it yet.
 
-        A killed writer leaves at most a ``tmp-`` or an unreferenced file, which the
-        sweep deletes once it is over an hour old.
+        A killed writer leaves at most a ``tmp-`` file or one still marked as unsaved
+        (``_publish``), which the sweep deletes once it is over an hour old.
         """
         if self.read_only:
             raise StoreReadOnly("This disk cache was written by a newer HeLab and is read-only")
@@ -2321,7 +2468,7 @@ class CacheStore:
                 handle.write(packed)
                 handle.flush()
                 os.fsync(handle.fileno())
-            os.replace(temporary, os.path.join(self.datasets_dir, final))
+            self._publish(temporary, final)
         except OSError as exc:
             with contextlib.suppress(OSError):
                 os.remove(temporary)
@@ -2897,7 +3044,7 @@ class CacheStore:
 
     def write_result_file(self, packed: bytes) -> str:
         """Publish a result's data file under its final name (``results/<name>``); no row names it
-        yet (a killed writer's file is an orphan the sweep deletes after an hour)."""
+        yet (``_publish``: a killed writer's file, still marked, goes in the sweep after an hour)."""
         if self.read_only:
             raise StoreReadOnly("This disk cache was written by a newer HeLab and is read-only")
         name = uuid.uuid4().hex
@@ -2909,7 +3056,7 @@ class CacheStore:
                 handle.write(packed)
                 handle.flush()
                 os.fsync(handle.fileno())
-            os.replace(temporary, os.path.join(self.results_dir, final))
+            self._publish(temporary, f"{RESULTS_DIRNAME}/{final}")
         except OSError as exc:
             with contextlib.suppress(OSError):
                 os.remove(temporary)
@@ -3350,8 +3497,8 @@ class CacheStore:
             raise StoreError("Raw layers are kept only in store-v4")
 
     def write_raw_file(self, packed: bytes) -> str:
-        """Publish a raw layer's ``.hlb`` under its final name (``raw/<name>``); no row names it yet (a
-        killed writer's file is an orphan the sweep deletes after an hour, the existing rule)."""
+        """Publish a raw layer's ``.hlb`` under its final name (``raw/<name>``); no row names it yet
+        (``_publish``: a killed writer's file, still marked, goes in the sweep after an hour)."""
         return self._write_v4_file(self.raw_dir, store_v4.RAW_DIRNAME, packed, "raw layer")
 
     def _write_v4_file(self, folder: str, dirname: str, packed: bytes, what: str) -> str:
@@ -3369,7 +3516,7 @@ class CacheStore:
                 handle.write(packed)
                 handle.flush()
                 os.fsync(handle.fileno())
-            os.replace(temporary, os.path.join(folder, final))
+            self._publish(temporary, f"{dirname}/{final}")
         except OSError as exc:
             with contextlib.suppress(OSError):
                 os.remove(temporary)
@@ -5006,7 +5153,12 @@ class CacheStore:
         except sqlite3.Error as exc:
             raise StoreError(f"Disk cache could not be read: {exc}") from exc
         retired_bytes = sum(self._size_or_zero(file) for file in retired)
-        orphans = [name for name in self._listed_files() if name not in known]
+        listed = set(self._listed_files())
+        orphans = [name for name in listed
+                   if name not in known and not os.path.basename(name).startswith(store_aside.UNSAVED)]
+        # (Of those, not one a save is writing or left unfinished: their rows were lost, so they are kept.)
+        lost = [name for name in orphans if store_aside.is_data((base := name.rpartition("/"))[2])
+                and f"{base[0]}{base[1]}{store_aside.UNSAVED}{base[2]}" not in listed]
         legacy = self.measure_legacy() if self.layout >= store_v4.LAYOUT else None
         return {
             **({"legacy": legacy, "raw": raw, "txy": txy,
@@ -5025,6 +5177,8 @@ class CacheStore:
             "histories": {"count": len(ages["histories"]), "blocked": blocked}, "prefs": prefs,
             "pending": pending, "pending_results": pending_results,
             "retired": {"count": len(retired), "bytes": retired_bytes},
+            "kept_stores": self.kept_stores(),
+            "lost_rows": {"count": len(lost), "bytes": sum(self._size_or_zero(name) for name in lost)},
             "orphans": {"count": len(orphans), "bytes": sum(self._size_or_zero(name) for name in orphans)},
             "ages": ages, "next_deadline": deadline, "checked_at": time.time(),
             **Usage(live, self.store_id, writes).event()}
@@ -5130,6 +5284,10 @@ class CacheStore:
         assert not present(root)
         return removed
 
+    def kept_stores(self) -> list[store_aside.KeptStore]:
+        """The stores set aside beside this one because their records were lost."""
+        return store_aside.kept_stores(os.path.dirname(os.path.abspath(self.root)))
+
     def _size_or_zero(self, file: str) -> int:
         try:
             return os.path.getsize(self._store_file(file))
@@ -5188,7 +5346,7 @@ class CacheStore:
 
     def sweep(self, now: float | None = None) -> Sweep:
         """Delete retired files past their grace period, expire pending saves over an
-        hour old, and delete files no row names that are over an hour old."""
+        hour old, and delete the files of saves that never finished once over an hour old."""
         now = time.time() if now is None else now
         try:
             with self.transaction():
@@ -5202,8 +5360,12 @@ class CacheStore:
                                        [(pending_id,) for pending_id, _ in expired_results])
                 due = [file for (file,) in self._conn.execute(
                     "SELECT file FROM retired_files WHERE retired_at <= ?", (now - RETIRE_GRACE,)).fetchall()]
-            deleted, still_open = 0, []
+                deleted, still_open = 0, list[str]()
+                used = [file for file in due if self._named(file, retired=False)]
+                self._conn.executemany("DELETE FROM retired_files WHERE file = ?", [(file,) for file in used])
             for file in due:
+                if file in used:  # (Never one a row still uses, whatever retired it.)
+                    continue
                 try:
                     os.remove(self._store_file(file))
                     deleted += 1
@@ -5226,22 +5388,49 @@ class CacheStore:
                      [*expired, *(pending_id for pending_id, _ in expired_results)], still_open, deadline)
 
     def _sweep_orphans(self, now: float) -> int:
-        names = self._listed_files()
-        with self.transaction(write=False):
-            known = self._known_files()
+        """Delete what killed writers left over an hour ago: ``tmp-`` files, and files still marked as unsaved. Any
+        other file no row names stays (and counts as ``orphans`` in the inventory): its row was lost, and it may be the
+        only copy. Looked up again under the write lock, so a save finishing now keeps its file."""
         deleted = 0
-        for name in names:
-            if name in known:
-                continue
+
+        def remove(name: str) -> bool:
+            """(Younger ones may belong to a writer that hasn't committed yet.)"""
+            nonlocal deleted
             full = self._store_file(name)
             try:
-                # Younger files may belong to a writer that hasn't committed yet.
                 if os.path.getmtime(full) > now - ORPHAN_MIN_AGE:
-                    continue
+                    return False
                 os.remove(full)
-                deleted += 1
+            except FileNotFoundError:
+                return True
             except OSError:
-                continue
+                return False
+            deleted += 1
+            return True
+        listed = self._listed_files()
+        with self.transaction(write=False):
+            # (A saved file has none, unless the disk lost its removal. It goes at once: with it, the file would count as never saved were its row lost.)
+            saved = {name for name in listed if (mark := name.rpartition("/"))[2].startswith(store_aside.UNSAVED)
+                     and self._named(f"{mark[0]}/{mark[2][len(store_aside.UNSAVED):]}".lstrip("/"))}
+        for name in listed:
+            folder, _, base = name.rpartition("/")
+            if name in saved:
+                with contextlib.suppress(OSError):
+                    os.remove(self._store_file(name))
+            elif base.startswith(store_aside.TEMPORARY):
+                remove(name)
+            elif base.startswith(store_aside.UNSAVED):
+                file = f"{folder}/{base[len(store_aside.UNSAVED):]}".lstrip("/")
+                there = os.path.exists(self._store_file(file))
+                try:
+                    if os.path.getmtime(self._store_file(file if there else name)) > now - ORPHAN_MIN_AGE:
+                        continue
+                except OSError:
+                    continue
+                with self.transaction():
+                    if self._named(file) or remove(file):
+                        with contextlib.suppress(OSError):
+                            os.remove(self._store_file(name))
         return deleted
 
 
@@ -5406,15 +5595,7 @@ def older_stores(caches_dir: str, layout: int) -> list[dict[str, Any]]:
     return found
 
 
-def _folder_bytes(folder: str) -> int:
-    """Bytes of the regular files under ``folder`` (links aren't followed)."""
-    total = 0
-    for top, _, names in os.walk(folder):
-        for name in names:
-            with contextlib.suppress(OSError):
-                info = os.lstat(os.path.join(top, name))
-                total += info.st_size if stat.S_ISREG(info.st_mode) else 0
-    return total
+_folder_bytes = store_aside.folder_bytes
 
 
 def _store_format(conn: sqlite3.Connection) -> int:

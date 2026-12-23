@@ -8,7 +8,7 @@ update it in the same commit as the code. Feature plans are in `roadmaps/`. Note
 
 ## Caching
 
-**Caching:** The disk cache is store-v4 (`DIR_CACHES/store-v4`, the default from v0.0.8; section "store-v4 (caching v2; on by default from v0.0.8)" below). This section describes the older store-v3 layout, `DIR_CACHES/store-v3` (`helab/utils/cache_store.py`, `CacheStore`), read only today except under the hidden `store_v4=false` fallback: SQLite records in `records.sqlite` (WAL, JSON text) and one Blosc-compressed dataset file per folder in `datasets/` (caching v2's `store-v4`, Q19.4, [`roadmaps/caching-v2.md`](../../roadmaps/caching-v2.md), is on from v0.0.8 (the switch-on landed `92f9d1a`; `store_v4=false` falls back here for one release): [below](#store-v4-caching-v2-behind-the-switch); the rest of this file, outside that section, describes store-v3, which `store_v4=false` still uses, and what both stores share; store-v4's own tables, layers and Settings › Cache rows are in that section). **Only helpers, `helab convert` (a headless process without the GUI) and, read only, `helab cache` open it**; the GUI sends `store_options()` (`helab/utils/folder_cache.py`) with each request and never opens the store, at startup or in Settings. Reads answer found / missing / error, and an error is never "nothing saved". Every write checks a save guard taken when its job started (per-kind generations, the folder's epoch, and for datasets a `job_seq`), so a save that was already running can't bring back removed data or overwrite newer data; a save whose guard names a folder re-keyed since (a nested root found) is `SaveRejected("cleared", REKEYED)` and its file retired at once, like any other rejected save (cache-5). Replaced dataset files are retired, never deleted at once; a `cache_admin sweep` helper on the local lane deletes them later (it also expires pending saves and results held over an hour, and deletes store files no row names once they are over an hour old, `_sweep_orphans`: in store-v4 the same rule covers `raw/`'s layer files, no new removal) (at startup, then by the deadline each helper reports, via one `FolderCache` timer), and at startup also deletes the old diskcache folders (`data_ram_cache`, `status_cache`, `os_file_system_cache`). **Apart from the housekeeping AGENTS.md lists, nothing is removed without the user asking.** Maintenance goes through `FolderCache.cache_admin(action, …)` (the actions are `ADMIN_ACTIONS` in `helab/io_ops/admin.py`; `clear_prefs` is Settings → Cache's Clear folder preferences; results on `cacheAdminResult`). Every removal sends `removed` (kinds, paths); `FolderCache.removed()` resets exactly those flags and saved results in memory, and ignores results read before the removal.
+**Caching:** The disk cache is store-v4 (`DIR_CACHES/store-v4`, the default from v0.0.8; section "store-v4 (caching v2; on by default from v0.0.8)" below). This section describes the older store-v3 layout, `DIR_CACHES/store-v3` (`helab/utils/cache_store.py`, `CacheStore`), read only today except under the hidden `store_v4=false` fallback: SQLite records in `records.sqlite` (WAL, JSON text) and one Blosc-compressed dataset file per folder in `datasets/` (caching v2's `store-v4`, Q19.4, [`roadmaps/caching-v2.md`](../../roadmaps/caching-v2.md), is on from v0.0.8 (the switch-on landed `92f9d1a`; `store_v4=false` falls back here for one release): [below](#store-v4-caching-v2-behind-the-switch); the rest of this file, outside that section, describes store-v3, which `store_v4=false` still uses, and what both stores share; store-v4's own tables, layers and Settings › Cache rows are in that section). **Only helpers, `helab convert` (a headless process without the GUI) and, read only, `helab cache` open it**; the GUI sends `store_options()` (`helab/utils/folder_cache.py`) with each request and never opens the store, at startup or in Settings. Reads answer found / missing / error, and an error is never "nothing saved". Every write checks a save guard taken when its job started (per-kind generations, the folder's epoch, and for datasets a `job_seq`), so a save that was already running can't bring back removed data or overwrite newer data; a save whose guard names a folder re-keyed since (a nested root found) is `SaveRejected("cleared", REKEYED)` and its file retired at once, like any other rejected save (cache-5). Replaced dataset files are retired, never deleted at once; a `cache_admin sweep` helper on the local lane deletes them later (it also expires pending saves and results held over an hour, and deletes what unfinished saves left once over an hour old, `_sweep_orphans`: `tmp-` files and files still with their `unsaved-` mark, which `_publish` puts beside a file as it gets its final name and `transaction` removes just before the commit that names it (`_unmark`; after it, a kill could leave a saved file marked); any other file no row names is kept and counted as `orphans`, since its row may be what was lost) (at startup, then by the deadline each helper reports, via one `FolderCache` timer), and at startup also deletes the old diskcache folders (`data_ram_cache`, `status_cache`, `os_file_system_cache`). **Apart from the housekeeping AGENTS.md lists, nothing is removed without the user asking.** Maintenance goes through `FolderCache.cache_admin(action, …)` (the actions are `ADMIN_ACTIONS` in `helab/io_ops/admin.py`; `clear_prefs` is Settings → Cache's Clear folder preferences; results on `cacheAdminResult`). Every removal sends `removed` (kinds, paths); `FolderCache.removed()` resets exactly those flags and saved results in memory, and ignores results read before the removal.
 
 ## Disk budget and pending saves
 
@@ -108,8 +108,8 @@ layers](#txy-layers-stage-2) below).
   valid `cache_saved` (Load, auto-load, presets' and reopened plots' loads, Live's saves), one per folder
   ([io-and-browsing](io-and-browsing.md)); never for listings or scans, a Don't cache folder, a folder
   without a data root, or in store-v3. Batches of at most 50 shots or 64 MB of raw text (`BATCH_SHOTS`,
-  `BATCH_BYTES`), each `.hlb` published just before its batch's save (an unsaved file is an orphan the sweep
-  deletes); each entry's `read_at` (when the file was read) is the evidence C2-10's ordering uses. It yields
+  `BATCH_BYTES`), each `.hlb` published just before its batch's save (the sweep deletes a file whose
+  save never finished); each entry's `read_at` (when the file was read) is the evidence C2-10's ordering uses. It yields
   after about 30 s of work (`more`) and is queued again at the back. Over the budget it saves nothing and
   asks nothing (Q42.1). A raw file that is blank or doesn't end with a newline waits, as in the converter
   (`raw.not_done`'s checks that need no profile; C3-2; the trigger check runs when a load converts from the
@@ -170,7 +170,18 @@ folders seed when used (Q50.16).
 - **Cache moves with two stores:** `cache_move` verifies every store folder present (`store_ids_at`, the record's
   `store_ids` beside `store_id`), the live layout (sent by `CacheMover` as `layout`) is the primary
   (`primary`), `checkpoint` writes the primary only, and a v3 beside a v4 is read through `LegacyStore`. Older
-  records recover as before.
+  records recover too.
+- **What a cache move deletes** (`cache_move._delete_old`, `_lost`; the module's docstring): the old folder has its own
+  marker, `.helab-move-from-<id>` (never copied; the copy's is `.helab-move-<id>`), since its path can name another folder
+  or disk by the time a recovery runs, or the new cache itself. `cache-move.files.json` beside the record lists what
+  was copied (size, mtime, SHA-256): each copied file is flushed and read back before `verified`, and a file is deleted
+  only while the original still matches the list, the databases last, never a tree. A recovery first verifies the store again and reads
+  every copied file whose original is still there; a file missing from the new store that its database doesn't name was
+  dropped since. In doubt nothing is deleted: the record is set aside (`cache-move.failed-<time>.json`) and the user
+  told. A record without a list (HeLab up to v0.0.13a1) moves on but deletes nothing. An unchecked copy is deleted only while the old
+  folder has its marker and holds all the copy does. Once the setting named the new folder it stays the cache while its
+  disk is away (it may hold newer saves); an old folder already partly deleted is never the cache again
+  (`tests/test_cache_move_old_folder.py`). The cleanup in the same session trusts the check just made.
 
 ### TXY layers (stage 2)
 
@@ -327,6 +338,16 @@ raw file is listed; the two priority modes share one view; whole rows in Make ro
   save then writes them into the layers. **A42.1:** a store-v3 result `result_find` returns is copied into
   v4 (`save_result(only_new=True)`, under the find's guard, within the budget, never over a newer one; the
   event carries v4's `result_id`).
+- **A store whose records are lost** (`helab/utils/store_aside.py`): `records.sqlite` missing or empty beside data files
+  (or a `-wal`), without HeLab's tables, or damaged by SQLite's own word (`SQLITE_CORRUPT`, `SQLITE_NOTADB`, then
+  `quick_check`). `CacheStore` renames the whole folder to `store-v4.kept-<date>-<time>-<4 hex>` before SQLite writes to it,
+  under `store.lock` in the app folder and after looking again, and begins a new store. Busy, unreachable or older-layout
+  stores stay where they are, as an error. If the rename fails (Windows: a file in it is open), nothing is begun over it. Every
+  opening shares `store.lock` until its first read (`in_place`), and a write checks that `records.sqlite` is still the file it
+  opened (`_check_in_place`). Damage in a table opening doesn't read stays an error of whatever reads it; nothing is deleted. The
+  sweep's and the inventory's `kept_stores` list them: a notice says each once (`kept_caches_told`), and Settings › Cache has
+  a row, with the store's own unnamed files (`lost_rows`). The records can't be rebuilt from the files: a raw layer's header has its file's name, size, mtime and SHA-256
+  and a TXY segment its shots, but neither names the run's folder.
 - **The sweep, `_live`, the inventory and cache moves** cover `txy/` (segments named by a row or a waiting
   part are kept; `cache_move` verifies `txy_segments`). **`rekey_subtree`** (a nested marker) moves raw
   layers per shot and a folder's TXY layers, segments, views and choices as one set (S2-0).

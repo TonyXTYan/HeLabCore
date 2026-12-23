@@ -18,6 +18,7 @@ Standard library only.
 """
 from __future__ import annotations
 
+import os
 import sqlite3
 import sys
 
@@ -31,6 +32,15 @@ def skip_checkpoint_on_close(conn: sqlite3.Connection) -> None:
     this does nothing: open with ``mode=ro`` there (``connect_read_only``)."""
     if sys.version_info >= (3, 12):
         conn.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
+
+
+def empty(database: str | os.PathLike[str]) -> bool:
+    """Whether the file is there and holds nothing: SQLite, read only too, deletes the ``-wal`` beside such a database
+    as it opens it, and the log may hold its records (``store_aside``). Ask before connecting."""
+    try:
+        return os.stat(database).st_size == 0
+    except OSError:
+        return False
 
 
 def connect_read_only(uri: str, timeout: float) -> sqlite3.Connection:

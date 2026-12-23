@@ -264,14 +264,19 @@ def test_with_the_disk_cache_off_presets_last_the_session(service: IOService,
     assert cache.preset_records(ARR) == {("", "run"): "{}"} and not cache._preset_jobs
 
 
+def unreadable(root: Path) -> None:
+    """A store HeLab can't open and leaves as it is: of an older layout. (A damaged one is set aside.)"""
+    with CacheStore(str(root)) as store, store.transaction():
+        store._conn.execute("UPDATE meta SET value = '1' WHERE key = 'layout_version'")
+
+
 def test_a_store_that_cant_be_read_is_named_never_none(qtbot: QtBot, service: IOService,
                                                        monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     cache = get_folder_cache(service)
     cache.set_presets([(ARR, "", "kept", "{}")])
     settled(qtbot, cache)
     broken = tmp_path / "broken"
-    broken.mkdir()
-    (broken / "records.sqlite").write_bytes(b"not a database" * 100)
+    unreadable(broken)
     monkeypatch.setattr("helab.utils.folder_cache.store_options", lambda: {"directory": str(broken)})
     monkeypatch.setattr(cache.service, "cache_options", lambda: {"directory": str(broken)})  # (As a job starts.)
     cache.set_presets([(ARR, "", "new", "{}")])
@@ -361,8 +366,7 @@ def test_with_the_names_unreadable_a_change_waits_and_is_checked_once_they_are_r
     cache = get_folder_cache(service)
     good = store_options()
     broken = tmp_path / "broken"
-    broken.mkdir()
-    (broken / "records.sqlite").write_bytes(b"not a database" * 100)
+    unreadable(broken)
     monkeypatch.setattr(cache.service, "cache_options", lambda: {"directory": str(broken)})
     cache.set_presets([(ARR, "", "p", '"mine"')])
     settled(qtbot, cache)
