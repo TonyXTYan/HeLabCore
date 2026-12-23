@@ -2,7 +2,7 @@
 
 Two layers, because neither is enough alone:
 
-- ``install_guard``: a Python audit hook (it can't be removed once set) that refuses every write, rename,
+- ``install_guard``: a Python audit hook (it can't be removed once set) that refuses every write Python tells of, rename,
   delete, date change, writable database, program start and network connection outside the folders the process
   is given, with a message that says so. It stops mistakes. It isn't a sandbox: code that goes around Python
   (Qt's ``QFile``, ``ctypes``) isn't seen by it.
@@ -195,19 +195,36 @@ def _short(path: Any) -> str:
 # Linux: a filter on system calls (seccomp), for what Landlock leaves open
 
 _AUDIT_ARCH = {"x86_64": 0xC000003E, "aarch64": 0xC00000B7}
-# Calls that start a program, act on another process, or reach a program that would act for this one (a local socket, as D-Bus
-# has; ``io_uring``, whose requests no filter sees).
+# Calls refused whole, by what they would do (their numbers on each architecture).
 _CALLS: dict[str, tuple[int, ...]] = {
-    "x86_64": (57, 58, 59, 322, 200, 129, 297, 424, 101, 310, 311, 41, 425),
-    "aarch64": (221, 281, 130, 138, 240, 424, 117, 270, 271, 198, 425)}
+    "x86_64": (
+        57, 58, 59, 322,  # start a program: fork, vfork, execve, execveat
+        200, 129, 297, 424, 434, 438, 101, 310, 311, 440, 312,  # act on another process: tkill, rt_(tg)sigqueueinfo, pidfd_*, ptrace…
+        141, 251, 256, 279,  # setpriority, ioprio_set, migrate_pages, move_pages
+        41, 425,  # reach a program that would act for this one: socket (as D-Bus has), io_uring_setup (no filter sees its requests)
+        29, 30, 31, 67, 64, 65, 66, 220, 68, 69, 70, 71, 240, 241,  # memory, semaphores and messages shared by name
+        248, 249, 250,  # the person's keys: add_key, request_key, keyctl
+        254, 300, 272, 308, 298, 321, 323),  # watch folders (inotify, fanotify), unshare, setns, perf, bpf, userfaultfd
+    "aarch64": (
+        221, 281, 130, 138, 240, 424, 434, 438, 117, 270, 271, 440, 272, 140, 30, 238, 239, 198, 425,
+        194, 195, 196, 197, 190, 191, 192, 193, 186, 187, 188, 189, 180, 181, 217, 218, 219,
+        27, 262, 97, 268, 241, 280, 282)}
 # Calls that change a file's mode, owner, times or attributes, which Landlock doesn't cover: by its name alone, any file.
 _METADATA_CALLS: dict[str, tuple[int, ...]] = {
     "x86_64": (90, 91, 268, 452, 92, 93, 94, 260, 132, 235, 261, 280, 188, 189, 190, 197, 198, 199, 463, 466, 469),
     "aarch64": (52, 53, 452, 54, 55, 88, 5, 6, 7, 14, 15, 16, 463, 466, 469)}
+# Calls whose first argument is a process: only this one (0 is it too, or its group). kill, tgkill, prlimit64 and sched_set… of
+# affinity, scheduler, parameters and attributes. (A limit set on another program would make its writes fail, or end it.)
+_ON_A_PROCESS: dict[str, tuple[int, ...]] = {"x86_64": (62, 234, 302, 203, 144, 142, 314),
+                                             "aarch64": (129, 131, 261, 122, 119, 118, 274)}
 _CLONE = {"x86_64": 56, "aarch64": 220}
-_KILL = {"x86_64": 62, "aarch64": 129}
-_TGKILL = {"x86_64": 234, "aarch64": 131}
 _CLONE3 = 435
+# Requests to fcntl and ioctl refused: a signal to another process when this one's pipe has data (F_SETOWN, F_SETSIG, F_SETOWN_EX,
+# FIOSETOWN, SIOCSPGRP), a terminal's input (TIOCSTI), a file's flags and attributes (FS_IOC_SETFLAGS, FS_IOC_FSSETXATTR,
+# FS_IOC_ENABLE_VERITY).
+_FCNTL, _IOCTL = {"x86_64": 72, "aarch64": 25}, {"x86_64": 16, "aarch64": 29}
+_FCNTL_REQUESTS = (8, 10, 15)
+_IOCTL_REQUESTS = (0x8901, 0x8902, 0x5412, 0x40086602, 0x40046602, 0x401C5820, 0x40806685)
 
 
 class _Filter(ctypes.Structure):
@@ -223,7 +240,7 @@ def call_filter(machine: str, pid: int, metadata: bool) -> list[tuple[int, int, 
     modes and times may change. New threads are let through, new processes not."""
     load, equal, at_least, has, give = 0x20, 0x15, 0x35, 0x45, 0x06
     allow, refuse, unknown = 0x7FFF0000, 0x00050000 | errno.EPERM, 0x00050000 | errno.ENOSYS
-    number, architecture, first = 0, 4, 16  # (Where ``struct seccomp_data`` has them.)
+    number, architecture, first, second = 0, 4, 16, 24  # (Where ``struct seccomp_data`` has them; an argument's low half.)
     steps = [(load, 0, 0, architecture), (equal, 1, 0, _AUDIT_ARCH[machine]), (give, 0, 0, refuse), (load, 0, 0, number)]
     if machine == "x86_64":  # (The other set of numbers it knows, x32.)
         steps += [(at_least, 0, 1, 0x40000000), (give, 0, 0, refuse)]
@@ -232,8 +249,13 @@ def call_filter(machine: str, pid: int, metadata: bool) -> list[tuple[int, int, 
     # (Its flags are in memory, where a filter can't look; the C library then uses ``clone``.)
     steps += [(equal, 0, 1, _CLONE3), (give, 0, 0, unknown)]
     steps += [(equal, 0, 4, _CLONE[machine]), (load, 0, 0, first), (has, 1, 0, 0x00010000), (give, 0, 0, refuse), (give, 0, 0, allow)]
-    steps += [(equal, 0, 5, _KILL[machine]), (load, 0, 0, first), (equal, 2, 0, 0), (equal, 1, 0, pid), (give, 0, 0, refuse), (give, 0, 0, allow)]
-    steps += [(equal, 0, 4, _TGKILL[machine]), (load, 0, 0, first), (equal, 1, 0, pid), (give, 0, 0, refuse), (give, 0, 0, allow)]
+    for call in _ON_A_PROCESS[machine]:
+        steps += [(equal, 0, 5, call), (load, 0, 0, first), (equal, 2, 0, 0), (equal, 1, 0, pid), (give, 0, 0, refuse), (give, 0, 0, allow)]
+    for call, requests in ((_FCNTL[machine], _FCNTL_REQUESTS), (_IOCTL[machine], _IOCTL_REQUESTS)):
+        steps += [(equal, 0, 2 * len(requests) + 2, call), (load, 0, 0, second)]
+        for request in requests:
+            steps += [(equal, 0, 1, request), (give, 0, 0, refuse)]
+        steps += [(give, 0, 0, allow)]
     return [*steps, (give, 0, 0, allow)]
 
 
@@ -328,6 +350,11 @@ SANDBOXED_ENV = "HELAB_HEADLESS_SANDBOXED"
 # Where data and people's own files are on a Mac; the rest of the system's files stay readable.
 _MAC_PRIVATE = ("/Users", "/Volumes", "/Network", "/private/tmp", "/private/var/folders")
 
+# Fonts, the system's log and names of users.
+_MAC_SERVICES = ("com.apple.fonts", "com.apple.FontObjectsServer", "com.apple.FontServer", "com.apple.logd", "com.apple.system.logger",
+                 "com.apple.diagnosticd", "com.apple.system.notification_center", "com.apple.system.opendirectoryd.libinfo",
+                 "com.apple.bsd.dirhelper")
+
 
 def _quoted(path: str) -> str:
     return '"' + path.replace("\\", "\\\\").replace('"', '\\"') + '"'
@@ -339,14 +366,21 @@ def sandbox_profile(writable: Sequence[str], readable: Sequence[str] | None) -> 
         return " ".join(f"(subpath {_quoted(os.path.realpath(path))})" for path in paths)
     rules = ["(version 1)", "(allow default)", "(deny network*)", "(deny process-fork)", "(deny file-write*)",
              "(deny signal)", "(allow signal (target self))"]
-    # (Asking another program to start one. Not every macOS has a rule of each name.)
-    rules += [f"(if (defined? '{name}) (deny {name}))" for name in ("lsopen", "appleevent-send", "job-creation")]
+    # (Other programs act for one that asks: they start a third, or write its preferences, HeLab's settings with them. So only the
+    # few are reached that a process without a window needs.)
+    rules.append("(deny mach-lookup)")
+    rules.append(f"(allow mach-lookup {' '.join(f'(global-name {_quoted(name)})' for name in _MAC_SERVICES)})")
+    # (Not every macOS has a rule of each name. A second name or a clone of a file would be one in a writable folder.)
+    rules += [f"(if (defined? '{name}) (deny {name}))" for name in (
+        "lsopen", "appleevent-send", "job-creation", "user-preference-write", "user-preference-read", "file-link", "file-clone")]
     if readable is not None:
         rules.append(f"(deny file-read-data {' '.join(f'(subpath {_quoted(path)})' for path in _MAC_PRIVATE)})")
         # (The writable folders too, by the same name: a rule for ``file-read-data`` is asked before one for
         # ``file-read*``, wherever it stands.)
         rules.append(f"(allow file-read-data {under([*readable, *writable])})")
     rules.append(f'(allow file-read* file-write* {under(writable)} (literal "/dev/null") (literal "/dev/dtracehelper"))')
+    # (The folders themselves stay where they are: a link in one's place would have the next process write where it leads.)
+    rules.append(f"(deny file-write-unlink {' '.join(f'(literal {_quoted(os.path.realpath(path))})' for path in writable)})")
     return "\n".join(rules)
 
 
@@ -399,8 +433,10 @@ def is_low(path: str) -> bool:
     get_info.argtypes = [ctypes.c_wchar_p, ctypes.c_int, ctypes.c_uint32, *[ctypes.c_void_p] * 5]
     kernel32.LocalFree.argtypes = [ctypes.c_void_p]
     sacl, descriptor = ctypes.c_void_p(), ctypes.c_void_p()
-    if get_info(path, 1, 0x10, None, None, None, ctypes.byref(sacl), ctypes.byref(descriptor)):
-        return False
+    if code := get_info(path, 1, 0x10, None, None, None, ctypes.byref(sacl), ctypes.byref(descriptor)):
+        if code in (2, 3):  # (Not there.)
+            return False
+        raise BarrierUnavailable(f"the folder's label: {ctypes.FormatError(code).strip()}")
     try:
         if not sacl.value or int.from_bytes(ctypes.string_at(sacl.value + 4, 2), "little") == 0:
             return False

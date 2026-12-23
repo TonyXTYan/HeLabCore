@@ -41,6 +41,7 @@ LOG = logging.getLogger("helab.headless")
 FOLDER = "headless"  # (In HeLab's temp folder: one folder of a session's own in it, ``<pid>-<8 hex>``.)
 FROZEN_ARGUMENT = "--helab-headless"
 MAX_OUTPUT_BYTES = 256 * 2 ** 20
+END_WAIT = 10.0
 ODD_ANSWER = "The script's process gave an answer that is no result."
 MAX_LINE = 16 * 2 ** 20
 MAX_LEFT_BYTES = 4 * 2 ** 30  # (What a script may write in its folder: a full disk would stop an acquisition.)
@@ -175,9 +176,10 @@ class Child:
                 if not isinstance(answer := json.loads(line), dict):
                     break  # (Not the protocol either.)
                 self.answers.put(answer)
-        except (OSError, ValueError):  # (Closed, or not the protocol: the process is ended by who waits.)
+        except (OSError, ValueError, RecursionError, MemoryError):  # (Closed, or not the protocol: who waits ends the process.)
             pass
-        self.answers.put(None)
+        finally:
+            self.answers.put(None)
 
     def alive(self) -> bool:
         """Whether the process runs. One that has ended takes what it started with it."""
@@ -295,7 +297,10 @@ class Child:
         self._end_group()
         if self.process.poll() is None:
             self.process.kill()
-        self.process.wait()
+        try:
+            self.process.wait(END_WAIT)
+        except subprocess.TimeoutExpired:  # (Stuck in the system, on a drive that doesn't answer: it ends when that does.)
+            LOG.warning("headless %s doesn't end yet", self.kind)
         deadline = time.monotonic() + 2.0
         while self.listener.is_alive() and time.monotonic() < deadline:  # (It may wait for room to put a last line.)
             try:
@@ -344,12 +349,14 @@ class Headless:
             settings = self._settings()
             self._open(settings)
             self._count += 1
-            copied, out = os.path.join(self._home, "runs", str(self._count)), os.path.join(self._home, "compute", f"out-{self._count}")
+            copied = os.path.join(self._home, "runs", str(self._count))
+            out = ""
             try:
                 reader = self._reading(settings)
                 reader.request({"load": os.path.abspath(request.path), "out": copied, "settings": settings.to_json(),
                                 "links": request.links}, self.limits.seconds, self.limits.quiet, cancel, progress)
                 compute = self._computing(settings, request.folder)
+                out = os.path.join(compute.temp, f"out-{self._count}")
                 left = max(1.0, self.limits.seconds - (time.monotonic() - started))
                 answer = compute.request({"run": copied, "out": out, "analysis": request.analysis, "action": request.action,
                                           "settings": dict(request.settings), "picture": request.picture,
@@ -357,6 +364,8 @@ class Headless:
                 self.refused = [*reader.refused, *compute.refused]
                 if request.folder:
                     compute.end()  # (First, so nothing a script left running changes the files while they are read.)
+                    if compute.process.poll() is None:
+                        raise HeadlessError("timed_out", "The script's process doesn't end, so its result isn't read.")
                     _believable(answer)
                     answer["analysis"] = {**answer["analysis"], "origin": request.origin}  # (Said here, not by the script.)
                 answer["closed_in_by"] = compute.barrier
@@ -370,7 +379,7 @@ class Headless:
             finally:
                 if request.folder:
                     self._end_compute()
-                for folder in (copied, out):
+                for folder in filter(None, (copied, out)):
                     shutil.rmtree(folder, ignore_errors=True)
                 self._rest()
 
@@ -426,21 +435,26 @@ class Headless:
         if update_in_progress(app_folder()):
             instance.unlock()
             raise HeadlessError("updating", "HeLab is being updated. Try again when it has finished.")
-        self._instance = instance
         base = os.path.join(settings.temps, FOLDER)
-        remove_left(base)
-        for place in _databases(settings):
-            try:
-                if count := barrier.usual_label(place):
-                    LOG.warning("%d entries of a cache folder had the low integrity level and have the usual one again", count)
-            except (OSError, barrier.BarrierUnavailable) as error:
-                instance.unlock()
-                self._instance = None
-                raise HeadlessError("barrier", "HeLab's disk cache is open to closed-in processes on this computer, and that "
-                                               f"can't be put right: {error}") from error
-        self._home = os.path.join(base, f"{os.getpid()}-{secrets.token_hex(4)}")
-        for name in ("runs", "reader", "compute"):
-            os.makedirs(os.path.join(self._home, name), mode=0o700)
+        home = os.path.join(base, f"{os.getpid()}-{secrets.token_hex(4)}")
+        try:
+            remove_left(base)
+            for place in _databases(settings):
+                try:
+                    if count := barrier.usual_label(place):
+                        LOG.warning("%d entries of a cache folder had the low integrity level and have the usual one again", count)
+                except (OSError, barrier.BarrierUnavailable) as error:
+                    raise HeadlessError("barrier", "HeLab's disk cache is open to closed-in processes on this computer, and that "
+                                                   f"can't be put right: {error}") from error
+            for name in ("runs", "reader"):
+                os.makedirs(os.path.join(home, name), mode=0o700)
+        except BaseException as error:  # (Nothing is left half open: the next call starts again.)
+            shutil.rmtree(home, ignore_errors=True)
+            instance.unlock()
+            if isinstance(error, OSError):
+                raise HeadlessError("failed", f"HeLab's temp folder can't be used: {error.strerror or type(error).__name__}.") from error
+            raise
+        self._home, self._instance = home, instance
 
     def _reading(self, settings: RunSettings) -> Child:
         places = _databases(settings)
@@ -458,24 +472,38 @@ class Headless:
         if folder or self._compute is not None and not self._compute.alive():
             self._end_compute()
         if self._compute is None:
-            self._compute = Child("compute", {"folders": [os.path.abspath(folder)] if folder else [], "need_barrier": bool(folder)},
-                                  os.path.join(self._home, "compute"), os.path.join(self._home, "runs"), self.limits,
-                                  settings)
+            # (A new folder each time, which ``mkdir`` makes or fails: a script could have put a link in the last one's place.)
+            temp = os.path.join(self._home, f"compute-{secrets.token_hex(8)}")
+            os.mkdir(temp, 0o700)
+            try:
+                self._compute = Child("compute", {"folders": [os.path.abspath(folder)] if folder else [], "need_barrier": bool(folder)},
+                                      temp, os.path.join(self._home, "runs"), self.limits, settings)
+            except BaseException:
+                _remove(temp)
+                raise
         return self._compute
 
     def _end_compute(self) -> None:
         """The compute process, and all a script may have left in its folder."""
         if self._compute is not None:
             self._compute.end()
+            _remove(self._compute.temp)
             self._compute = None
-        own = os.path.join(self._home, "compute")
-        shutil.rmtree(own, ignore_errors=True)
-        os.makedirs(own, mode=0o700, exist_ok=True)
 
     def _rest(self) -> None:
         self._timer = threading.Timer(self.limits.idle, self.close)
         self._timer.daemon = True
         self._timer.start()
+
+
+def _remove(folder: str) -> None:
+    """Remove ``folder``, or what a script put in its place, never what a link leads to."""
+    shutil.rmtree(folder, ignore_errors=True)  # (Refuses a link.)
+    for remove in (os.unlink, os.rmdir):  # (A link; a junction.)
+        try:
+            remove(folder)
+        except OSError:
+            pass
 
 
 def _databases(settings: RunSettings) -> tuple[str, ...]:
@@ -519,8 +547,9 @@ def _outcome(answer: dict[str, Any], out: str) -> Outcome:
             raise ValueError("not a file")
         return file
     try:
-        if not stat.S_ISDIR(os.lstat(out).st_mode):
-            raise ValueError("not a folder")
+        for folder in (os.path.dirname(out), out):
+            if not stat.S_ISDIR(os.lstat(folder).st_mode):
+                raise ValueError("not a folder")
         with opened(columns) as file:
             with zipfile.ZipFile(file) as archive:
                 small("tables", sum(entry.file_size for entry in archive.infolist()))
