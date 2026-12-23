@@ -454,6 +454,7 @@ def test_the_other_copies_checks_stay_in_their_own_lines(app: App, qtbot: QtBot)
     qtbot.addWidget(dialog)
     shown = "\n".join(label.text() for label in dialog.findChildren(QLabel))
     assert "2 of the 2 needed" in shown and first.target in shown and second.target in shown
+    assert dialog.missing.isHidden() and "have checked copies on separate drives" in shown  # (Both are on one drive here.)
     (app.drive / "second" / "d2.txt").write_bytes(b"rot")
     assert app.copies.mark(first.id) == ""
     qtbot.waitUntil(lambda: not app.copies.jobs, timeout=30_000)

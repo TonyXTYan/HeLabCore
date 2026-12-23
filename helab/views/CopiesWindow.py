@@ -470,12 +470,14 @@ class MarkDialog(QDialog):
                       "them with what was copied. That takes as long as copying did. Only if all is well, it renames the "
                       f"original:\n\n{record.source}\nto “{self.wanted}{suffix}”\n\n{record.files:,} files, "
                       f"{byte_size(record.bytes, 'disk')}. Nothing is deleted: that stays yours to do.\n\n"
-                      f"Checked copies besides the original: {len(found)} of the {needed} needed.\n{places}")
+                      f"Checked copies besides the original: {len(found)} of the {needed} needed.\n{places}\n\n"
+                      "HeLab counts places and can't tell whether they are on one drive. Before you delete the original, have "
+                      "checked copies on separate drives, since copies on one drive are lost together.")
         text.setWordWrap(True)
         text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(text)
         self.missing = QLabel(f"Not yet: {self.short}. Make another with Copy to… or Pack into zip…, best on another "
-                              "drive, since copies on one drive are lost together." if self.short else "")
+                              "drive." if self.short else "")
         self.missing.setWordWrap(True)
         self.missing.setStyleSheet(f"color: {AMBER};")
         self.missing.setVisible(bool(self.short))
