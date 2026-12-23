@@ -203,10 +203,6 @@ How to use it:
   about 4 times its TXY (356 MB peaked at 1,434 MB), so a load allowed at 25 % of the RAM could need about all of it
   (extrapolated). Workaround: a lower **Folder never loads above**, or Don't cache for very large folders. Fix: compress in
   chunks.
-- [ ] **Moving the cache to another disk deletes the old copy before the new one is flushed** (2026-12-22, any OS; by
-  reading and a trace, no power cut tried). A power cut in the seconds after a move could lose the cache, presets
-  included. Workaround: don't switch off or unplug the drive just after a move. Fix: `fsync` the copy before the
-  deletion.
 - [ ] **A share that hangs stops a Clear or a purge by age** (2026-12-22, inferred): `cache_clear` and `cache_purge` list
   the folders one after another, so a server that stops answering ends either at the no-progress timeout, before
   everything it found has been removed. Workaround: disconnect that share and run it again (its runs are then listed as not connected). Fix: skip a

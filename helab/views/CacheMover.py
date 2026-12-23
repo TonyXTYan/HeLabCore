@@ -224,9 +224,14 @@ class CacheMover(QObject):
         elif kind == "move_cleaned":
             left = event.get("left") or []
             if left:
+                kept = str(event.get("kept") or "")
                 self.report("Old cache folder not fully deleted",
                             f"The cache now lives in {self.target}. The old folder {self.source} couldn't be fully "
-                            "deleted; it is safe to delete. HeLab tries again at the next start.", left)
+                            f"deleted. {kept + ' The rest is' if kept else 'It is'} safe to delete. HeLab tries again "
+                            "at the next start.", left)
+            elif event.get("kept"):
+                self.report("Old cache folder kept", f"The cache now lives in {self.target}. {event['kept']}",
+                            [self.source])
         elif kind in ("error", "cancelled") and not (self._cancelled and action == "move"):
             message = str(event.get("message") or "The move helper stopped.")
             if action == "check":

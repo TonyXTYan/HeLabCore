@@ -163,6 +163,12 @@ or new (or already hold a HeLab cache, see below), writable, with enough free sp
 HeLab pauses loading and folder checks while it moves, and keeps the cache's contents. If the
 move is interrupted, HeLab finishes or undoes it at the next start.
 
+A move to another disk copies the cache and reads the copy back before it uses it, so it takes about twice
+as long as the copy alone. Only then does HeLab delete the old folder's files, one by one: those it copied and
+that haven't changed since. Anything else in that folder stays, and HeLab says where. If the move was interrupted, the next
+start reads the copy again first, which can take a while for a large cache; if anything is missing or
+different, HeLab deletes nothing, says so and keeps both folders.
+
 If the cache folder can't be used when HeLab starts (it is on a drive that isn't connected, say), HeLab
 says so and uses the default folder for that session only. Presets, folder constants and saved results
 kept in your own cache folder aren't there meanwhile. Connect the drive and restart HeLab to use it

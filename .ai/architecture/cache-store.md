@@ -170,7 +170,18 @@ folders seed when used (Q50.16).
 - **Cache moves with two stores:** `cache_move` verifies every store folder present (`store_ids_at`, the record's
   `store_ids` beside `store_id`), the live layout (sent by `CacheMover` as `layout`) is the primary
   (`primary`), `checkpoint` writes the primary only, and a v3 beside a v4 is read through `LegacyStore`. Older
-  records recover as before.
+  records recover too.
+- **What a cache move deletes** (`cache_move._delete_old`, `_lost`; the module's docstring): the old folder has its own
+  marker, `.helab-move-from-<id>` (never copied; the copy's is `.helab-move-<id>`), since its path can name another folder
+  or disk by the time a recovery runs, or the new cache itself. `cache-move.files.json` beside the record lists what
+  was copied (size, mtime, SHA-256): each copied file is flushed and read back before `verified`, and a file is deleted
+  only while the original still matches the list, the databases last, never a tree. A recovery first verifies the store again and reads
+  every copied file whose original is still there; a file missing from the new store that its database doesn't name was
+  dropped since. In doubt nothing is deleted: the record is set aside (`cache-move.failed-<time>.json`) and the user
+  told. A record without a list (HeLab up to v0.0.13a1) moves on but deletes nothing. An unchecked copy is deleted only while the old
+  folder has its marker and holds all the copy does. Once the setting named the new folder it stays the cache while its
+  disk is away (it may hold newer saves); an old folder already partly deleted is never the cache again
+  (`tests/test_cache_move_old_folder.py`). The cleanup in the same session trusts the check just made.
 
 ### TXY layers (stage 2)
 
