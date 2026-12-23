@@ -30,6 +30,9 @@ macOS may not open them.
 
 A file that compression wouldn't make smaller is stored as it is.
 
+Names stay as they are. Windows can't use some that macOS and Linux allow, such as a folder called `14:30` or `aux`: HeLab opens a zip with such a
+shot folder on macOS and Linux, and refuses it on Windows.
+
 ## What HeLab checks
 
 - Each file's SHA-256 is worked out as it is read. The finished zip is then read back from the drive, and every file unpacked and compared.
