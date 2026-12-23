@@ -104,6 +104,12 @@ def _say_updating() -> None:
 
 UPDATING_SHOWN_MS = 8000
 
+# The packaged app's second program, ``helab-agent`` (HeLab.spec): ``helab-agent serve`` is ``helab agent serve``.
+if getattr(sys, "frozen", False):
+    from pathlib import Path as _Path
+    if _Path(sys.executable).stem.lower() == "helab-agent":
+        sys.argv.insert(1, "agent")
+
 # The headless converter (``helab convert --watch <folder>``, also ``HeLab convert …`` in the
 # packaged app): before any Qt widgets, caches or Dash.
 if len(sys.argv) > 1 and sys.argv[1] == "convert":

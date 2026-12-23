@@ -560,7 +560,7 @@ Each is useful alone, and each merge is Tony's. Sizes are Inferred.
    real client of each protocol
    generation completes list → check → run → page, and Tony has compared one real run by eye against the
    window.
-4. **In the executable** (build). The extra and the second executable, in all three builds.
+4. **In the executable** (build; built: `helab-agent`, checked by `native/check_agent.py`). The extra and the second executable, in all three builds.
    *Done when* the built app on each system starts the server, answers a client, and refuses the write
    test, on a computer without Python.
 

@@ -9,12 +9,11 @@ no data, cache, setting or script of yours, and is given runs only from the fold
     Numbers, plots, folder names and settings go to the AI service your agent uses, unpublished data included. Allow a
     folder only if your group agrees to that. HeLab itself sends nothing.
 
-It works with HeLab run from its source folder. The downloaded app doesn't have it yet. Clients in a browser or on a
-phone can't use it: it never opens a port.
+Clients in a browser or on a phone can't use it: it never opens a port.
 
 ## Set it up
 
-1. Quit HeLab. In its folder, install what the agent server needs:
+1. The downloaded app has all it needs. For HeLab run from its source folder, quit it and install the extra there:
 
     ```bash
     source venv/bin/activate        # Windows: venv\Scripts\activate
@@ -26,22 +25,25 @@ phone can't use it: it never opens a port.
    The folder needs a [`.helab-root`](data-root.md) at or above it.
 4. In a terminal, try it. This also prints the command for the next step:
 
-    ```bash
-    helab agent check
-    ```
+    | HeLab | Command |
+    |---|---|
+    | macOS app | `/Applications/HeLab.app/Contents/MacOS/helab-agent check` |
+    | Windows app | `& "C:\path\to\HeLab\helab-agent.exe" check` (PowerShell) |
+    | Linux app | `/path/to/HeLab/helab-agent check` |
+    | Source folder | `helab agent check` |
 
-5. Tell your client how to start it. For Claude Code, run the line `check` printed:
+5. Tell your client how to start it: the same program with `serve`. For Claude Code, run the line `check` printed, such as:
 
     ```bash
-    claude mcp add --scope user helab -- /path/to/HeLabCore/venv/bin/helab agent serve
+    claude mcp add --scope user helab -- /Applications/HeLab.app/Contents/MacOS/helab-agent serve
     ```
 
     For Codex, in `~/.codex/config.toml`:
 
     ```toml
     [mcp_servers.helab]
-    command = "/path/to/HeLabCore/venv/bin/helab"
-    args = ["agent", "serve"]
+    command = "/Applications/HeLab.app/Contents/MacOS/helab-agent"
+    args = ["serve"]        # from a source folder: command = ".../venv/bin/helab", args = ["agent", "serve"]
     ```
 
     Claude Desktop takes the same command and arguments in its settings for local servers.
@@ -75,7 +77,7 @@ your network drives and other files: they run HeLab's analyses, and your script 
 | Linux (6.2 or later, x86-64 or ARM64) | yes | yes | yes |
 | Windows (your ticked folders only) | on the computer's own drives; on a network drive only Python's own ways are stopped | **no** | **no**, only Python's own ways are stopped |
 
-Where the system can't do this, scripts don't run and HeLab's own analyses still do. `helab agent check` tells you.
+Where the system can't do this, scripts don't run and HeLab's own analyses still do. `check` tells you.
 
 HeLab takes the places of your folders out of its replies. A script could still find ways to say where it runs, so give an
 agent nothing whose folder name alone is a secret.

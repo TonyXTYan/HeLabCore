@@ -123,6 +123,10 @@ A plugin is an installed distribution with an entry point in the group `helab.pl
 | `pages.py`, `log.py` | `results/*.html` (Plotly from the installed package, no network), `logs/agent-<date>.jsonl` |
 | `example.py` | an analysis to start from; given as text by `read_script("example")`, never imported |
 
+**In the packaged app** a second program, `helab-agent` (HeLab.spec: the same files, with a console, which Windows needs for
+standard streams), is `helab agent`; `registry.BUILT_IN` names the plugin there, since the app holds no package metadata.
+`native/check_agent.py` talks to it as a client, on each system, in ci-build.yml.
+
 All three folders are in `<app folder>/plugins/agent/`.
 
 - **Access** is `agent-access.json` in the app folder (`helab/headless/access.py`): folders with label and data root UUID, ticked

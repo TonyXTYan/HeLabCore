@@ -520,6 +520,10 @@ def _import_roots() -> list[str]:
              *(entry for entry in sys.path if entry and os.path.isabs(entry) and "site-packages" in entry)]
     if bundle := getattr(sys, "_MEIPASS", ""):
         roots.append(str(bundle))
+        # (macOS: the app's data files are in Contents/Resources, linked to from the folder of its libraries.)
+        contents = os.path.dirname(os.path.dirname(os.path.realpath(sys.executable)))
+        if sys.platform == "darwin" and os.path.basename(contents) == "Contents":
+            roots.append(contents)
     if sys.platform == "linux":
         # (Of /proc, this process's own folder and the computer's facts: never another process's.)
         roots += ["/usr", "/lib", "/lib64", "/lib32", "/bin", "/sbin", "/etc", "/nix", "/sys/devices/system", "/sys/fs/cgroup",
