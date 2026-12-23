@@ -161,6 +161,9 @@ def _client(context: Context) -> str:
         return ""
 
 
+CLOSE_WAIT = 15.0
+
+
 def watch(service: Service, ended: threading.Event, every: float = 1.0, leave: Callable[[int], None] = os._exit,
           enabled: Callable[[], bool] = lambda: True) -> None:
     """Each second: stop work that isn't allowed any more, and end the server when the person has turned the plugin off or
@@ -173,7 +176,10 @@ def watch(service: Service, ended: threading.Event, every: float = 1.0, leave: C
             updating = update_in_progress(service.app)
             if updating or off > 1:
                 LOG.info("The agent server ends: %s", "HeLab is being updated" if updating else "it was turned off in Settings")
-                service.close()
+                # (In time: a run can be held up in the system, on a drive that doesn't answer.)
+                closing = threading.Thread(target=service.close, name="agent close", daemon=True)
+                closing.start()
+                closing.join(CLOSE_WAIT)
                 leave(0)
                 return
         except Exception:

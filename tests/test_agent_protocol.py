@@ -162,6 +162,16 @@ def test_the_server_leaves_when_it_is_turned_off(service: Service) -> None:
         thread.join(5)
 
 
+def test_the_server_leaves_though_a_run_is_held_up(service: Service, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("helab_agent.server.CLOSE_WAIT", 0.3)
+    gate, left = threading.Event(), list[int]()
+    monkeypatch.setattr(service, "close", lambda: gate.wait(30))
+    started = time.monotonic()
+    watch(service, threading.Event(), 0.02, left.append, lambda: False)
+    gate.set()
+    assert left == [0] and time.monotonic() - started < 10
+
+
 def test_a_reply_that_cant_be_cleaned_isnt_sent(service: Service, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     def broken(value: Any) -> Any:
         raise HeadlessError("offline", "HeLab works offline")

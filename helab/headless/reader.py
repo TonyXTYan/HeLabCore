@@ -17,6 +17,7 @@ the guard inside Python doesn't. Requests: ``{"id", "load": path, "out": folder,
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sys
@@ -124,8 +125,11 @@ def load_run(path: str, out: str, settings: RunSettings, links: bool, progress: 
     raw = listed.get(file_kinds.RAW.name, set())
     notes = list(folder.notes)
     notes += [f"Disk cache: {event['message']}" for event in events if event["kind"] == "cache_warning"]
+    # (A key of its own for each folder, for a script that tells folders apart by it. The real one holds the names of the folders
+    # above the run, and no result ID uses it.)
+    key = "root://" + hashlib.sha256(folder.key.encode()).hexdigest()[:16] if folder.key else ""
     found = {
-        "name": name or os.path.basename(path) or path, "key": folder.key, "shots": shots, "metadata": record,
+        "name": name or os.path.basename(path) or path, "key": key, "shots": shots, "metadata": record,
         "constants": {"lab": dict(settings.lab_constants), "folder": folder.layer()},
         "inherited": sorted(name for name, (_, place) in folder.constants.items() if place != path),
         "raw_without_txy": sorted(raw - set(shots)), "notes": notes,

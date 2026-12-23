@@ -153,6 +153,8 @@ def test_a_page_holds_text_as_text_and_none_is_ever_deleted(tmp_path: Path, monk
     data = re.search(r'id="figures">(.*?)</script>', text, re.DOTALL)
     assert data is not None and json.loads(data[1])[0]["data"][0]["name"] == evil
     before = {item.name: item.read_bytes() for item in tmp_path.iterdir()}
+    with pytest.raises(ValueError):
+        pages.save_page(tmp_path, {**answer, "result_id": "../../0123"}, [figure])
     with pytest.raises(pages.PagesFull, match="3 pages already"):
         pages.save_page(tmp_path, answer, [figure])
     assert {item.name: item.read_bytes() for item in tmp_path.iterdir()} == before and {"mine.html", *names} <= set(before)
@@ -519,3 +521,42 @@ def test_a_script_that_ends_the_process_says_nothing_of_its_lines(service: Servi
         except HeadlessError as error:
             told = error.message + str(error.details)
         assert "SECRET" not in told and "ended by itself" in told
+
+
+def test_a_place_is_taken_out_in_every_form_a_text_has_it() -> None:
+    place = "C:\\Users\\tony lab"
+    for text in (f"in {place}\\x", f"No such file: {place + chr(92) + 'x'!r}", "file:///C:/Users/tony%20lab/x", "C:/Users/tony lab/x",
+                 "C%3A/Users/tony%20lab/x"):
+        assert "tony" not in service_module.scrub(text, [place]), text
+
+
+def test_looks_at_once_all_get_the_one_answer(service: Service) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    asked: list[int] = []
+
+    def work() -> bool:
+        asked.append(1)
+        time.sleep(0.05)
+        return True
+    with ThreadPoolExecutor(8) as many:
+        for _ in range(10):
+            before = len(asked)
+            assert all(many.map(lambda _: service._soon("x", work, False), range(8))) and len(asked) - before <= 3
+
+    def wrong() -> bool:
+        raise ValueError("no")
+    assert service._soon("x", wrong, False) is False and service._soon("x", work, False) is True
+
+
+def test_a_key_in_a_script_names_no_folder_above_the_run(service: Service, tmp_path: Path) -> None:
+    if not barrier.can_be_whole():
+        pytest.skip("agents' scripts don't run here")
+    root, uuid = drive(tmp_path / "drive")
+    (root / "open").rename(root / "Secret grant")
+    folder = allow_only(root / "Secret grant", uuid)
+    source = SCRIPT.replace("    return", "    import glob, sys\n    for name in glob.glob(sys.argv[-1] + '/*') + [__file__]: print(name)\n"
+                            "    import os\n    base = os.environ['TMPDIR'].split('/compute-')[0]\n"
+                            "    for name in glob.glob(base + '/runs/*/run.json'): print(open(name).read())\n    return")
+    service.save_script("reads", source, "")
+    answer = service.run_analysis(f"{folder}/run a", "agent:reads", "", {}, "numbers").value
+    assert '"shots"' in answer["printed"] and "Secret" not in str(answer)

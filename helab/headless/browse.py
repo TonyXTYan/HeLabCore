@@ -16,6 +16,7 @@ from typing import Any
 from helab.headless.access import clean_name
 from helab.headless.errors import HeadlessError
 
+GONE = "This allowed folder isn't there now, or another drive is in its place. Allow it again in HeLab if it has moved."
 NAME_LENGTH = 120
 PAGE = 50
 DELETABLE = " (deletable)"  # (Put at the end of a folder's name once it has verified copies elsewhere.)
@@ -67,10 +68,13 @@ def resolve(within: Mapping[str, str], name: str) -> str:
     from helab.headless.folder import find_root
     root = find_root(within["path"])
     if root is None or root[1] != within["root"]:
-        raise HeadlessError("not_found", "This allowed folder isn't there now, or another drive is in its place. Allow it "
-                                         "again in HeLab if it has moved.")
+        raise HeadlessError("not_found", GONE)
     path = within["path"]
-    if os.path.islink(path) or _junction(os.lstat(path)):
+    try:
+        info = os.lstat(path)
+    except OSError as error:
+        raise HeadlessError("not_found", GONE) from error
+    if stat.S_ISLNK(info.st_mode) or _junction(info):
         raise HeadlessError("links", "This allowed folder is a link now, which isn't followed.")
     parts = [part for part in name.split("/") if part]
     if len(parts) > DEPTH:

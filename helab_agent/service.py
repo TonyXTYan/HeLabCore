@@ -5,15 +5,16 @@ It decides what an agent may reach (``helab.headless.access``, read again at eve
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import Future
 from dataclasses import dataclass
 import hashlib
 import os
 from pathlib import Path
-import queue
 import re
 import sys
 import tempfile
 import threading
+import time
 from typing import Any, TypeVar
 
 from helab.headless import barrier
@@ -69,7 +70,9 @@ class Service:
         self.scripts = AgentScripts(data / "scripts")
         self.pages = data / "results"
         self.jobs = Jobs(size_of)
-        self._waiting: dict[str, queue.Queue[Any]] = {}
+        self._looks_lock = threading.Lock()
+        self._looks: dict[str, Future[Any]] = {}
+        self._asked: dict[str, float] = {}
 
     def end(self) -> None:
         """Stop the work and take no more; ``close`` waits for it."""
@@ -95,25 +98,33 @@ class Service:
         self.jobs.forget(lambda needs: needs <= allowed, STOPPED)
 
     def _soon(self, name: str, work: Callable[[], T], otherwise: T) -> T:
-        """``work``'s answer, or ``otherwise`` when a drive that doesn't answer holds it up. One try at a time for each ``name``."""
-        waiting = self._waiting.get(name)
-        patience = DRIVE_WAIT if waiting is None else 0.05  # (It has had its time once already.)
-        if waiting is None:
-            answers: queue.Queue[Any] = queue.Queue()
-
-            def look() -> None:
-                try:
-                    answers.put(work())
-                except OSError:
-                    answers.put(otherwise)
-            threading.Thread(target=look, name="agent look", daemon=True).start()
-            waiting = self._waiting[name] = answers
+        """``work``'s answer, or ``otherwise`` when a drive that doesn't answer holds it up. One try at a time for each ``name``,
+        whose answer goes to everyone who waits for it."""
+        with self._looks_lock:
+            found: Future[Any] | None = self._looks.get(name)
+            patience = DRIVE_WAIT
+            if found is not None and found.done():
+                found = None  # (Late: what was so when it was asked for.)
+            elif found is not None:
+                patience = max(0.05, DRIVE_WAIT - (time.monotonic() - self._asked[name]))  # (It may have had its time already.)
+            if found is None:
+                found = self._looks[name] = Future()
+                self._asked[name] = time.monotonic()
+                threading.Thread(target=self._look, args=(name, work, found), name="agent look", daemon=True).start()
         try:
-            found: T = waiting.get(timeout=patience)
-        except queue.Empty:
+            answer: T = found.result(patience)
+        except Exception:  # (Not in time, or it can't be read.)
             return otherwise
-        self._waiting.pop(name, None)
-        return found
+        return answer
+
+    def _look(self, name: str, work: Callable[[], Any], found: Future[Any]) -> None:
+        try:
+            found.set_result(work())
+        except Exception as error:
+            found.set_exception(error)
+        with self._looks_lock:
+            if self._looks.get(name) is found:
+                del self._looks[name], self._asked[name]
 
     def _real(self, path: str) -> str:
         return self._soon(f"real {path}", lambda: os.path.realpath(path), path)
@@ -382,11 +393,18 @@ def without_source(text: str) -> str:
                      or re.fullmatch(r"[\s|]*\+[-+]{3,}( (\d+|\.\.\.) -{3,})?\s*", line))
 
 
+def _forms(place: str) -> list[str]:
+    """``place`` as texts have it: as it is, as Python shows it in quotes (``\\\\`` for ``\\``), and in an address."""
+    from urllib.parse import quote
+    slashes = place.replace("\\", "/")
+    return sorted({place, place.replace("\\", "\\\\"), slashes, quote(slashes), quote(slashes, safe="/:")}, key=len, reverse=True)
+
+
 def scrub(value: Any, places: Sequence[str]) -> Any:
     """``value`` with each of ``places`` in its texts replaced by ``…``."""
     if not places:
         return value
-    pattern = re.compile("|".join(re.escape(place) for place in places), re.IGNORECASE if sys.platform in ("win32", "darwin") else 0)
+    pattern = re.compile("|".join(re.escape(form) for place in places for form in _forms(place)), re.IGNORECASE if sys.platform in ("win32", "darwin") else 0)
 
     def walk(item: Any) -> Any:
         if isinstance(item, str):

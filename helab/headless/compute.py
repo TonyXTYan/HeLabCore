@@ -19,7 +19,6 @@ a new plot's first run.
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import io
 import json
 import math
@@ -209,10 +208,7 @@ def view_from(folder: str) -> tuple[Any, dict[str, Any]]:
     metadata = dict(record["metadata"])
     data = {int(shot): np.load(os.path.join(folder, f"{shot}.npy"), allow_pickle=False) for shot in record["shots"]}
     view = build_view(Dataset(record["name"], str(metadata.get("signature", "")), data, metadata, 0))
-    # (A key of its own for each folder, for a script that tells folders apart by it. The real one holds the names of the
-    # folders above the run, and no result ID uses it.)
-    key = hashlib.sha256(record["key"].encode()).hexdigest()[:16] if record["key"] else ""
-    return replace(view, identity=replace(view.identity, root_key=key and f"root://{key}")), record
+    return replace(view, identity=replace(view.identity, root_key=record["key"])), record
 
 
 @contextlib.contextmanager

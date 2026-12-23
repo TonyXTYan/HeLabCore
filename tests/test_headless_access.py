@@ -178,3 +178,11 @@ def test_an_allowed_folder_that_became_a_junction_isnt_followed(headless: Headle
         with pytest.raises(HeadlessError) as caught:
             headless.runs(allowed(root / "open", uuid))
         assert caught.value.code == "links"
+
+
+def test_an_allowed_folder_that_is_gone_is_said(headless: Headless, tmp_path: Path) -> None:
+    root, uuid = drive(tmp_path / "drive")
+    (root / "open").rename(root / "moved")
+    with pytest.raises(HeadlessError, match="isn't there now") as caught:
+        headless.runs(allowed(root / "open", uuid))
+    assert caught.value.code == "not_found"

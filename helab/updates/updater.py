@@ -1087,11 +1087,23 @@ while todo:
         match = re.match(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)", line)
         if match and "extra ==" not in line.replace("extra==", "extra =="):
             todo.append(match[1])
-# HeLab's own extras this venv has: every requirement of one is here (``pip install "helab[agent]"``).
+# HeLab's own extras this venv has: every requirement of one that this system needs is here (``pip install "helab[agent]"``).
+try:
+    from packaging.markers import Marker
+except ImportError:
+    try:
+        from pip._vendor.packaging.markers import Marker
+    except ImportError:
+        Marker = None
+def needed_here(line, extra):
+    try:
+        return Marker is None or Marker(line.partition(";")[2].strip()).evaluate({"extra": extra})
+    except Exception:
+        return True
 extras = []
 for extra in (helab.metadata.get_all("Provides-Extra") or []) if helab else []:
     wanted = [re.match(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)", line) for line in helab.requires or []
-              if re.search(r"extra\s*==\s*[\"']" + re.escape(extra) + r"[\"']", line)]
+              if re.search(r"extra\s*==\s*[\"']" + re.escape(extra) + r"[\"']", line) and needed_here(line, extra)]
     if wanted and all(match and norm(match[1]) in found for match in wanted):
         extras.append(extra)
 others = []

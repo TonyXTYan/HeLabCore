@@ -70,8 +70,8 @@ needs a local web server); a plot only Plotly can draw gives a note instead.
 
 | System | How | Not covered |
 |---|---|---|
-| Linux 6.2+ (x86-64, ARM64) | Landlock and a seccomp filter (`call_filter`: no new process, socket, `io_uring`, signal to others, or change of a file's mode, dates or attributes), set by the process on itself before any thread or NumPy import | nothing known |
-| macOS | started through `sandbox-exec` with a profile | reads of system files |
+| Linux 6.2+ (x86-64, ARM64) | Landlock and a seccomp filter (`call_filter`: no new process, socket, `io_uring`, shared memory or keys; nothing done to another process, limits and signals through `fcntl` included; no change of a file's mode, dates or attributes), set by the process on itself before any thread or NumPy import | whether a file is there, its size and dates |
+| macOS | started through `sandbox-exec` with a profile (`sandbox_profile`; only the services in `_MAC_SERVICES`: others start programs or write preferences for whoever asks) | reads of system files |
 | Windows | low integrity level and a one-process job | reads and the network; a network drive's server decides about writes |
 
 The reader (HeLab's code alone) has no such level on Windows, only the job: a low process writes to every folder marked low,
@@ -83,7 +83,8 @@ cache folder its usual level back (a trial version had marked it) before the fir
 - Without the system's barrier (an old Linux), a script folder doesn't run (`need_barrier`), bundled analyses do.
 - What a script leaves is data: read after its process has ended, without pickle, up to a size, and never through a
   link, which could stand for a file only the caller may read.
-- A script folder gets a compute process of its own, ended after the run; bundled runs share one.
+- A script folder gets a compute process of its own, ended after the run; bundled runs share one. Each gets a new
+  folder that `mkdir` makes: a script could have put a link in the last one's place.
 - Limits: time, silence while loading, RAM (HeLab's stop for analyses, Settings › Cache), disk (`MAX_LEFT_BYTES`).
 
 While its processes live, a session holds a normal instance lock, so the cache folder isn't moved under it

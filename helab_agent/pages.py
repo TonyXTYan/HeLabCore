@@ -64,6 +64,8 @@ def _plotly(folder: Path) -> str:
 
 def save_page(folder: Path, answer: Mapping[str, Any], figures: Sequence[Mapping[str, Any]], now: datetime | None = None) -> str:
     """Write the page of a finished run's ``figures`` and give its file's name. ``PagesFull`` at ``MOST_PAGES``."""
+    if re.fullmatch("[0-9a-f]{12}", str(answer["result_id"])) is None:
+        raise ValueError("not a result's ID")  # (It names the file.)
     folder.mkdir(parents=True, exist_ok=True)
     if sum(1 for item in folder.iterdir() if PAGE.fullmatch(item.name)) >= MOST_PAGES:
         raise PagesFull(f"the results folder holds {MOST_PAGES} pages already. The person can delete those they don't need: "

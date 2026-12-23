@@ -395,6 +395,19 @@ def test_an_extra_whose_packages_arent_there_isnt_added(lab: Lab) -> None:
     assert installed_with(lab) == ["-r", "requirements.lock", "-e", "checkout[gone-later]"]
 
 
+def test_an_extra_is_kept_though_a_package_of_it_is_for_another_system(lab: Lab) -> None:
+    with_extra(lab, "mcp")
+    metadata = next(lab.venv.rglob("helab-1.0.dist-info")) / "METADATA"
+    with metadata.open("a") as file:
+        file.write("Requires-Dist: elsewhere; sys_platform == \"another\" and extra == \"agent\"\n")
+    import packaging  # (In a real venv: matplotlib needs it, and pip brings its own.)
+    shutil.copytree(Path(packaging.__file__).parent, metadata.parent.parent / "packaging")
+    target = lab.publish("0.0.2", lock="b", files={"setup.py": SETUP})
+    last = lab.run(mode="branch", branch="main", target=target)
+    assert last["outcome"] == "updated", why(last)
+    assert installed_with(lab)[-1] == "checkout[agent]"
+
+
 def test_an_extras_own_lock_rebuilds_only_a_venv_that_has_it(lab: Lab) -> None:
     lab.publish("0.0.2", files={"setup.py": SETUP, "requirements-agent.lock": "mcp==2.4.1\n"})
     lab.git(lab.checkout, "pull", "-q", "--ff-only", "origin", "main")
