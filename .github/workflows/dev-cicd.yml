@@ -17,14 +17,45 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Every job reads only, but the two that name `contents: write`: main-drafts and release.
 permissions:
-  contents: write
-  pull-requests: read  # A branch push checks whether its pull request already tests it.
+  contents: read
 
 jobs:
+  # GitHub lists a draft release only to a token that can write, and get-version needs main's (a finished draft
+  # isn't built again, an unfinished one is). So this job has that token and does nothing else: one API call,
+  # with no checkout and no package, and only in main's own runs. It always runs, since a skipped job would skip
+  # those that need it.
+  main-drafts:
+    name: List main's draft releases
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    outputs:
+      drafts: ${{ steps.list.outputs.drafts }}
+    steps:
+      - name: List the draft releases
+        id: list
+        if: github.ref == 'refs/heads/main'  # (As helab.release: a push to main, or a run by hand there.)
+        shell: bash  # (With pipefail: a failed listing fails the job, never reads as "no drafts".)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # Of the notes only the asset manifest (helab/release_draft.py's MARKER): the next job's log shows this.
+        run: |
+          drafts=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '
+            .[] | select(.draft) | {id, draft, tag_name, name,
+              body: ([(.body // "") | match("<!-- helab-release-manifest:[^\n]*? -->").string] | first // ""),
+              assets: [.assets[] | {id, name, size, state, digest}]}' | jq --compact-output --slurp .)
+          echo "drafts=$drafts" >> "$GITHUB_OUTPUT"
+
   get-version:
     name: Detect branch and version bump
+    needs: main-drafts
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read  # A branch push checks whether its pull request already tests it.
     outputs:
       tag_name: ${{ steps.compare.outputs.tag_name }}
       should_release: ${{ steps.compare.outputs.should_release }}
@@ -71,13 +102,14 @@ jobs:
 
       - name: Install packaging
         if: steps.pr.outputs.covered != 'true'
-        run: pip install packaging
+        run: pip install "$(grep -E '^packaging==' requirements.lock)"
 
       - name: Validate package version and select main-branch release
         if: steps.pr.outputs.covered != 'true'
         id: compare
         env:
           GH_TOKEN: ${{ github.token }}
+          HELAB_DRAFT_RELEASES: ${{ needs.main-drafts.outputs.drafts }}
         run: python -m helab.release
 
   # The user manual and the script-facing API's docstrings (A54.1, A54.2): ruff's D1 on the modules
@@ -213,6 +245,8 @@ jobs:
       needs.required-builds.result == 'success' &&
       needs.get-version.outputs.should_release == 'true'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write  # The tag, the draft release and its files.
     # Serialize tag creation and retain pending releases instead of replacing them.
     concurrency:
       group: helab-release
@@ -236,7 +270,7 @@ jobs:
           python-version: '3.13'
 
       - name: Install packaging
-        run: pip install packaging
+        run: pip install "$(grep -E '^packaging==' requirements.lock)"
 
       - name: Download macOS Build Artifact
         uses: actions/download-artifact@v8

@@ -3,6 +3,7 @@
 import argparse
 import ast
 from dataclasses import dataclass
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -90,6 +91,15 @@ def plan_release(root: Path, version: str, ref: str, release: Draft | None) -> R
     return ReleasePlan(decision, commit, commit if decision.should_release else head, build_ref, branch)
 
 
+def given_drafts(text: str | None) -> list[object]:
+    """The draft releases CI's main-drafts job listed (``HELAB_DRAFT_RELEASES``, a JSON list). None given is an
+    error, never "no drafts": without them a finished draft would be built again."""
+    found: object = json.loads(text) if text else None
+    if not isinstance(found, list):
+        raise ValueError("HELAB_DRAFT_RELEASES has no list of main's draft releases")
+    return list(found)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ref", default=os.environ.get("GITHUB_REF", ""))
@@ -97,8 +107,8 @@ def main() -> None:
     parser.add_argument("--repository", default=os.environ.get("GITHUB_REPOSITORY"))
     args = parser.parse_args()
     root = Path(__file__).resolve().parent.parent
-    release = (GitHubReleases(args.repository).get_release(f"v{__version__}")
-               if args.ref == "refs/heads/main" and args.repository else None)
+    release = (GitHubReleases(args.repository, given_drafts(os.environ.get("HELAB_DRAFT_RELEASES")))
+               .get_release(f"v{__version__}") if args.ref == "refs/heads/main" and args.repository else None)
     plan = plan_release(root, __version__, args.ref, release)
     decision = plan.decision
     values = (f"tag_name={decision.tag}\n"
