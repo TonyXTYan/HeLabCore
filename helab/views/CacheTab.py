@@ -442,10 +442,9 @@ class CacheTab(QWidget):
         self.clear_all_button.clicked.connect(lambda: self.clear(list(KINDS)))
         footer.addWidget(self.clear_all_button)
         layout.addLayout(footer)
-        # Runs moved off their folder: a row of its own, as the one above is wide enough already.
+        # Runs moved off their folder: a row of its own, and short (its tooltip explains), as Windows' fonts are wide.
         moved = self._row()
-        moved.addWidget(QLabel("Moved runs"))
-        moved.addWidget(QLabel("Point their cached data to the new folder"), 1)
+        moved.addWidget(QLabel("Moved runs"), 1)
         self.find_button = QPushButton("Find moved runs…")
         self.find_button.setToolTip("List the runs whose files HeLab can't find where it read them, to point their cached "
                                     "data to the folder you moved them to. It looks in every folder it holds data of, and "
