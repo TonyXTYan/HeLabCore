@@ -1,4 +1,4 @@
-"""Copy to… and Pack into zip… (the dialogs) and Window › Copies (every copy and zip, with what can be done to it).
+"""Copy to…, Move to… and Pack into zip… (the dialogs) and Window › Copies (every copy and zip, with what can be done to it).
 
 ``CopyFolderDialog`` asks where a folder goes: a place (typed, or chosen with Qt's own dialog) and a name there. A
 helper looks at both (``FolderCopies.check``) after each change, so the dialog says what would be copied, why it
@@ -28,18 +28,22 @@ from helab.utils import file_manager
 from helab.utils.accessible import identify, identify_buttons
 from helab.utils.colours import AMBER
 from helab.utils.number_format import byte_size
-from helab.utils.settings_defaults import (COPY_DESTINATION_SETTING, COPY_RECENT_MINUTES_SETTING,
+from helab.utils.settings_defaults import (COPY_DESTINATION_SETTING, COPY_RECENT_MINUTES_SETTING, DELETABLE_SUFFIX_SETTING,
                                            ZIP_COMPRESSION_SETTING, ZIP_PRESET_SETTING, read_setting, setting)
 from helab.utils.settings_store import app_settings
 from helab.utils.time_format import span
 from helab.utils.wheel_guard import guard_wheel
 from helab.views import folder_dialog
-from helab.views.folder_copies import FolderCopies, doing, name_of
+from helab.views.folder_copies import FolderCopies, copies_needed, doing, name_of
 from helab.views.ZipBenchmark import ZipBenchmarkDialog, saved_presets, speed
 
 SHOW = "Show in Explorer" if sys.platform == "win32" else "Show in Finder" if sys.platform == "darwin" else "Show copy"
 INTRO = ("HeLab copies every file, reads each one back from the destination and compares it with the original (SHA-256). "
          "The original is only read. Nothing is ever replaced.")
+MOVE_INTRO = ("HeLab copies the folder, reads every file back and compares it with the original (SHA-256), then moves what it "
+              "cached of the folder to the copy. The original stays until you mark it in Window › Copies and delete it yourself.")
+CACHE_TIP = ("Have the copy use what HeLab cached of the original, once their files are compared; the original is read again if "
+             "you load it")
 PACK_INTRO = ("HeLab packs the folder into one zip file, reads every file back from it and compares it with the original "
               "(SHA-256). The folder is only read, and stays where it is.")
 # The kinds of files a pack can take (``io_ops.packing.KINDS``).
@@ -234,6 +238,20 @@ class CopyFolderDialog(QDialog):
         self.copies.checked.disconnect(self._checked)
 
 
+class MoveFolderDialog(CopyFolderDialog):
+    """Move to…: a copy that HeLab's cached data then follows. The original stays."""
+    TITLE, INTRO, ACTION, NOUN, IDENT = "Move folder", MOVE_INTRO, "Move", "copy", "move_folder"
+
+    def _facts(self, found: dict[str, Any]) -> str:
+        text = super()._facts(found)
+        return text if found.get("root") else (
+            f"{text}\nHeLab caches nothing there, as it isn't in a data root: its cached data stays with the original. To "
+            "change that, right-click a folder above it › Enable disk cache here… first.")
+
+    def _begin(self) -> str:
+        return self.copies.move(self.source, self.target())
+
+
 class PackFolderDialog(CopyFolderDialog):
     """Pack into zip…: where the zip goes, how it is compressed, and which kinds of files it takes."""
     TITLE, INTRO, ACTION, NOUN, IDENT = "Pack into zip", PACK_INTRO, "Pack", "zip", "pack_folder"
@@ -400,6 +418,8 @@ def state_text(copies: FolderCopies, record: Record) -> str:
     job = copies.jobs.get(record.id)
     if job is not None:
         progress, request = job.progress, job.request
+        if job.owner:
+            return f"Copied; {doing(record, job.action).lower()}"
         if request is None or request.lane == "":
             return f"{doing(record, job.action)}: queued"
         text = doing(record, job.action)
@@ -439,13 +459,70 @@ def details_text(copies: FolderCopies, record: Record) -> str:
                      "Check again after a restart to be sure of the disk.")
         if not record.dates_exact:
             lines.append("That drive keeps files' dates more coarsely, so HeLab reads the copy afresh rather than "
-                         "using data cached for the original, and shot times may be up to 2 s off.")
+                         "using data cached for the original, and shot times may be up to 2 s off."
+                         + (" So it doesn't count as a copy before the original is marked." if record.dates_coarse else ""))
         if record.drift:
             lines.append(f"Besides, {record.drift}." if record.error else
                          f"The files' contents are what was copied, but {record.drift}.")
+        if record.cache_note:
+            lines.append(record.cache_note)
+        if record.original:
+            lines.append(f"The original is marked as deletable: {record.original}")
+        if said := copies.said.get(record.id):
+            lines.append(said)
         if record.skipped:
             lines.append(f"{record.skipped:,} system files (.DS_Store, Thumbs.db…) stayed behind.")
     return "\n".join(lines)
+
+
+class MarkDialog(QDialog):
+    """Asks for the folder's name before its original is renamed to say it may be deleted."""
+
+    def __init__(self, copies: FolderCopies, record: Record, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.wanted = name_of(record.source)
+        suffix = str(read_setting(app_settings(), DELETABLE_SUFFIX_SETTING))
+        self.setWindowTitle("Mark the original as deletable?")
+        layout = QVBoxLayout(self)
+        found, needed = copies.copies_of(record), copies_needed()
+        places = "\n".join(f"• {other.target} ({'a zip, ' if other.kind == 'pack' else ''}checked {when(other.verified_at)})"
+                           for other in found)
+        self.short = copies.copies_short(record)
+        text = QLabel(f"HeLab reads {'the copies' if needed > 1 else 'the copy'} again, then every file of the original, and compares "
+                      "them with what was copied. That takes as long as copying did. Only if all is well, it renames the "
+                      f"original:\n\n{record.source}\nto “{self.wanted}{suffix}”\n\n{record.files:,} files, "
+                      f"{byte_size(record.bytes, 'disk')}. Nothing is deleted: that stays yours to do.\n\n"
+                      f"Checked copies besides the original: {len(found)} of the {needed} needed.\n{places}\n\n"
+                      "HeLab counts places and can't tell whether they are on one drive. Before you delete the original, have "
+                      "checked copies on separate drives, since copies on one drive are lost together."
+                      + ("" if record.cache_at or record.kind == "pack" else
+                         "\n\nWhat HeLab cached of the original stays under its old name. To have the copy use it, press "
+                         "Move cached data first."))
+        text.setWordWrap(True)
+        text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        layout.addWidget(text)
+        self.missing = QLabel(f"Not yet: {self.short}. Make another with Copy to… or Pack into zip…, best on another "
+                              "drive." if self.short else "")
+        self.missing.setWordWrap(True)
+        self.missing.setStyleSheet(f"color: {AMBER};")
+        self.missing.setVisible(bool(self.short))
+        layout.addWidget(self.missing)
+        self.typed = identify(QLineEdit(), "mark_original_name", "Folder's name", "Type the folder's name to confirm")
+        form = QFormLayout()
+        form.addRow(f"Type {self.wanted} to confirm", self.typed)
+        layout.addLayout(form)
+        self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        identify_buttons(self.buttons, "mark_original")
+        ok = self.buttons.button(QDialogButtonBox.StandardButton.Ok)
+        assert ok is not None
+        self.ok = ok
+        self.ok.setText("Check, then rename")
+        self.ok.setEnabled(False)
+        self.typed.setEnabled(not self.short)
+        self.typed.textChanged.connect(lambda name: self.ok.setEnabled(name == self.wanted and not self.short))
+        self.buttons.accepted.connect(self.accept)
+        self.buttons.rejected.connect(self.reject)
+        layout.addWidget(self.buttons)
 
 
 class CopiesWindow(QDialog):
@@ -456,6 +533,8 @@ class CopiesWindow(QDialog):
         super().__init__(parent)
         self.copies = copies
         self.ask_discard: Callable[[Record], bool] = self._ask_discard  # (Replaced in tests.)
+        self.ask_mark: Callable[[Record], bool] = self._ask_mark
+        self.ask_forget: Callable[[Record], bool] = self._ask_forget
         self.setWindowTitle("Copies")
         self.setModal(False)
         self.resize(860, 380)
@@ -486,6 +565,9 @@ class CopiesWindow(QDialog):
                                      self._discard)
         self.check_button = button("check", "Check again", "Read the copy's files again and compare them with what was "
                                    "copied", self._recheck)
+        self.mark_button = button("mark", "Mark original…", "Rename the original to say it may be deleted, after "
+                                  "everything is checked again; nothing is deleted", self._mark)
+        self.cache_button = button("cache", "Move cached data", CACHE_TIP, self._follow)
         self.show_button = button("show", SHOW, "Open the copy's folder, or the folder a zip is in", self._show)
         self.forget_button = button("forget", "Remove from list", "Take this line off the list; no folder is touched",
                                     self._forget)
@@ -559,13 +641,39 @@ class CopiesWindow(QDialog):
     def _selected(self) -> None:
         record = self.selected()
         self.details.setText(details_text(self.copies, record) if record is not None else
-                             "No copies yet. Right-click a folder › Copy to… or Pack into zip….")
+                             "No copies yet. Right-click a folder › Copy to…, Move to… or Pack into zip….")
         running = record is not None and record.id in self.copies.jobs
         self.cancel_button.setEnabled(running)
         for action, made in (("run", self.resume_button), ("discard", self.discard_button),
                              ("recheck", self.check_button), ("forget", self.forget_button)):
             made.setEnabled(record is not None and not self.copies.refusal(record.id, action))
+        marked = record is not None and bool(record.original)
+        self.mark_button.setText("Undo mark" if marked else "Mark original…")
+        why = self.copies.refusal(record.id, "unmark" if marked else "mark") if record is not None else "Nothing selected"
+        self.mark_button.setEnabled(not why)
+        self.mark_button.setToolTip(f"Not now: {why}" if why else "Give the original its own name back" if marked else
+                                    "Rename the original to say it may be deleted, after everything is checked again; "
+                                    "nothing is deleted")
+        why = self.copies.refusal(record.id, "cache") if record is not None else "Nothing selected"
+        self.cache_button.setEnabled(not why)
+        self.cache_button.setToolTip(f"Not now: {why}" if why else CACHE_TIP)
         self.show_button.setEnabled(record is not None and record.step == "placed")
+
+    def _follow(self) -> None:
+        if (record := self.selected()) is not None:
+            self._said(self.copies.follow(record.id))
+
+    def _mark(self) -> None:
+        record = self.selected()
+        if record is None:
+            return
+        if record.original:
+            self._said(self.copies.unmark(record.id))
+        elif self.ask_mark(record):
+            self._said(self.copies.mark(record.id))
+
+    def _ask_mark(self, record: Record) -> bool:
+        return MarkDialog(self.copies, record, self).exec() == QDialog.DialogCode.Accepted
 
     def _said(self, why: str) -> None:
         if why:
@@ -584,8 +692,22 @@ class CopiesWindow(QDialog):
             self._said(self.copies.recheck(record.id))
 
     def _forget(self) -> None:
-        if (record := self.selected()) is not None:
+        record = self.selected()
+        if record is not None and (not self.copies.last_to_know(record) or self.ask_forget(record)):
             self._said(self.copies.forget(record.id))
+
+    def _ask_forget(self, record: Record) -> bool:
+        box = QMessageBox(QMessageBox.Icon.Question, "Remove from the list?",
+                          f"The original of {name_of(record.source)} is marked as deletable, and no other line here can undo "
+                          "that.", parent=self)
+        box.setInformativeText(f"No folder is touched. The original stays:\n{record.original}\n\nTo give it its name back later, "
+                               f"rename it yourself to “{name_of(record.source)}”.")
+        remove = box.addButton("Remove from list", QMessageBox.ButtonRole.DestructiveRole)
+        cancel = box.addButton(QMessageBox.StandardButton.Cancel)
+        identify_buttons(box, "copies_forget")
+        box.setDefaultButton(cancel)
+        box.exec()
+        return box.clickedButton() is remove
 
     def _show(self) -> None:
         if (record := self.selected()) is not None and record.step == "placed":
@@ -609,4 +731,4 @@ class CopiesWindow(QDialog):
         return box.clickedButton() is discard
 
 
-__all__ = ["CopiesWindow", "CopyFolderDialog", "PackFolderDialog", "details_text", "found_text", "recent_text", "state_text"]
+__all__ = ["CopiesWindow", "CopyFolderDialog", "MarkDialog", "MoveFolderDialog", "PackFolderDialog", "details_text", "found_text", "recent_text", "state_text"]

@@ -46,14 +46,23 @@ class Record:
     # Whether every file was read back past the OS's file cache (``diskio``), and every date kept exactly.
     from_disk: bool = False
     dates_exact: bool = True
-    # What a later check found different besides the files' contents, which it read whole: dates changed and files added.
+    # What a later check found different besides the files' contents, which it read whole: dates changed and files added
+    # (``shots_added``: raw or TXY files among them).
     drift: str = ""
+    dates_changed: bool = False
+    dates_coarse: bool = False  # Its drive rounded dates by more than ``transfer.DATE_CLOSE_NS``: not the shots' times any more.
+    shots_added: bool = False
     skipped: int = 0  # System files (``manifest.SYSTEM_FILES``) left out.
     # A pack's: its choices (``compression`` as ``methods.Compression`` writes it, ``kinds`` as ``packing.KINDS``),
     # the zip's size, and how many files the kinds left out (then the zip isn't a copy of the whole folder).
     options: dict[str, Any] = field(default_factory=dict)
     packed_bytes: int = 0
     left_out: int = 0
+    # Its cached data, for a copy or a move whose copy has its name: when HeLab pointed it at the copy (0: not done), and
+    # what there is to say about it (why it stayed, which constants no longer apply).
+    cache_at: float = 0.0
+    cache_note: str = ""
+    original: str = ""  # Where the original is since the user marked it deletable ("": still ``source``).
     error: str = ""  # Why it last stopped.
     version: int = VERSION
     extra: dict[str, Any] = field(default_factory=dict)  # Fields a newer HeLab wrote, kept as they are.
@@ -61,6 +70,13 @@ class Record:
     @property
     def unfinished(self) -> bool:
         return self.step in ("started", "copied", "verified")
+
+    @property
+    def counts(self) -> bool:
+        """Whether, when last checked, it was a finished copy of the whole run with the same shots at the same times: only
+        such a copy counts before an original can be marked deletable (``transfer.mark`` checks again)."""
+        return self.step == "placed" and not (self.left_out or self.error or self.dates_changed or self.dates_coarse
+                                                or self.shots_added)
 
 
 def new(kind: Kind, source: str, target: str, options: dict[str, Any] | None = None) -> Record:
@@ -140,7 +156,8 @@ def parse(text: str) -> Record:
             or not (isinstance(record.source, str) and isinstance(record.target, str))
             or not all(type(number) in (int, float) for number in (record.created_at, record.updated_at, record.files,
                                                                    record.bytes, record.verified_at,
-                                                                       record.packed_bytes, record.left_out))
+                                                                       record.packed_bytes, record.left_out,
+                                                                   record.cache_at))
                 or not isinstance(record.options, dict)):
         raise ValueError("not a task record this HeLab can read")
     return record

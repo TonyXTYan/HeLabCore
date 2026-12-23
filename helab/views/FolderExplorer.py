@@ -204,6 +204,7 @@ class FolderExplorer(QWidget):
     # Live turned on or off, or stopped by an error (the toolbar's Live action follows).
     liveChanged = pyqtSignal()
     copyRequested = pyqtSignal(str)  # Right-click › Copy to…: the folder.
+    moveRequested = pyqtSignal(str)  # Right-click › Move to…: the folder.
     packRequested = pyqtSignal(str)  # Right-click › Pack into zip…: the folder.
     folderInfoRequested = pyqtSignal(str)  # Right-click › Folder info… (Q64.1): the folder.
     DWELL_MS = 3000
@@ -2460,6 +2461,12 @@ class FolderExplorer(QWidget):
             copy.setToolTip(f"Not now: {why}" if why else
                             "Copy this folder and its subfolders to another drive or folder, every file read back and "
                             "compared; the original is only read")
+        move = menu.addAction("Move to…", lambda: self.moveRequested.emit(path))
+        if move:
+            move.setEnabled(not why)
+            move.setToolTip(f"Not now: {why}" if why else
+                            "Copy this folder as Copy to… does, then have HeLab's cached data follow the copy; the original "
+                            "stays until you delete it")
         pack = menu.addAction("Pack into zip…", lambda: self.packRequested.emit(path))
         if pack:
             pack.setEnabled(not why)

@@ -14,7 +14,8 @@ from typing import Any
 import numpy as np
 import pytest
 
-from helab.io_ops import repoint as repointing
+from helab.archive import records
+from helab.io_ops import repoint as repointing, transfer
 from helab.io_ops.events import RepointedRun
 from helab.io_ops.repoint import cache_repoint, repoint
 from helab.io_ops.save_held import save_held
@@ -196,6 +197,29 @@ def test_a_run_still_in_its_old_folder_moves_only_if_asked_for(tmp_path: Path) -
     [run] = move(archive, archive.folders["run"], copy, original=True)
     assert run["outcome"] == "moved" and cached(archive, copy) == (2, 2, 1)
     assert cached(archive, archive.folders["run"]) == (0, 0, 0)
+
+
+@pytest.mark.parametrize("changed", [None, "d1.txt", "d_txy_forc2.txt"])
+def test_the_cache_of_a_run_packed_into_a_zip_follows_it_there(tmp_path: Path, changed: str | None) -> None:
+    """Its files are read from the zip to be compared: contents that differ, even with the size and date the same, are no match."""
+    archive = Archive(tmp_path, "run")
+    old, zipped = archive.folders["run"], archive.drive / "run.zip"
+    if changed:  # (Packed from other contents than HeLab cached.)
+        file = old / changed
+        was, content = file.stat(), file.read_bytes()
+        file.write_bytes(content.replace(b"2.1", b"2.7") if "txy" in changed else content[:-3] + b"7" + content[-2:])
+        assert file.read_bytes() != content and file.stat().st_size == was.st_size
+        os.utime(file, ns=(was.st_atime_ns, was.st_mtime_ns))
+    record = records.new("pack", str(old), str(zipped), {"compression": "deflate:1", "kinds": ["raw", "txy", "helab_txy", "other"]})
+    transfer.run(record, str(tmp_path / "app"), lambda event: None)
+    [run] = move(archive, old, zipped, original=True)
+    if changed:
+        assert run["reason"] == "differs" and run["files"] == [{"name": changed, "why": "contents"}]
+        assert cached(archive, old) == (2, 2, 1)
+        return
+    assert (run["outcome"], run["matched"], run["differ"]) == ("moved", 4, 0) and cached(archive, zipped) == (2, 2, 1)
+    loaded = first(run_load(zipped, tmp_path, archive.options), "loaded")
+    assert loaded["load_counts"]["reused_disk"] == 2 and loaded["load_counts"]["read"] == 0
 
 
 def test_what_the_new_folder_already_has_stays(tmp_path: Path) -> None:

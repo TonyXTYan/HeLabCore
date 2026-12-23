@@ -20,9 +20,9 @@ Reference detail for agents. The plan and Tony's decisions: [roadmap](../../road
 | `helab/io_ops/archives.py` | the source calls of `infra` for paths in archives |
 | `helab/io_ops/packing.py` | a record of kind `pack`: `pack`, `verify`, `recheck` |
 | `helab/io_ops/zip_benchmark.py` | the `zip_benchmark` operation: `measure`, `clean` |
-| `helab/io_ops/transfer.py` | the helper's operations: `archive_check` (`check`), `archive_copy` (`run`, `discard`, `recheck`) |
-| `helab/views/folder_copies.py` | `FolderCopies`, one per app (`FolderCache.folder_copies`): records and jobs in memory, the Live block |
-| `helab/views/CopiesWindow.py` | `CopyFolderDialog`, `PackFolderDialog`, `CopiesWindow` |
+| `helab/io_ops/transfer.py` | the helper's operations: `archive_check` (`check`), `archive_copy` (`run`, `discard`, `recheck`, `mark`, `unmark`) |
+| `helab/views/folder_copies.py` | `FolderCopies`, one per app (`FolderCache.folder_copies`): records and jobs in memory, the Live block, `move` and `follow` |
+| `helab/views/CopiesWindow.py` | `CopyFolderDialog`, `MoveFolderDialog`, `PackFolderDialog`, `CopiesWindow` |
 | `helab/views/ZipBenchmark.py` | `ZipBenchmark` (one per app, `FolderCopies.benchmark`), `ZipBenchmarkDialog` |
 
 `helab/archive` is standard library only (but `zstandard`, for Zstandard zips) and touches no source folder but through `DiskFile` (whose caller guards the path).
@@ -69,6 +69,49 @@ the run any more: nothing that relies on a copy may go by the contents alone.
 - **Same names.** `_run` refuses a file whose name is there already, and `_names_lost` runs before the read-back, so a drive that ignores
   capitals or accents is named as the reason, never as a bad drive. `_tidy` and `_drift` compare names as `same_name` does (HFS+).
 - `placed` lists the destination's parent again in tabs showing it. `events.COPY_DONE` and `COPY_STOPPED` notify.
+
+## Moving (`FolderCopies.move`)
+
+A copy (`Record.kind` `move`; `transfer.run` treats it as `copy`) and then, once it is `placed` and its helper ended well, `follow`:
+`FolderCache.repoint(source, target, original=True)` ([cache-store](cache-store.md)). HeLab has one function that re-keys cached data, and this is it: it compares
+the files itself, moves each run in one transaction or not at all, and never touches a source folder.
+
+- The original stays, unrenamed. `transfer.mark` is a separate step the user types a name for.
+- `Record.cache_note` says what became of the cached data, `cache_at` when all of it moved (0: not, so `follow` may be tried again, from
+  **Move cached data**, also for a copy and also once the original is marked). A crash between the copy and `follow` leaves that button.
+- The cache's job isn't in the transfer lane: `Job.owner` names it, and `repointed` then `cacheAdminDone` end it.
+- With the original still there, settings of folders that hold no cached data themselves (a day of runs) stay on the original's; `constants_above` names
+  them in the note, since a run's analysis would otherwise change its constants unsaid.
+- Settings set differently in both folders stay in both (`repointed.settings_left`), and the note says so (`RepointDialogs.left_text`).
+- `transfer_checked.root` (a `.helab-root` in the destination or above it) lets the dialog say beforehand that nothing is cached there.
+- Not for a zip: `run.zip` is a folder with a cache of its own, and nothing re-keys to it yet.
+
+## Marking an original (`transfer.mark`)
+
+Renames `Record.source` to `<name> (deletable)` (`deletable_suffix`), at the user's typed word. Nothing in HeLab deletes a source folder.
+
+- Checked at that moment, never from the record, in this order: the source lists as its manifest says (names, sizes, dates); this copy reads
+  back whole, and `copies_before_deletable` distinct places in all do (records with the same `content_id`, `Record.counts`, and a manifest with
+  the same dates, since `content_id` leaves dates out); every file of the source is read again and hashed (`_original_unread`), with its size,
+  date and change time the same before and after; the source is listed once more; the rename.
+- **One place, two paths** (a share mounted twice): `realpath` can't tell, so `_same_files` compares inode numbers and change times of up to 20
+  files, and after the rename a file of every counted copy is opened (`_opens`): one that went away was the original itself, and the rename is undone.
+- **Coarse dates:** a folder copy more than `DATE_CLOSE_NS` (0.1 s) off in any date (`Record.dates_coarse`: FAT32, HFS+) doesn't count; exFAT's
+  10 ms and NTFS's 0.1 µs do.
+- The source is hashed because a correction in place can keep a file's size and date: then only the source has it.
+- `Record.original` says where the original is now. The mark is the folder's, so `_note_original` writes it in the record of every copy of that
+  source, whatever its step, and `unmark` works from any of them.
+- **The record goes first:** `mark` notes the new name, then renames; `unmark` renames, then clears the notes. So the new name is never on the disk
+  alone, and `unmark` goes by what is there: the marked folder (rename it), only the original name (clear the notes), both or neither (say where).
+  `tests/test_mark_original.py` stops both at every write and at the rename. A source already under the new name with nothing noted (renamed by
+  hand, record removed) is noted by `mark` after the same checks.
+- While a `mark` or `unmark` runs, every action on a copy of a related source or of the same contents is refused (`FolderCopies.refusal`),
+  since its record is written too. The app rereads the records when one ends (`_reread`): a killed helper may not have said what it wrote.
+- A refusal is kept in `FolderCopies.said`, not in the record's `error`: the copy itself is fine.
+- **Default 2** copies besides the original (Tony, 2026-12-21: two verified copies before deletion). Places are counted, not drives; the dialog says
+  so. A copy with changed dates (`Record.dates_changed`) or with raw or TXY files added (`shots_added`) doesn't count; one with other files added
+  (notes, results) does.
+- The other copies are checked in the same job, so the app keeps each `transfer_state` by its record's own id, never by the job's.
 
 ## Packing (`packing.pack`)
 
