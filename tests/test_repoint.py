@@ -2,6 +2,7 @@
 against the files there; anything else changes nothing and says what differs. Temp stores and folders only."""
 from __future__ import annotations
 
+from dataclasses import replace
 import json
 import os
 from pathlib import Path
@@ -19,6 +20,8 @@ from helab.utils.cache_store import PURGE_KINDS, CacheStore
 from test_clears_look_first import clear, convert, question, result, txy_in, waiting_save
 from test_only_copies import Archive, make_marker
 from test_raw_fill import write_raw
+from test_raw_layers_store import entry as raw_entry
+from test_txy_layers_store import part as txy_part, view as txy_view
 from test_txy_loading import first, opened, run_load
 
 pytestmark = pytest.mark.no_auto_data_root
@@ -198,14 +201,78 @@ def test_what_the_new_folder_already_has_stays(tmp_path: Path) -> None:
     run_load(new, tmp_path, archive.options)
     with opened(archive.options, archive.drive) as store:
         kept = {layer: row.segments for layer, row in (store.txy_layers(str(new)).value or {}).items()}
-        store.set_prefs(str(old), False, True, 5.0)
-        store.set_prefs(str(new), True, False, 9.0)
-    [run] = move(archive, old, new)
+        store.set_prefs(str(old), True, False, 9.0)
+        store.set_prefs(str(new), False, True, 5.0)
+        done = repoint(store, str(old), str(new), lambda event: None)
+    [run] = done.runs
     assert run["outcome"] == "moved" and cached(archive, new) == (2, 2, 1) and cached(archive, old) == (0, 0, 0)
+    assert done.settings_left == [[str(new), "folder flags"]]
     with opened(archive.options, archive.drive) as store:
         assert {layer: row.segments for layer, row in (store.txy_layers(str(new)).value or {}).items()} == kept
-        prefs = store.read_prefs([str(new)])[str(new)].value or {}
-        assert prefs["no_cache"] and not prefs["no_auto_load"]  # (The newer choice.)
+        prefs = {path: read.value or {} for path, read in store.read_prefs([str(old), str(new)]).items()}
+        assert prefs[str(new)]["no_auto_load"] and not prefs[str(new)]["no_cache"]
+        assert prefs[str(old)]["no_cache"]  # (Neither choice was removed.)
+
+
+@pytest.mark.parametrize("cleared", [True, False], ids=["cleared there", "others there"])
+def test_no_folder_constants_are_lost(tmp_path: Path, cleared: bool) -> None:
+    archive = Archive(tmp_path, "day/a")
+    day, new = archive.drive / "day", archive.drive / "archived day"
+    shutil.move(day, new)
+    there = {} if cleared else {"trap_axial": 45.0}
+    with opened(archive.options, archive.drive) as store:
+        for path in (day, day / "a" / "data" / "run"):
+            store.set_constants(str(path), {"trap_axial": 40.0}, 5.0)
+        for path in (new, new / "a" / "data" / "run"):
+            store.set_constants(str(path), {"trap_axial": 1.0}, 6.0)
+            store.set_constants(str(path), there, 7.0)
+        done = repoint(store, str(day), str(new), lambda event: None)
+        assert done.runs[0]["outcome"] == "moved"
+        for before, after in ((day, new), (day / "a" / "data" / "run", new / "a" / "data" / "run")):
+            values = [(store.read_constants([str(path)])[str(path)].value or {}).get("values") for path in (before, after)]
+            assert values == ([None, {"trap_axial": 40.0}] if cleared else [{"trap_axial": 40.0}, there])
+        assert len(done.settings_left) == (0 if cleared else 2)
+
+
+def test_a_new_folder_set_to_dont_cache_gets_nothing(tmp_path: Path) -> None:
+    archive = Archive(tmp_path, "run")
+    new = run_moved(archive, "run", "archive")
+    with opened(archive.options, archive.drive) as store:
+        store.set_prefs(str(new), True, False, 5.0)
+    [run] = move(archive, archive.folders["run"], new)
+    assert (run["outcome"], run["reason"]) == ("refused", "no_cache") and cached(archive, new) == (0, 0, 0)
+    assert cached(archive, archive.folders["run"]) == (2, 2, 1)
+
+
+def test_a_layer_whose_view_the_new_folder_doesnt_take_isnt_passed_off_as_this_readers(tmp_path: Path) -> None:
+    """The new folder's view, of HeLab's TXY, has as many shots and stays; the old one's MATLAB layer is an older reader's."""
+    archive = Archive(tmp_path, "run")
+    old, new = archive.folders["run"], archive.drive / "archive"
+    new.mkdir()
+    for name in ("d1.txt", "d2.txt"):
+        shutil.copy2(old / name, new / name)
+    with opened(archive.options, archive.drive) as store:
+        [(source, tag, info)] = store._conn.execute("SELECT source, tag, info FROM txy_views").fetchall()
+        store._conn.execute("UPDATE txy_views SET info = ?", (json.dumps(
+            {name: value for name, value in json.loads(info).items() if name != "txy_reader"}),))
+        stats = {shot: (new / f"d{shot}.txt").stat() for shot in (1, 2)}
+        layer = txy_part(store, "helab:abc", {1: 3, 2: 3}, kind="raw")
+        layer = replace(layer, shots=tuple(replace(shot, size=stats[shot.shot].st_size, mtime_ns=stats[shot.shot].st_mtime_ns)
+                                           for shot in layer.shots))
+        view: Any = {**txy_view({1: 3, 2: 3}, "helab:abc"), "info": json.loads(info)}
+        store.save_txy(str(new), str(source), str(tag), [layer], view, store.start_txy_job(str(new)))
+    for name in ("d_txy_forc1.txt", "d_txy_forc2.txt"):
+        shutil.copy2(old / name, new / name)
+    shutil.rmtree(old)
+    [run] = move(archive, old, new)
+    assert run["outcome"] == "moved"
+
+    def entries() -> str:
+        with opened(archive.options, archive.drive) as store:
+            return str(store._conn.execute("SELECT entries FROM txy_layers WHERE layer = 'matlab'").fetchone()[0])
+    before = entries()
+    run_load(new, tmp_path, archive.options)
+    assert entries() != before  # (Read again, and saved in its place.)
 
 
 def test_a_new_folder_with_a_cache_of_other_files_is_refused(tmp_path: Path) -> None:
@@ -340,6 +407,95 @@ def test_shots_only_the_old_folder_has_join_those_of_the_new_one(tmp_path: Path)
         assert store.sweep().deleted_files >= 0
     loaded = first(run_load(new, tmp_path, archive.options), "loaded")
     assert loaded["load_counts"]["reused_disk"] == 2 and loaded["load_counts"]["read"] == 0
+
+
+@pytest.mark.parametrize("older", ["old folder", "new folder"])
+def test_joined_shots_an_older_reader_made_are_read_again(tmp_path: Path, older: str) -> None:
+    """The shots of a layer both folders have come from two caches: a view says which TXY reader made its data, so when
+    those differ none of it passes for this reader's (a number cut at a NUL byte would stay)."""
+    archive = Archive(tmp_path, "run")
+    old, new = archive.folders["run"], archive.drive / "archive"
+    new.mkdir()
+    for name in ("d1.txt", "d_txy_forc1.txt"):
+        shutil.copy2(old / name, new / name)
+    run_load(new, tmp_path, archive.options)
+    for name in ("d2.txt", "d_txy_forc2.txt"):
+        shutil.copy2(old / name, new / name)
+    with opened(archive.options, archive.drive) as store:
+        key = store._path_key(str(old if older == "old folder" else new))
+        (info,) = store._conn.execute("SELECT info FROM txy_views WHERE path = ?", (key,)).fetchone()
+        store._conn.execute("UPDATE txy_views SET info = ? WHERE path = ?", (json.dumps(
+            {name: value for name, value in json.loads(info).items() if name != "txy_reader"}), key))
+    shutil.rmtree(old)
+    [run] = move(archive, old, new)
+    assert run["outcome"] == "moved"
+    assert first(run_load(new, tmp_path, archive.options), "loaded")["load_counts"]["read"] == 2
+    assert first(run_load(new, tmp_path, archive.options), "loaded")["load_counts"]["read"] == 0
+
+
+def test_a_job_already_running_in_the_new_folder_doesnt_replace_what_moved(tmp_path: Path) -> None:
+    """It may have read an earlier version of the files, before the copy was complete."""
+    archive = Archive(tmp_path, "run")
+    old = archive.folders["run"]
+    new = run_moved(archive, "run", "archive")
+    with opened(archive.options, archive.drive) as store:
+        for _ in range(10):  # (Later jobs by their number than any of the old folder's.)
+            store.start_raw_job(str(new))
+        raw, txy = store.start_raw_job(str(new)), store.start_txy_job(str(new))
+        [run] = repoint(store, str(old), str(new), lambda event: None).runs
+        assert run["outcome"] == "moved"
+
+        def held() -> list[Any]:
+            return [store._conn.execute(f"SELECT {columns} FROM {table}").fetchall() for table, columns in (
+                ("raw_layers", "shot, file, sha256, mtime_ns"), ("txy_layers", "layer, entries"),
+                ("txy_segments", "seq, file, live_shots"), ("txy_views", "source, tag, fingerprint, info"))]
+        before = held()
+        saved = store.save_raw_batch(str(new), [raw_entry(store, 1)], raw)
+        assert saved.refused == (1,) and not saved.saved
+        [(source, tag)] = store._conn.execute("SELECT source, tag FROM txy_views").fetchall()
+        store.save_txy(str(new), str(source), str(tag), [txy_part(store, "matlab", {1: 7})], txy_view({1: 7}), txy)
+        assert held() == before
+        again = store.start_raw_job(str(new))  # (One that starts now reads what is there now.)
+        assert store.save_raw_batch(str(new), [raw_entry(store, 1)], again).saved == (1,)
+
+
+@pytest.mark.parametrize("name", ["d2.txt", "d_txy_forc2.txt"])
+@pytest.mark.parametrize("ahead", [-1.0, 3600.0], ids=["just written", "in the future"])
+def test_a_file_that_may_still_be_being_written_moves_nothing_yet(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, ahead: float) -> None:
+    from helab.io_ops import fingerprints
+    archive = Archive(tmp_path, "run")
+    new = run_moved(archive, "run", "archive")
+    at = time.time() + ahead
+    os.utime(new / name, (at, at))
+    monkeypatch.setattr(fingerprints, "SETTLE_SECONDS", 5.0)
+    reads: list[str] = []
+    read = repointing._Mover._read
+
+    def reading(mover: Any, path: str, *args: Any) -> Any:
+        reads.append(path)
+        return read(mover, path, *args)
+    monkeypatch.setattr(repointing._Mover, "_read", reading)
+    [run] = move(archive, archive.folders["run"], new)
+    assert (run["outcome"], run["reason"]) == ("refused", "unsettled") and name in run["detail"] and not reads
+    assert cached(archive, archive.folders["run"]) == (2, 2, 1)
+    os.utime(new / name, (at - 7200, at - 7200))
+    [run] = move(archive, archive.folders["run"], new)
+    assert run["outcome"] == "moved"
+
+
+def test_files_that_change_while_they_are_compared_move_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    archive = Archive(tmp_path, "run")
+    new = run_moved(archive, "run", "archive")
+    compare = repointing._Mover._compare
+
+    def changing(mover: Any, *args: Any) -> Any:
+        match = compare(mover, *args)
+        write_raw(new, 1, b"5,1\r\n5,2\r\n")
+        return match
+    monkeypatch.setattr(repointing._Mover, "_compare", changing)
+    [run] = move(archive, archive.folders["run"], new)
+    assert run["reason"] == "changed" and cached(archive, archive.folders["run"]) == (2, 2, 1)
 
 
 def test_pulses_and_txy_of_different_contents_are_no_match(tmp_path: Path) -> None:

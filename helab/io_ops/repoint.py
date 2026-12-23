@@ -22,11 +22,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import hashlib
+import math
 import os
+import time
 from typing import Any, Collection, Iterable, Literal, Mapping, NamedTuple, TYPE_CHECKING
 from urllib.parse import unquote
 
-from helab.io_ops import helab_txy, stores
+from helab.io_ops import fingerprints, helab_txy, stores
 from helab.io_ops.events import DifferentFile, RepointedEvent, RepointedRun
 from helab.io_ops.infra import Emit, Heartbeat, Pause, _guard, _isdir, _trace, _traced_error, emit
 from helab.io_ops.looking import Found, Looker, shown_path
@@ -53,6 +55,7 @@ class _Match:
     matlab: dict[int, int] = field(default_factory=dict)
     unmade: set[str] = field(default_factory=set)
     differ: list[DifferentFile] = field(default_factory=list)
+    unsettled: list[str] = field(default_factory=list)  # Its files there that may still be being written: nothing compared.
     matched: int = 0
 
 
@@ -69,6 +72,7 @@ class Repointed(NamedTuple):
     constants and choices moved along."""
     runs: list[RepointedRun]
     settings: list[list[str]] = []
+    settings_left: list[list[str]] = []  # The new folder and what of ``SETTINGS`` it keeps, as the old one's differs.
 
 
 def repoint(store: CacheStore, old: str, new: str, send: Emit = emit, *, only: Collection[str] | None = None,
@@ -107,7 +111,7 @@ def repoint(store: CacheStore, old: str, new: str, send: Emit = emit, *, only: C
         if run["outcome"] == "moved":
             run["constants_above"] = [shown_path(store, key) for key in store.constants_above(run["key"])
                                       if not _below(run["new_key"], key)]
-    return Repointed(runs, mover.settings)
+    return Repointed(runs, mover.settings, mover.settings_left)
 
 
 def cache_repoint(cache_options: dict[str, Any], old: str, new: str, send: Emit = emit, *,
@@ -127,18 +131,23 @@ def cache_repoint(cache_options: dict[str, Any], old: str, new: str, send: Emit 
             store = stores._cache_store(cache_options["directory"], [new])
     except UnresolvedRemotePath as exc:
         # (As ``repoint`` says it: the app knows no data root there.)
-        event: RepointedEvent = {"kind": "repointed", "old": old, "new": new, "next_deadline": None, "settings": [], "runs": [
+        event: RepointedEvent = {"kind": "repointed", "old": old, "new": new, "next_deadline": None, "settings": [], "settings_left": [],
+                                 "runs": [
             _refused(old, old, new, "no_root", NO_ROOT if isinstance(exc, NoDataRoot) else str(exc))]}
         send(event)
         return
     with store:
         done = repoint(store, old, new, send, only=only, original=original, temps=temps)
         event = {"kind": "repointed", "old": old, "new": new, "runs": done.runs, "settings": done.settings,
+                 "settings_left": done.settings_left,
                  "next_deadline": stores._deadline(store),
                  **_store_fields(store), **_usage(store)}
         send(event)
 
 
+NO_CACHE = "The new folder is set to Don't cache"
+SETTINGS = {"folder_prefs": "folder flags", "convert_prefs": "converter choice", "folder_constants": "folder constants",
+            "cache_policy": "cache policy", "txy_source_prefs": "TXY choice"}
 NO_ROOT = "It isn't in a data root, so HeLab caches nothing of it"
 
 
@@ -148,6 +157,7 @@ class _Mover:
         self.looker = Looker(store, send, temps=temps)
         self.beat = Heartbeat(send, "comparing the files")
         self.settings: list[list[str]] = []
+        self.settings_left: list[list[str]] = []
         self._options = {"cache_base": os.path.dirname(os.path.abspath(store.root)), "temps": temps}
 
     def move(self, key: str, path: str) -> RepointedRun:
@@ -164,10 +174,16 @@ class _Mover:
             return _refused(key, shown, path, "no_root", NO_ROOT, held)
         if new_key == key:
             return _refused(key, shown, path, "same", "It is the folder it was read from", held)
+        flags = store.read_prefs([path])[path]
+        if flags.failed:
+            raise ValueError(flags.error)
+        if (flags.value or {}).get("no_cache"):
+            return _refused(key, shown, path, "no_cache", NO_CACHE, held)
         there = store.held(new_key, PURGE_KINDS)
         if store.results_waiting(key) or any(
                 item.kind == "waiting" for one in (held, there) if one is not None for item in one.items):
             return _refused(key, shown, path, "waiting", "Data of it waits for your answer (Make room) first", held)
+        looked_at = time.time()
         found = self.looker.look(new_key)
         if found.state != "there":
             return _refused(key, shown, path, "not_there", found.detail or "There is no such folder", held)
@@ -175,7 +191,11 @@ class _Mover:
             return _refused(key, shown, path, "occupied", "HeLab has cached data of that folder whose files aren't there, "
                             "or changed", held)
         converted = self._converted(key)
-        match = self._compare(held, found, path, converted)
+        match = self._compare(held, found, path, converted, looked_at)
+        if match.unsettled:
+            return _refused(key, shown, path, "unsettled", f"{', '.join(match.unsettled[:3])}"
+                            f"{' and others' if len(match.unsettled) > 3 else ''} there may still be being written (changed just "
+                            "now, or dated in the future). Try again in a moment", held)
         if match.differ:
             return {**_refused(key, shown, path, "differs", "", held), "matched": match.matched,
                     "differ": len(match.differ), "files": match.differ[:MAX_FILES]}
@@ -183,11 +203,20 @@ class _Mover:
             self.looker.look(key)
             if held.split(self.looker.there[key])[1] is None:
                 return _refused(key, shown, path, "original_there", "Its files are still in the old folder too", held)
+        # (Comparing may have taken long: they must still be the files compared.)
+        self.looker.look(new_key)
+        again = self.looker.fresh(new_key)
+        if again.state != "there" or self.looker.stale(new_key) or any(again.raw.get(shot) != found.raw.get(shot) for shot in match.raw) or any(
+                again.matlab.get(shot) != found.matlab.get(shot) for shot in match.matlab):
+            return _refused(key, shown, path, "changed", "Its files there changed while HeLab compared them", held)
         try:
-            store.repoint(key, new_key, token=held.token(), new_token="" if there is None else there.token(),
+            left = store.repoint(key, new_key, token=held.token(), new_token="" if there is None else there.token(),
                           raw=match.raw, matlab=match.matlab, unmade=match.unmade)
         except SaveRejected as exc:
+            if exc.reason == "no_cache":
+                return _refused(key, shown, path, "no_cache", NO_CACHE, held)
             return _refused(key, shown, path, "changed", str(exc), held)
+        self.settings_left += [[path, SETTINGS[table]] for table in left]
         self._move_converted(key, new_key, path, match, converted)
         self.forget(key)
         return {**_refused(key, shown, path, "", "", held), "outcome": "moved", "new_key": new_key,
@@ -206,7 +235,8 @@ class _Mover:
                 continue
             try:
                 if _isdir(path, "repoint: folder"):
-                    self.store.repoint_settings(key, self.store._path_key(path))
+                    left = self.store.repoint_settings(key, self.store._path_key(path))
+                    self.settings_left += [[path, SETTINGS[table]] for table in left]
                     self.settings.append([self.store._source_path(key), path])
             except (OSError, UnresolvedRemotePath):
                 continue
@@ -222,9 +252,16 @@ class _Mover:
 
     # Comparing
 
-    def _compare(self, held: Held, found: Found, path: str, converted: list[_Converted]) -> _Match:
+    def _compare(self, held: Held, found: Found, path: str, converted: list[_Converted], looked_at: float) -> _Match:
         match = _Match()
         raw, matlab = self._sources(held, found, converted, match)
+        # Files still being written are never read, nor taken for what they will be (the settle time, as a load's).
+        after = looked_at - fingerprints.SETTLE_SECONDS if fingerprints.SETTLE_SECONDS > 0 else math.inf
+        match.unsettled = [found.names.get((kind, shot), f"shot {shot}") for kind, shots, files in (
+            ("raw", raw, found.raw), ("matlab", matlab, found.matlab)) for shot in sorted(shots)
+            if shot in files and files[shot][1] / 1e9 > after]
+        if match.unsettled:
+            return match
         sample = _sample([shot for shot, sources in raw.items() if any(source.sha256 for source in sources)])
         for shot, sources in sorted(raw.items()):
             Pause.checkpoint(self.send)

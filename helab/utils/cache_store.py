@@ -493,9 +493,17 @@ TXY_ITEM, TXY_SEEN_ITEM, TXY_ONLY_ITEM = "txy:", "txy-seen:", "txy-only:"
 class Look:
     """What a look at the folders has found so far (``io_ops.looking``), for Make room and ``trim``: of ``folders`` (as
     stored), only the data ``there`` names (``HeldItem.id``: exactly what the look compared with its files) still has its
-    files; the rest of those folders' cached data may be the only copy. Folders not looked at go by their marks."""
+    files; the rest of those folders' cached data may be the only copy. Folders not looked at go by their marks. ``until``
+    (steady and wall clock; None: a plan only, nothing goes by it): after it, nothing it found counts."""
     folders: Collection[str] = ()
     there: Collection[str] = ()
+    until: tuple[float, float] | None = None
+
+    def now(self) -> Look:
+        """It, or once it is too old, the same folders with nothing found."""
+        if self.until is None or time.monotonic() <= self.until[0] and time.time() <= self.until[1]:
+            return self
+        return Look(self.folders)
 
 
 @dataclass(frozen=True)
@@ -574,10 +582,11 @@ class Held:
     def seen_at(self) -> float | None:
         return max((item.seen_at for item in self.items if item.seen_at > 0), default=None)
 
-    def token(self, there: Collection[str] = ()) -> str:
-        """Names exactly this data, and which of it a look found the files of (``there``): a yes to deleting it holds for
-        nothing cached since, nor once more of its files are gone."""
-        names = sorted(f"{item.id}{'' if item.id in there else ' (not found)'}" for item in self.items)
+    def token(self, lost: Mapping[str, str] | None = None) -> str:
+        """Names exactly this data and, by ID, which of its files a look didn't find as they were read (``lost``;
+        ``Looker.token``): a yes to deleting it holds for nothing cached since, nor once more of its files are gone."""
+        lost = lost or {}
+        names = sorted(f"{item.id} {lost.get(item.id, '')}" for item in self.items)
         return hashlib.sha256("\0".join((self.key, *names)).encode()).hexdigest()[:32]
 
     def split(self, there: Collection[str]) -> tuple[Held | None, Held | None]:
@@ -589,6 +598,11 @@ class Held:
 
 # What the user set for one folder, a row each (``path``, ``set_at``).
 SETTINGS_TABLES = ("folder_prefs", "convert_prefs", "folder_constants", "cache_policy", "txy_source_prefs")
+
+
+def _nothing_set(values: Sequence[Any]) -> bool:
+    """Whether a row of ``SETTINGS_TABLES`` (without its path and time) sets nothing: cleared, or as Settings."""
+    return all(value in (None, 0, "", "{}", "null") for value in values)
 
 
 def _origins(info: Mapping[str, Any]) -> set[int]:
@@ -1582,7 +1596,7 @@ class CacheStore:
         return moved
 
     def repoint(self, old: str, new: str, *, token: str, new_token: str, raw: Mapping[int, tuple[int, str]],
-                matlab: Mapping[int, int], unmade: Collection[str] = ()) -> None:
+                matlab: Mapping[int, int], unmade: Collection[str] = ()) -> list[str]:
         """Move all that is cached and set for one folder (``old``, as stored) to another (``new``), whose files the caller
         has compared with what it was read from (``io_ops.repoint``), in one transaction: raw layers, TXY layers with their
         views, a dataset, saved results, and the folder's flags, constants and choices.
@@ -1591,7 +1605,8 @@ class CacheStore:
         folder's cached data changed since, nothing moves (:class:`SaveRejected`). ``raw``: each raw file's (mtime_ns, name)
         there; ``matlab``: each MATLAB TXY file's mtime_ns. ``unmade``: HeLab layers whose TXY files weren't found, which stay
         marked as only copies. What ``new`` already holds stays, and shots only ``old`` has join it, as both were read
-        from the same files; of a setting or a result saved for both, the newer stays. ``old``'s epochs are bumped, so a save of
+        from the same files; of a result saved for both, the newer stays. A setting both have stays as ``new`` has it, and ``old``
+        keeps its own if that differs: returns these (``SETTINGS_TABLES``). Never into a folder set to Don't cache. ``old``'s epochs are bumped, so a save of
         it still running fails; its summary, history and listing stay."""
         now = time.time()
         try:
@@ -1600,22 +1615,26 @@ class CacheStore:
                     held = self.held(key, PURGE_KINDS)
                     if (held.token() if held is not None else "") != expected:
                         raise SaveRejected("newer", "Its cached data changed meanwhile")
+                self._check_cacheable(new)
+                # What moves counts as saved by a job that starts now: one of ``new`` already running, which may have read
+                # an earlier version of its files, can't replace it.
+                (job_seq,) = self._conn.execute(
+                    "SELECT COALESCE(MAX(job_seq), 0) + 1 FROM folder_epochs WHERE path IN (?, ?)", (old, new)).fetchone()
                 if self.layout >= store_v4.LAYOUT:
-                    self._repoint_raw(old, new, raw, now)
-                    self._repoint_txy(old, new, raw, matlab, unmade, now)
-                self._repoint_dataset(old, new, raw, matlab, now)
+                    self._repoint_raw(old, new, raw, int(job_seq), now)
+                    self._repoint_txy(old, new, raw, matlab, unmade, int(job_seq), now)
+                self._repoint_dataset(old, new, raw, matlab, int(job_seq), now)
                 self._rekey_results(old, new, subtree=False)
-                self._repoint_settings(old, new)
-                (job_seq,) = self._conn.execute("SELECT COALESCE(MAX(job_seq), 0) FROM folder_epochs WHERE path IN (?, ?)",
-                                                (old, new)).fetchone()
+                left = self._repoint_settings(old, new)
                 self._conn.execute("INSERT INTO folder_epochs (path, job_seq) VALUES (?, ?) ON CONFLICT (path) "
                                    "DO UPDATE SET job_seq = excluded.job_seq", (new, int(job_seq)))
                 self._bump_epochs(dict.fromkeys((old, _raw_epoch(old), _txy_epoch(old), _results_epoch(old),
                                                  *self._epoch_keys(("datasets",), old))))
+                return left
         except sqlite3.Error as exc:
             raise StoreError(f"Disk cache could not be written: {exc}") from exc
 
-    def _repoint_raw(self, old: str, new: str, raw: Mapping[int, tuple[int, str]], now: float) -> None:
+    def _repoint_raw(self, old: str, new: str, raw: Mapping[int, tuple[int, str]], job_seq: int, now: float) -> None:
         there = {int(shot) for (shot,) in self._conn.execute("SELECT shot FROM raw_layers WHERE path = ?", (new,))}
         for shot, file in self._conn.execute("SELECT shot, file FROM raw_layers WHERE path = ?", (old,)).fetchall():
             if int(shot) in there:
@@ -1623,32 +1642,52 @@ class CacheStore:
                 self._conn.execute("DELETE FROM raw_layers WHERE path = ? AND shot = ?", (old, shot))
                 continue
             mtime_ns, name = raw[int(shot)]
-            self._conn.execute("UPDATE raw_layers SET path = ?, name = ?, mtime_ns = ?, seen_at = ?, gone_at = NULL "
-                               "WHERE path = ? AND shot = ?", (new, name, mtime_ns, now, old, shot))
+            self._conn.execute("UPDATE raw_layers SET path = ?, name = ?, mtime_ns = ?, seen_at = ?, gone_at = NULL, "
+                               "job_seq = ? WHERE path = ? AND shot = ?", (new, name, mtime_ns, now, job_seq, old, shot))
 
     def _repoint_txy(self, old: str, new: str, raw: Mapping[int, tuple[int, str]], matlab: Mapping[int, int],
-                     unmade: Collection[str], now: float) -> None:
+                     unmade: Collection[str], job_seq: int, now: float) -> None:
         there = {str(layer): {entry.shot: entry for entry in map(TxyEntry.from_json, json.loads(entries))}
                  for layer, entries in self._conn.execute("SELECT layer, entries FROM txy_layers WHERE path = ?", (new,))}
-        for layer, entries in self._conn.execute("SELECT layer, entries FROM txy_layers WHERE path = ?",
-                                                 (old,)).fetchall():
+        layers = self._conn.execute("SELECT layer, entries FROM txy_layers WHERE path = ?", (old,)).fetchall()
+        mixed = [str(layer) for layer, _ in layers if str(layer) in there and self._readers_differ(old, new, str(layer))]
+        for layer, entries in layers:
             layer = str(layer)
-            moved = [dataclasses.replace(entry, mtime_ns=raw[entry.shot][0] if entry.kind == "raw" else
+            moved = [dataclasses.replace(entry, job_seq=job_seq, mtime_ns=raw[entry.shot][0] if entry.kind == "raw" else
                                          matlab[entry.shot] if layer == _MATLAB_LAYER else entry.mtime_ns)
                      for entry in map(TxyEntry.from_json, json.loads(entries))]
             if layer in there:
-                self._merge_txy(old, new, layer, moved, there[layer], now)
+                self._merge_txy(old, new, layer, moved, there[layer], job_seq, now)
                 continue
             gone = layer in unmade
             self._conn.execute(
                 "UPDATE txy_layers SET path = ?, entries = ?, seen_at = CASE WHEN ? THEN seen_at ELSE ? END, "
-                "gone_at = CASE WHEN ? THEN COALESCE(gone_at, ?) END WHERE path = ? AND layer = ?",
-                (new, _dumps([entry.to_json() for entry in moved]), gone, now, gone, now, old, layer))
+                "gone_at = CASE WHEN ? THEN COALESCE(gone_at, ?) END, job_seq = ? WHERE path = ? AND layer = ?",
+                (new, _dumps([entry.to_json() for entry in moved]), gone, now, gone, now, job_seq, old, layer))
             self._conn.execute("UPDATE txy_segments SET path = ? WHERE path = ? AND layer = ?", (new, old, layer))
-        self._repoint_views(old, new, raw, matlab)
+        self._repoint_views(old, new, raw, matlab, job_seq)
+        for source, tag, fingerprint, text in self._conn.execute(
+                "SELECT source, tag, fingerprint, info FROM txy_views WHERE path = ?", (new,)).fetchall() if mixed else ():
+            info = json.loads(text)
+            if "txy_reader" in info and any(str(item[4]) in mixed for item in json.loads(fingerprint)):
+                # (Part of its data may be an older reader's: the next load reads it all again.)
+                info.pop("txy_reader")
+                self._conn.execute("UPDATE txy_views SET info = ? WHERE path = ? AND source = ? AND tag = ?",
+                                   (_dumps(info), new, source, tag))
+
+    def _readers_differ(self, old: str, new: str, layer: str) -> bool:
+        """Whether two folders' data of one TXY layer may be of two readers (``infra.TXY_READER``), as their views record it
+        (none names the layer: not known)."""
+        readers: dict[str, set[Any]] = {}
+        for path, fingerprint, info in self._conn.execute(
+                "SELECT path, fingerprint, info FROM txy_views WHERE path IN (?, ?)", (old, new)):
+            if any(str(item[4]) == layer for item in json.loads(fingerprint)):
+                readers.setdefault(str(path), set()).add(json.loads(info).get("txy_reader"))
+        found = set().union(*readers.values())
+        return len(readers) < 2 or len(found) != 1 or None in found
 
     def _merge_txy(self, old: str, new: str, layer: str, moved: Sequence[TxyEntry], there: Mapping[int, TxyEntry],
-                   now: float) -> None:
+                   job_seq: int, now: float) -> None:
         """A layer both folders have: ``new``'s shots stay, and those only ``old`` has join them with their segments."""
         added = [entry for entry in moved if entry.shot not in there]
         segments = {int(seq): (str(file), int(size)) for seq, file, size in self._conn.execute(
@@ -1674,12 +1713,13 @@ class CacheStore:
         rows = sum(entry.rows for entry in entries)
         (size,) = self._conn.execute("SELECT COALESCE(SUM(bytes), 0) FROM txy_segments WHERE path = ? AND layer = ?",
                                      (new, layer)).fetchone()
-        self._conn.execute("UPDATE txy_layers SET entries = ?, tags = ?, shots = ?, rows = ?, ram_bytes = ?, bytes = ? "
-                           "WHERE path = ? AND layer = ?",
+        self._conn.execute("UPDATE txy_layers SET entries = ?, tags = ?, shots = ?, rows = ?, ram_bytes = ?, bytes = ?, "
+                           "job_seq = ? WHERE path = ? AND layer = ?",
                            (_dumps([entry.to_json() for entry in entries]), _dumps(sorted(tags)), len(entries), rows,
-                            rows * TXY_ROW_BYTES, int(size), new, layer))
+                            rows * TXY_ROW_BYTES, int(size), job_seq, new, layer))
 
-    def _repoint_views(self, old: str, new: str, raw: Mapping[int, tuple[int, str]], matlab: Mapping[int, int]) -> None:
+    def _repoint_views(self, old: str, new: str, raw: Mapping[int, tuple[int, str]], matlab: Mapping[int, int],
+                       job_seq: int) -> None:
         """``old``'s views as ``new``'s; of one both have, that of more shots stays."""
         shots = {(str(source), str(tag)): len(json.loads(fingerprint)) for source, tag, fingerprint in self._conn.execute(
             "SELECT source, tag, fingerprint FROM txy_views WHERE path = ?", (new,))}
@@ -1693,6 +1733,14 @@ class CacheStore:
             before = json.loads(fingerprint)
             if (view := (str(source), str(tag))) in shots:
                 if shots[view] >= len(before):
+                    # (Its layers may join ``new``'s: data of another reader is read again, as that view can't vouch for it.)
+                    (stays,) = self._conn.execute("SELECT info FROM txy_views WHERE path = ? AND source = ? AND tag = ?",
+                                                  (new, source, tag)).fetchone()
+                    kept = json.loads(stays)
+                    if "txy_reader" in kept and json.loads(info).get("txy_reader") != kept["txy_reader"]:
+                        kept.pop("txy_reader")
+                        self._conn.execute("UPDATE txy_views SET info = ? WHERE path = ? AND source = ? AND tag = ?",
+                                           (_dumps(kept), new, source, tag))
                     continue
                 self._conn.execute("DELETE FROM txy_views WHERE path = ? AND source = ? AND tag = ?", (new, source, tag))
             items = []
@@ -1703,14 +1751,14 @@ class CacheStore:
                     moved[5] = [item[5][0], at(shot, layer, str(item[5][2]), item[5][1]), item[5][2]]
                 items.append(moved)
             self._conn.execute(
-                "UPDATE txy_views SET path = ?, fingerprint = ?, info = ?, raw_times = ? "
+                "UPDATE txy_views SET path = ?, fingerprint = ?, info = ?, raw_times = ?, job_seq = ? "
                 "WHERE path = ? AND source = ? AND tag = ?",
                 (new, _dumps(items), _dumps(_moved_info(json.loads(info), items, new)),
-                 _dumps(_moved_times(json.loads(times), raw)), old, source, tag))
+                 _dumps(_moved_times(json.loads(times), raw)), job_seq, old, source, tag))
         self._conn.execute("DELETE FROM txy_views WHERE path = ?", (old,))
 
     def _repoint_dataset(self, old: str, new: str, raw: Mapping[int, tuple[int, str]], matlab: Mapping[int, int],
-                         now: float) -> None:
+                         job_seq: int, now: float) -> None:
         row = self._conn.execute(f"SELECT file, fingerprint, info, {self._raw_times} FROM datasets WHERE path = ?",
                                  (old,)).fetchone()
         if row is None:
@@ -1725,8 +1773,8 @@ class CacheStore:
         info = json.loads(row[2])
         origins = _origins(info)
         items = [[shot, size, at if int(shot) in origins else matlab[int(shot)]] for shot, size, at in json.loads(row[1])]
-        self._conn.execute("UPDATE datasets SET path = ?, fingerprint = ?, info = ? WHERE path = ?",
-                           (new, _dumps(items), _dumps(_moved_info(info, items, new)), old))
+        self._conn.execute("UPDATE datasets SET path = ?, fingerprint = ?, info = ?, job_seq = ? WHERE path = ?",
+                           (new, _dumps(items), _dumps(_moved_info(info, items, new)), job_seq, old))
         if self._raw_times == "raw_times":
             self._conn.execute("UPDATE datasets SET raw_times = ? WHERE path = ?",
                                (_dumps(_moved_times(json.loads(row[3]), raw)), new))
@@ -1768,27 +1816,34 @@ class CacheStore:
         except sqlite3.Error as exc:
             raise StoreError(f"Disk cache could not be read: {exc}") from exc
 
-    def repoint_settings(self, old: str, new: str) -> None:
-        """The flags, constants and choices of a folder that holds no cached data itself, for :meth:`repoint`'s caller;
-        what ``new`` has set stays."""
+    def repoint_settings(self, old: str, new: str) -> list[str]:
+        """The flags, constants and choices of a folder that holds no cached data itself, as :meth:`repoint` moves them."""
         try:
             with self.transaction():
-                self._repoint_settings(old, new, keep=True)
+                return self._repoint_settings(old, new)
         except sqlite3.Error as exc:
             raise StoreError(f"Disk cache could not be written: {exc}") from exc
 
-    def _repoint_settings(self, old: str, new: str, *, keep: bool = False) -> None:
+    def _repoint_settings(self, old: str, new: str) -> list[str]:
+        left = []
         for table in SETTINGS_TABLES:
             if not _has_table(self._conn, table):
                 continue
-            stamps = dict(self._conn.execute(f"SELECT path, set_at FROM {table} WHERE path IN (?, ?)", (old, new)))
-            if old not in stamps:
+            columns = ", ".join(str(row[1]) for row in self._conn.execute(f"PRAGMA table_info({table})")
+                                if row[1] not in ("path", "set_at"))
+            rows = {str(path): values for path, *values in self._conn.execute(
+                f"SELECT path, {columns} FROM {table} WHERE path IN (?, ?)", (old, new))}
+            if old not in rows:
                 continue
-            if new in stamps and (keep or float(stamps[new]) >= float(stamps[old])):
+            if new in rows and not _nothing_set(rows[new]) and rows[new] != rows[old] and not _nothing_set(rows[old]):
+                left.append(table)  # (The user's: neither is removed.)
+                continue
+            if new in rows and not _nothing_set(rows[new]):
                 self._conn.execute(f"DELETE FROM {table} WHERE path = ?", (old,))
                 continue
             self._conn.execute(f"DELETE FROM {table} WHERE path = ?", (new,))
             self._conn.execute(f"UPDATE {table} SET path = ? WHERE path = ?", (new, old))
+        return left
 
     @contextlib.contextmanager
     def waiting(self, seconds: float) -> Generator[None, None, None]:
@@ -4168,7 +4223,7 @@ class CacheStore:
         of a folder it didn't look in goes."""
         removed: list[Removal] = []
         only_looked = look is not None and not only_copies
-        look = look or Look()
+        look = (look or Look()).now()
         unfound = "(gone_at IS NOT NULL OR (path IN (SELECT value FROM json_each(?)) " \
                   "AND 'raw:' || file NOT IN (SELECT value FROM json_each(?))))"
         unfound_args = (_dumps(sorted(look.folders)), _dumps([name for name in look.there if name.startswith("raw:")]))
@@ -4535,19 +4590,37 @@ class CacheStore:
             raise StoreError(f"Disk cache could not be read: {exc}") from exc
         return Held(key, tuple(items)) if items else None
 
-    def remove_held(self, items: Iterable[tuple[Held, bool]], unused_since: float | None = None) -> Removal:
+    def _still_chosen(self, key: str, chosen_at: float | None) -> bool:
+        """Whether a folder's Don't cache is still the choice made at ``chosen_at`` (None: not asked for by one)."""
+        return chosen_at is None or self._conn.execute(
+            "SELECT 1 FROM folder_prefs WHERE path = ? AND no_cache = 1 AND set_at = ?", (key, chosen_at)).fetchone() is not None
+
+    def still_chosen(self, keys: Iterable[str], chosen_at: float | None) -> bool:
+        """Whether the Don't cache that asked to remove these folders' cached data (as stored) still stands."""
+        try:
+            with self.transaction(write=False):
+                return all(self._still_chosen(key, chosen_at) for key in keys)
+        except sqlite3.Error as exc:
+            raise StoreError(f"Disk cache could not be read: {exc}") from exc
+
+    def remove_held(self, items: Iterable[tuple[Held, bool]], unused_since: float | None = None,
+                    chosen_at: float | None = None, fresh: Callable[[str], bool] = lambda key: True) -> Removal:
         """A Clear's or a purge's one removal of cached data, in one transaction: exactly the items of each folder named,
         those still in the store as they were read (``HeldItem.id``). With each, whether the user chose it by name; one
         not chosen, whose files a look found, stays if a listing marked it an only copy since, or it was used since
-        ``unused_since``. Each folder's epochs are bumped, so a save already running can't bring it back."""
+        ``unused_since``. ``chosen_at``: nothing of a folder whose Don't cache isn't that choice any more; ``fresh``: asked once the
+        store is this one's, whether the look at a folder still holds (else it stays). Each folder's epochs are bumped, so a save already running can't bring it back."""
         now = time.time()
-        chosen = [(held.key, item, named) for held, named in items for item in held.items]
+        asked = list(items)
         used = "" if unused_since is None else f" AND last_used < {float(unused_since)!r}"
 
         def of(kind: str, named: bool) -> list[tuple[str, HeldItem]]:
             return [(key, item) for key, item, ticked in chosen if item.kind == kind and ticked == named]
         try:
             with self.transaction():
+                chosen = [(held.key, item, named) for held, named in asked
+                          if fresh(held.key) and self._still_chosen(held.key, chosen_at)
+                          for item in held.items]
                 waiting = {str(pending_id): str(path) for pending_id, path in self._conn.execute(
                     "SELECT pending_id, path FROM pending_saves WHERE pending_id IN (SELECT value FROM json_each(?))",
                     (_dumps([item.name for _, item, _ in chosen if item.kind == "waiting"]),))}
@@ -4589,20 +4662,22 @@ class CacheStore:
             raw_bytes=raw_bytes, txy_seen=tuple((self._source_path(key), layer) for key, layer in pairs),
             txy_bytes=txy_bytes)
 
-    def end_clear(self, kinds: Iterable[str], scope: Scope) -> Removal:
+    def end_clear(self, kinds: Iterable[str], scope: Scope, chosen_at: float | None = None) -> Removal:
         """The end of a Clear (the user asked) of ``scope``'s cached data of ``kinds`` (datasets, ``raw``, ``txy``), after
         ``remove_held`` took what goes; the data still here stays, as it may be the only copy. In one transaction: folder
         records of ``kinds`` (summaries, histories, subtrees, listings) go, but not those of a folder that keeps data, and
         a save already running can't bring anything back: the whole store's generations, the root's epoch or each named
         folder's epochs are bumped (a waiting save that stays is still good). ``roots``, folder flags, constants, presets
         and saved results stay. ``paths`` None: nothing of any folder is left."""
-        asked = set(kinds)
+        asked = set(kinds)  # (``chosen_at``: as ``remove_held``'s.)
         if unknown := asked - set(KINDS) - set(PURGE_KINDS):
             raise ValueError(f"Unknown cache kinds: {sorted(unknown)}")
         tables = self._data_tables(asked)
         where, args = scope.where()
         try:
             with self.transaction():
+                if not all(self._still_chosen(key, chosen_at) for key in scope.keys or ()):
+                    return Removal((), ())
                 if scope.everything:
                     # (Each kind's generation; record kinds' too, which also stops a folder's first save in flight.)
                     self._conn.executemany("UPDATE meta SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT) "

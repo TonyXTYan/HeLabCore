@@ -250,28 +250,35 @@ raw file is listed; the two priority modes share one view; whole rows in Make ro
       save since is another item, not vouched for. **Never go by `seen_at` here:** every load's listing sets it for files
       that are merely present (`txy_cache.mark_seen`). The look also marks layers seen or gone, as a listing does. A folder
       that is gone while its data root is there is `gone`; one whose root isn't, whose root's marker has another UUID, or
-      that can't be read is `away`, and marks and vouches for nothing. A look is good for `FRESH` (20 s).
+      that can't be read is `away`, and marks and vouches for nothing. A look is good for `FRESH` (20 s) from
+      its beginning, as a pause can come in the middle of a listing (the heartbeats check for one). `Looker.fresh` looks again,
+      or, up to `CONFIRMS` (10 min) after the look, makes do with one stat: a folder whose own modification time is as it was
+      has had nothing added, removed or renamed (a listing of thousands of files on a share takes longer than `FRESH`).
+      Whatever is still `stale` stays.
     - **The question:** any run not wholly vouched for, and nothing is removed: `clear_question` lists the runs
       (`events.UnfoundRun`: why, counts, shots, bytes, last seen, `key`, `token`) and what goes regardless.
       `FolderCache.clearAsked` → `ClearQuestions` (`helab/views/LastCopiesDialog.py`) → `answer_clear(owner, tokens or None)`;
       for who asked for the Clear it is one job, `cacheAdminDone` coming once, `CLEAR_DECLINED` on a no (or with nobody to
       ask). The second pass gets `delete` (tokens ticked) and `keep` (keys listed, not ticked: left alone even if their files
-      are back). A `token` is a hash of the run's items and which of them were found, so a tick holds for nothing cached since,
+      are back). A `token` (`Looker.token`) is a hash of the run's items and, for each, which of its
+      files weren't found or had changed, so a tick holds for nothing cached since,
       nor once more of its files are gone. What went missing meanwhile stays, counted in `kept_gone`/`kept_away`
       (`FolderCache.clear_kept`).
-    - **The removal** is in batches (`clearing.Batches`), each looked at again if its look is old (a pause can last hours),
-      then one `CacheStore.remove_held` transaction that takes exactly the items named, bumping each folder's epochs. A run
+    - **The removal** is in batches (`clearing.Batches`), each looked at again if its look is old (a pause can last hours);
+      a tick counts only by the token of that last look. Then one `CacheStore.remove_held` transaction (`fresh`: the looks
+      still hold once it has the store's lock) takes exactly the items named, bumping each folder's epochs. A run
       goes whole or stays whole; a purge takes what was found of a run. `end_clear(kinds, scope)` ends a Clear (`Scope`:
       everything, a root, named folders, or those following Settings' policy): the epochs and generations each Clear bumped
       before, so a save already running can't bring anything back (waiting saves it kept are re-fenced), and the records of
       folders that keep no data.
     - **Make room and a lowered budget** look in the folders of their plan and plan again until it names none not looked at
-      (`Look` in `_free_space`: what wasn't vouched for is group 5); `room["runs"]` names them, and a plan whose runs the user
+      (`Look` in `_free_space`: what wasn't vouched for, or was too long ago (`until`), is group 5); `room["runs"]` names them, and a plan whose runs the user
       wasn't shown (`shown`: their tokens), or that changed, removes nothing and is asked again. `trim` without a plan takes
       nothing from a folder not looked at.
     - **Converted TXY** (`clear_converted_txy`): each of HeLab's folders goes whole once every shot's raw file is there as
       its record says, else (a shot without a record too) it is a run of the question. **store-v3** (`clear_legacy`): all or nothing, asked with its runs.
-    - **Don't cache** with "remove cached data" saves the flag, then runs `clear_folder`.
+    - **Don't cache** with "remove cached data" saves the flag, then runs `clear_folder` with `chosen_at` (that choice's
+      `set_at`): nothing goes once the folder's saved flags are another choice, checked in each removal's transaction.
   **The purge by age** is per kind (A47.4, `5cbf1d4`, landed `1d91897`; Q47.1, Q50.12, Q50.13; the
   purge note (`sessions/2026-10-31-claude-caching-v2/design-purge.md`)): over
   `PURGE_KINDS` (`datasets`, `txy`: TXY layers with their segments, `raw`: raw layers), `held(key, kinds, cutoff)` names what
@@ -303,10 +310,14 @@ raw file is listed; the two priority modes share one view; whole rows in Make ro
     - **The move:** `CacheStore.repoint`, one transaction, only while both folders' cached data is what was compared
       (`Held.token`). Raw layers, TXY layers with their views, the dataset, results and `SETTINGS_TABLES` change `path`; times
       are set to the new files' (layer entries, fingerprints, `raw_times`, signatures). What `new` has stays, and shots only `old` has join its layers (`_merge_txy`, their segments
-      renumbered); for settings and results the newer one. `old`'s epochs are bumped, `new`'s `job_seq` is raised to `old`'s. Its records (summary, history,
+      renumbered); of results the newer one. A setting set in both stays in
+      `new`, and `old`'s row is left if it differs (`settings_left`): the user's settings are never removed. `old`'s epochs are bumped, what moves gets a new `job_seq`,
+      so a job of `new` already running can't replace it. A layer joined from two TXY readers' data loses its views'
+      `txy_reader`, so the next load reads it again. Its records (summary, history,
       listing) stay behind. Then HeLab's folder of converted TXY is renamed with its index rows (`TxyIndex.move_folder`).
     - **Refused:** `differs`, `not_there`, `no_root`, `same`, `waiting` (a save or result waits for an answer), `occupied` (`new` has cached
-      data of other files), `original_there`, `changed` (a save meanwhile), `failed` (its cached data can't be
+      data of other files), `original_there`, `no_cache` (`new` is set to Don't cache), `unsettled` (a file there is within the
+      settle time or dated in the future: nothing is read), `changed` (a save, or its files there, meanwhile), `failed` (its cached data can't be
       read; the other runs go on), `nothing`.
     - **UI:** `helab/views/RepointDialogs.py` (`Repointing`), from `LastCopiesDialog`'s button, a folder's right-click menu and
       Settings › Cache › Find moved runs… (`cache_clear` action `look`: the question with nothing to clear). Runs moved while a
