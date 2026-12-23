@@ -371,9 +371,9 @@ def test_names_that_differ_in_capitals_are_never_taken_for_a_bad_drive(job: Job,
 
     def ignores_capitals(path: Any) -> bool:
         folder, name = os.path.split(str(path))
-        return there(path) or folder == str(job.staging) and folder and any(
+        return there(path) or folder == str(job.staging) and any(
             name.lower() == other.lower() for other in os.listdir(folder))
-    monkeypatch.setattr(transfer.os.path, "lexists", ignores_capitals)
+    monkeypatch.setattr(os.path, "lexists", ignores_capitals)
     for _ in range(2):  # (Resume says it again, not something else.)
         with pytest.raises(TransferError, match="can't hold run.txt beside another name"):
             job.run()
@@ -395,7 +395,7 @@ def test_a_drive_that_spells_accents_its_own_way_keeps_what_is_copied(job: Job, 
             yield folder, folders, [unicodedata.normalize("NFD", name) for name in names]
     removed: list[str] = []
     monkeypatch.setattr(os, "walk", apart)
-    monkeypatch.setattr(transfer.os, "remove", lambda path: removed.append(str(path)))
+    monkeypatch.setattr(os, "remove", lambda path: removed.append(str(path)))
     job.run(lambda point: monkeypatch.undo() if point == "copied" else None)
     assert not removed
     job.check_copied()
