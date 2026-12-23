@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 from fractions import Fraction
+import os
 import re
 import time
 from typing import Any, Callable, Mapping
@@ -29,13 +30,16 @@ from helab.utils.constants import (
     read_ram_limits, total_ram,
 )
 from helab.utils import file_manager, folder_cache, gui_delivery
-from helab.utils.folder_cache import FolderCache
+from helab.utils.folder_cache import CLEAR_DECLINED, FolderCache, looks_first
+from helab.utils.folder_info import LOOKS_FIRST
 from helab.utils.number_format import byte_size, byte_unit
 from helab.utils.order_clock import wall_stamp
 from helab.utils.ram_limits import BOUND, CEILING_PERCENT, REARM_GAP, RamLimits
 from helab.utils.settings_defaults import CACHE_POLICY_SETTING, RAM_LIMIT_SETTINGS, RESULT_REUSE_SETTING, read_setting
 from helab.utils.time_format import relative_age
+from helab.views.CacheDialogs import room_runs, room_text
 from helab.views.ElidedLabel import ElidedLabel
+from helab.views.LastCopiesDialog import run_text, runs_text
 from helab.views.gaps import COLUMN_GAP, ROW_SPACING
 
 DAY = 86400.0
@@ -58,7 +62,7 @@ def remove_raw_following_text(following: Mapping[str, Any]) -> str:
             f"their raw pulses ({plural(folders, 'folder')}, {byte_size(int(following.get('bytes') or 0), 'disk')})? "
             "Your d files aren't touched. Folders with their own cache policy keep theirs."
             + (f"\n\nRaw pulses of {plural(only, 'shot')} are the only copy: their raw files are gone from their "
-               "folders, so they can't be read again." if only else ""))
+               f"folders, so they can't be read again." if only else "") + f"\n\n{LOOKS_FIRST}")
 
 
 # What Settings says when it couldn't offer that (S4-3: busy, or the cache not checked yet).
@@ -90,13 +94,14 @@ PURGE_TEXT = {
     "txy": "Loaded data stays open; the next load of each folder caches its TXY again. TXY files are never touched.",
     "raw": "Your d files aren't touched: their pulses are cached again from them after the next load of each folder.",
 }
+BUDGET_OFFLINE = ("Work Offline is on, so HeLab can't look for the files of what a lower budget removes: nothing saved. "
+                  "Turn it off and save again.")
 ONLY_COPIES_STAY = ("Only copies stay: HeLab first looks for each folder's files, and keeps the data whose files are "
                     "gone or whose drive isn't connected.")
-PURGE_OFFLINE = "Work Offline is on, so HeLab can't look for the files: nothing was removed"
 
 
 def kept_text(gone: int, away: int) -> str:
-    """What a purge of TXY data or raw pulses left because its files aren't there, or couldn't be looked for."""
+    """What a Clear or a purge by age left because its files aren't there, or couldn't be looked for."""
     parts = [f"{plural(gone, 'folder')} whose files are gone (only copies)"] if gone else []
     parts += [f"{plural(away, 'folder')} HeLab couldn't check (drive not connected, or files changed)"] if away else []
     return f"Kept: {' and '.join(parts)}" if parts else ""
@@ -156,7 +161,7 @@ def everything_text(inventory: Mapping[str, Any], cutoff: float, days: int, incl
     return (f"Removes everything not used, checked or shown in the last {plural(days, 'day')} "
             f"({byte_size(parts.bytes, 'disk')}):\n" + "\n".join(lines) + "\n\n"
             f"Loaded data and plots shown now stay open. {stays} Raw files and TXY files are never touched."
-            + (f" {ONLY_COPIES_STAY}" if parts.txy is not None else "") + " Presets are kept.")
+            f" {ONLY_COPIES_STAY} Presets are kept.")
 
 
 KIND_ROWS = {"datasets": ("Cached data", "Clear…"), "summaries": ("Folder summaries", "Clear…"),
@@ -280,7 +285,7 @@ class CacheTab(QWidget):
         self._planning: int | None = None
         self._trim_plan: dict[str, Any] | None = None
         self.message = ""
-        self.confirm: Callable[[str, str, str], bool] = self._confirm
+        self.confirm: Callable[..., bool] = self._confirm
 
         # The rows scroll when the Settings window is shorter than they are, so a short window never squeezes
         # them (buttons and the policy box cut off, Tony 2026-11-04).
@@ -419,6 +424,19 @@ class CacheTab(QWidget):
         self.legacy_clear_button.clicked.connect(self.clear_legacy)
         legacy.addWidget(self.legacy_clear_button)
         layout.addLayout(legacy)
+        kept = self._row()
+        self.kept_name = QLabel("Kept without records")
+        kept.addWidget(self.kept_name)
+        self.kept_label = QLabel("")
+        self.kept_label.setToolTip("Disk caches whose records were missing or damaged, and cached files whose record was "
+                                   "lost. HeLab can't tell which run they belong to, so it doesn't use them and never removes "
+                                   "them: they may hold the only copy of an archived run's raw pulses. They don't count "
+                                   "toward the budget.")
+        kept.addWidget(self.kept_label, 1)
+        self.kept_button = QPushButton("Show…")
+        self.kept_button.clicked.connect(self.show_kept)
+        kept.addWidget(self.kept_button)
+        layout.addLayout(kept)
         self.result_reuse = QCheckBox("Reuse saved analysis results")
         self.result_reuse.setChecked(read_result_reuse(settings))
         self.result_reuse.setToolTip(
@@ -438,6 +456,16 @@ class CacheTab(QWidget):
         self.clear_all_button.clicked.connect(lambda: self.clear(list(KINDS)))
         footer.addWidget(self.clear_all_button)
         layout.addLayout(footer)
+        # Runs moved off their folder: a row of its own, and short (its tooltip explains), as Windows' fonts are wide.
+        moved = self._row()
+        moved.addWidget(QLabel("Moved runs"), 1)
+        self.find_button = QPushButton("Find moved runs…")
+        self.find_button.setToolTip("List the runs whose files HeLab can't find where it read them, to point their cached "
+                                    "data to the folder you moved them to. It looks in every folder it holds data of, and "
+                                    "removes nothing.")
+        self.find_button.clicked.connect(self.find_moved)
+        moved.addWidget(self.find_button)
+        layout.addLayout(moved)
 
         # The user's choices (S10): not part of Clear all, never removed to make room.
         prefs = self._row()
@@ -647,8 +675,10 @@ class CacheTab(QWidget):
         identify(self.raw_button, "cache_clear_raw", "Clear raw pulses…")
         identify(self.txy_button, "cache_clear_txy", "Clear TXY data…")
         identify(self.policy_combo, "cache_policy", "Cache policy")
+        identify(self.find_button, "cache_find_moved", "Find moved runs…")
         identify(self.legacy_choice_button, "cache_legacy_choice", "Keep using or ignore the older cache")
         identify(self.legacy_clear_button, "cache_clear_legacy", "Clear the older cache…")
+        identify(self.kept_button, "cache_show_kept", "Show what is kept without records in the file manager")
         identify(self.result_reuse, "result_reuse")
         identify(self.refresh_button, "cache_refresh", "Refresh cache sizes")
         identify(self.clear_all_button, "cache_clear_all")
@@ -690,10 +720,14 @@ class CacheTab(QWidget):
             self.cache.cacheAdminDone.disconnect(self._on_done)
             self.cache = None
 
-    def _confirm(self, title: str, text: str, verb: str) -> bool:
+    def _confirm(self, title: str, text: str, verb: str, details: str = "") -> bool:
         box = QMessageBox(QMessageBox.Icon.Warning, title, text, parent=self)
         accept = box.addButton(verb, QMessageBox.ButtonRole.AcceptRole)
-        box.addButton(QMessageBox.StandardButton.Cancel)
+        cancel = box.addButton(QMessageBox.StandardButton.Cancel)
+        if details:
+            box.setDetailedText(details)
+            if cancel is not None:
+                box.setDefaultButton(cancel)  # (Return never deletes what may be the only copy.)
         identify_buttons(box, "cache_confirm")
         box.exec()
         return box.clickedButton() is accept
@@ -721,20 +755,22 @@ class CacheTab(QWidget):
             return
         self._job = self.cache.cache_admin(action, **params)
         self._job_label = label
-        self.message = "" if self._job else "Disk cache queue full — try again"
+        self.message = "" if self._job else (
+            looks_first(action, params) and self.cache.clear_refused) or "Disk cache queue full — try again"
         self._update()
 
+    def _refused(self) -> bool:
+        """Work Offline: nothing that removes cached data starts, as its files can't be looked for; the tab says so."""
+        if self.cache is None or not self.cache.clear_refused:
+            return False
+        self.message = self.cache.clear_refused
+        self._update()
+        return True
+
     def _purge_layers(self, label: str, what: str, cutoff: float, include_failures: bool = False) -> None:
-        """Remove old TXY data, raw pulses or everything: with store-v4 through ``FolderCache.purge``, which looks in
-        the folders first, so an only copy stays."""
-        if self.cache is None:
-            return
-        if "txy" not in (self.inventory or {}).get("ages", {}):
-            self._run(label, "purge", what=what, cutoff=cutoff, include_failures=include_failures)  # (store-v3.)
-            return
-        if self.cache.offline:
-            self.message = PURGE_OFFLINE
-            self._update()
+        """Remove old cached data, TXY data, raw pulses or everything through ``FolderCache.purge``, which looks in the
+        folders first, so an only copy stays."""
+        if self.cache is None or self._refused():
             return
         self._job = self.cache.purge(what, cutoff, include_failures)
         self._job_label = label
@@ -744,8 +780,10 @@ class CacheTab(QWidget):
     def _on_result(self, action: str, event: dict[str, Any]) -> None:
         if action == "purge" and event.get("kind") == "admin_result":
             self._kept = kept_text(int(event.get("kept_gone") or 0), int(event.get("kept_away") or 0))
-        if action == "trim" and self._planning is not None and event.get("kind") == "admin_result" and "items" in event:
-            self._trim_plan = event  # (What lowering the budget would remove, only copies named.)
+        if action == "trim" and self._budget_job and event.get("kind") == "admin_result" and "items" in event:
+            # (What lowering the budget would remove, only copies named: asked for, or no longer what was shown.)
+            self._planning = self._applying_budget
+            self._trim_plan = event
         if (action == "budget" and self._budget_job and event.get("kind") == "admin_result"
                 and event.get("recorded") is False):
             self._too_full = int(event.get("usage") or 0)  # The data cached by now doesn't fit.
@@ -773,7 +811,8 @@ class CacheTab(QWidget):
             self._budget_job = ""
             budget, plan, self._planning, self._trim_plan = self._planning, self._trim_plan, None, None
             if not message and plan is not None and self._ask_trim(budget, None, None, plan.get("room")):
-                self._send_budget("trim", budget, plan=list(plan["items"]))
+                self._send_budget("trim", budget, plan=list(plan["items"]), shown=[
+                    str(run["token"]) for run in (plan.get("room") or {}).get("runs") or ()])
                 if self._budget_job:
                     return
             elif message:
@@ -808,7 +847,10 @@ class CacheTab(QWidget):
             self.refresh()
         elif owner == self._job:
             self._job = ""
-            self.message = f"{self._job_label} failed: {message}" if message else self._kept
+            if not message and self.cache is not None and (kept := kept_text(*self.cache.clear_kept(owner))):
+                self._kept = kept
+            self.message = ("Nothing was removed" if message == CLEAR_DECLINED else
+                            f"{self._job_label} failed: {message}" if message else self._kept)
             self._kept = ""
             self.refresh()  # Show what is left.
         else:
@@ -839,6 +881,8 @@ class CacheTab(QWidget):
         inventory = self.inventory
         if inventory is None or self.busy:
             return
+        if self._refused():
+            return
         converted = inventory.get("converted_txy") or {"files": 0, "bytes": 0}
         files, size = int(converted["files"]), byte_size(int(converted.get("clearable_bytes") or 0), "disk")
         # (No TXY left, only old builds' records or a damaged index set aside: say those.)
@@ -848,13 +892,15 @@ class CacheTab(QWidget):
                             f"Removes {what}, from the cache and temp folders; HeLab's index of what made them "
                             "stays. Raw files, External TXY (MATLAB converter) and HeLab's TXY written beside raw files "
                             "are kept. Data loaded stays open; plots on HeLab's TXY keep what they show, and shots are converted "
-                            "again when converting is on.", "Clear"):
+                            f"again when converting is on.\n\n{LOOKS_FIRST}", "Clear"):
             return
         self._run("Clear HeLab's converted TXY", "clear_converted_txy")
 
     def clear(self, kinds: list[str]) -> None:
         inventory = self.inventory
         if inventory is None or self.busy:
+            return
+        if "datasets" in kinds and self._refused():
             return
         if set(kinds) >= set(KINDS):
             raw = inventory.get("raw")
@@ -872,6 +918,7 @@ class CacheTab(QWidget):
             only = only_copies_text(txy, raw)
             if only:
                 text += f"\n\n{only}"
+            text += f"\n\n{LOOKS_FIRST}"
             verb, label = "Clear all", "Clear all"
             # (store-v4: its raw pulses and TXY data too.)
             kinds = [*KINDS, *(["raw"] if raw is not None else []), *(["txy"] if txy is not None else [])]
@@ -884,6 +931,8 @@ class CacheTab(QWidget):
             verb = "Forget" if kind == "histories" else "Clear"
             title = f"{verb} {name.lower()}?"
             text = f"{verb}s {name.lower()} for {plural(count, 'folder')}{size}.\n\n{CLEAR_TEXT[kind]}"
+            if kind == "datasets":
+                text += f"\n\n{LOOKS_FIRST}"
             label = f"{verb} {name.lower()}"
         if self.confirm(title, text, verb):
             self._run(label, "clear", kinds=list(kinds))
@@ -894,12 +943,14 @@ class CacheTab(QWidget):
         raw = (inventory or {}).get("raw")
         if inventory is None or self.busy or not raw:
             return
+        if self._refused():
+            return
         only = int(raw.get("only_copy") or 0)
         text = (f"Removes HeLab's cached raw pulses of {plural(int(raw['folders']), 'folder')} "
                 f"({byte_size(int(raw['bytes']), 'disk')}). Your d files aren't touched: their pulses are cached "
                 "again from them after the next load of each folder."
                 + (f"\n\n{plural(only, 'shot')} are the only copy: their raw files are gone from their folders, so "
-                   "these can't be read again." if only else ""))
+                   "these can't be read again." if only else "") + f"\n\n{LOOKS_FIRST}")
         if self.confirm("Clear HeLab's cached raw pulses?", text, "Clear"):
             self._run("Clear raw pulses", "clear_raw")
 
@@ -909,12 +960,20 @@ class CacheTab(QWidget):
         txy = (inventory or {}).get("txy")
         if inventory is None or self.busy or not txy:
             return
+        if self._refused():
+            return
         only = only_copies_text(txy, None)
         text = (f"Removes the cached TXY data of {plural(int(txy['folders']), 'folder')} "
                 f"({byte_size(int(txy['bytes']), 'disk')}). It is cached again at the next load of each folder."
-                + (f"\n\n{only}" if only else ""))
+                + (f"\n\n{only}" if only else "") + f"\n\n{LOOKS_FIRST}")
         if self.confirm("Clear TXY data?", text, "Clear"):
             self._run("Clear TXY data", "clear_txy")
+
+    def find_moved(self) -> None:
+        """The runs whose files aren't where HeLab read them, in the list a Clear shows (``ClearQuestions``), to point at
+        their new folders."""
+        if not self.busy and not self._refused():
+            self._run("Find moved runs", "look")
 
     def toggle_legacy(self) -> None:
         """Keep using the older store-v3, or ignore it (store-v4)."""
@@ -925,13 +984,18 @@ class CacheTab(QWidget):
         self._run("Keep using the older cache" if choice == "keep" else "Ignore the older cache", "legacy_choice",
                   choice=choice)
 
+    def show_kept(self) -> None:
+        """The cache folder, which holds them."""
+        if root := str((self.inventory or {}).get("root") or ""):
+            file_manager.show(os.path.dirname(root))
+
     def clear_legacy(self) -> None:
         """The Older cache row's Clear… (as Make room's Clear old stores…, Q28.5): store-v3 goes, after asking with its size, while no other HeLab runs."""
         from helab.utils.cache_locks import other_instances
         from helab.utils.constants import app_folder
         from helab.views.CacheDialogs import legacy_clear_text, legacy_clearable
         legacy = (self.inventory or {}).get("legacy") or {}
-        if self.busy or not legacy_clearable(legacy):
+        if self.busy or not legacy_clearable(legacy) or self._refused():
             return
         if other_instances(app_folder()):
             self.message = "A HeLab converter (helab convert) is running. Stop it before clearing the older cache."
@@ -969,19 +1033,19 @@ class CacheTab(QWidget):
         return days.value(), time.time() - days.value() * DAY
 
     def purge_datasets(self) -> None:
-        if (asked := self._purge_cutoff(self.dataset_days)) is None or self.inventory is None:
+        if (asked := self._purge_cutoff(self.dataset_days)) is None or self.inventory is None or self._refused():
             return
         days, cutoff = asked
         estimate = purge_estimate(self.inventory, cutoff, datasets=True, kinds=("datasets",))
         if self.confirm("Remove old cached data?",
                         f"Removes cached data for {plural(estimate['datasets'], 'folder')} "
                         f"({byte_size(estimate['bytes'], 'disk')}) not used in the last {plural(days, 'day')}.\n\n"
-                        f"{CLEAR_TEXT['datasets']} TXY files are never touched.", "Remove"):
-            self._run("Remove old cached data", "purge", what="datasets", cutoff=cutoff)
+                        f"{CLEAR_TEXT['datasets']} TXY files are never touched. {ONLY_COPIES_STAY}", "Remove"):
+            self._purge_layers("Remove old cached data", "datasets", cutoff)
 
     def purge_txy(self) -> None:
         """Remove TXY data (store-v4's layers and their views) not used since the cutoff; only copies stay."""
-        if (asked := self._purge_cutoff(self.txy_days)) is None or self.inventory is None:
+        if (asked := self._purge_cutoff(self.txy_days)) is None or self.inventory is None or self._refused():
             return
         days, cutoff = asked
         estimate = purge_estimate(self.inventory, cutoff, datasets=True, kinds=("txy",))
@@ -993,7 +1057,7 @@ class CacheTab(QWidget):
 
     def purge_raw(self) -> None:
         """Remove HeLab's cached raw pulses (store-v4's raw layers) not used since the cutoff; only copies stay."""
-        if (asked := self._purge_cutoff(self.raw_days)) is None or self.inventory is None:
+        if (asked := self._purge_cutoff(self.raw_days)) is None or self.inventory is None or self._refused():
             return
         days, cutoff = asked
         estimate = purge_estimate(self.inventory, cutoff, datasets=True, kinds=("raw",))
@@ -1006,7 +1070,7 @@ class CacheTab(QWidget):
     def purge_all(self) -> None:
         """Everything by age (A47.4): every kind of cached data, folder records (scan failures only with the box)
         and cached analysis, each part named with its size; only copies stay."""
-        if (asked := self._purge_cutoff(self.all_days)) is None or self.inventory is None:
+        if (asked := self._purge_cutoff(self.all_days)) is None or self.inventory is None or self._refused():
             return
         days, cutoff = asked
         failures = self.include_failures.isChecked()
@@ -1080,7 +1144,7 @@ class CacheTab(QWidget):
     def _update(self) -> None:
         inventory = self.inventory
         writable = inventory is not None and not inventory.get("read_only") and not self.busy
-        for button in (*self.kind_buttons.values(), self.clear_all_button):
+        for button in (*self.kind_buttons.values(), self.clear_all_button, self.find_button):
             button.setEnabled(writable)
         self.prefs_button.setEnabled(False)
         self.converted_button.setEnabled(False)
@@ -1093,7 +1157,8 @@ class CacheTab(QWidget):
         if inventory is None:
             for widget in (self.raw_name, self.raw_label, self.raw_button, self.txy_name, self.txy_label,
                            self.txy_button, self.policy_name, self.policy_combo, self.legacy_name, self.legacy_label,
-                           self.legacy_choice_button, self.legacy_clear_button):
+                           self.legacy_choice_button, self.legacy_clear_button, self.kept_name, self.kept_label,
+                           self.kept_button):
                 widget.setVisible(False)
             for label in (*self.kind_labels.values(), self.prefs_label, self.results_label, self.converted_label):
                 label.setText(status or "Not checked")
@@ -1182,7 +1247,11 @@ class CacheTab(QWidget):
                 text += f" · {int(raw['only_copy']):,} only copies"
             self.raw_label.setText(text)
             self.raw_button.setEnabled(writable and bool(raw["count"]))
-        from helab.views.CacheDialogs import legacy_clearable, legacy_text
+        from helab.views.CacheDialogs import kept_text, legacy_clearable, legacy_text
+        kept = kept_text(inventory)
+        for widget in (self.kept_name, self.kept_label, self.kept_button):
+            widget.setVisible(bool(kept))
+        self.kept_label.setText(kept)
         legacy = inventory.get("legacy") or {}
         present = bool(legacy.get("present"))
         for widget in (self.legacy_name, self.legacy_label, self.legacy_clear_button):
@@ -1255,7 +1324,6 @@ class CacheTab(QWidget):
     def _ask_trim(self, budget: int, inventory: dict[str, Any] | None, usage: int | None,
                   room: dict[str, Any] | None = None) -> bool:
         if room is not None:
-            from helab.views.CacheDialogs import room_text
             removes = room_text(room, "Lowering the budget")
         elif inventory is not None:
             estimate = trim_estimate(inventory, budget)
@@ -1263,13 +1331,17 @@ class CacheTab(QWidget):
                        f"({byte_size(estimate['bytes'], 'disk')}), least recently used first.")
         else:
             removes = "Removes the least recently used cached data until the rest fits."
+        runs = room_runs(room)
+        if runs:
+            removes += f"\n\n{runs_text(runs)}"
         uses = f"now uses {byte_size(usage, 'disk')}, more than" if usage is not None else "uses more than"
         return self.confirm("Lower the disk cache budget?",
                             f"The disk cache {uses} {byte_size(budget, 'disk')}. {removes}\n\n{CLEAR_TEXT['datasets']}",
-                            "Lower budget")
+                            "Delete these and lower budget" if runs else "Lower budget", *(
+                                ["\n".join(map(run_text, runs))] if runs else []))
 
     def _send_budget(self, action: str, budget: int, *, fit: bool = False, plan_only: bool = False,
-                     plan: list[str] | None = None) -> None:
+                     plan: list[str] | None = None, shown: list[str] | None = None) -> None:
         assert self.cache is not None
         self._applying_budget = budget
         params: dict[str, Any] = {"budget": budget, "budget_set_at": wall_stamp()}
@@ -1279,8 +1351,12 @@ class CacheTab(QWidget):
             params["plan_only"] = True
         if plan is not None:
             params["plan"] = plan
+        if shown:
+            params["shown"] = shown
         self._budget_job = self.cache.cache_admin(action, **params)
-        self.message = "" if self._budget_job else "Disk cache queue full — nothing saved. Save again to retry."
+        self.message = "" if self._budget_job else (
+            looks_first(action, params) and self.cache.clear_refused and BUDGET_OFFLINE
+            or "Disk cache queue full — nothing saved. Save again to retry.")
         self._update()
 
     def save(self, settings: QSettings) -> None:

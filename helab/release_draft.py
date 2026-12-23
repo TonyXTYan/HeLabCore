@@ -327,10 +327,13 @@ def _release_of(data: dict[str, object], tag: str) -> bool:
 class GitHubReleases:
     """GitHub CLI handles archive uploads; API/read failures never mean missing release."""
 
-    def __init__(self, repository: str) -> None:
+    def __init__(self, repository: str, drafts: Iterable[object] = ()) -> None:
+        """``drafts``: the draft releases as a token that can write lists them, for a caller whose own can't
+        (GitHub leaves drafts out of its list then): ``helab.release``, from CI's main-drafts job."""
         if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository):
             raise ValueError("Expected owner/repository")
         self.repository = repository
+        self.drafts = {_integer(data.get("id")): data for data in map(_object, drafts)}
 
     def _request(self, method: str, endpoint: str, payload: dict[str, object] | None = None,
                  file: Path | None = None) -> object:
@@ -362,7 +365,12 @@ class GitHubReleases:
         if not isinstance(draft, bool):
             raise ValueError("Missing release draft state")
         assets: list[Asset] = []
-        for entry in self._pages(f"repos/{self.repository}/releases/{release_id}/assets"):
+        given = self.drafts.get(release_id) if draft else None  # (Whose files this token can't list either.)
+        entries = given.get("assets") if given is not None else self._pages(
+            f"repos/{self.repository}/releases/{release_id}/assets")
+        if not isinstance(entries, list):
+            raise ValueError("Missing release assets")
+        for entry in entries:
             item = _object(entry)
             digest = item.get("digest")
             if digest is not None and not isinstance(digest, str):
@@ -376,8 +384,11 @@ class GitHubReleases:
         # is documented for published releases and must not be used as an absence test.
         # GitHub lists a draft under "untagged-<hash>" rather than its tag (v0.0.5a1 and
         # v0.0.6a1 stopped right after creating theirs), so a draft also matches by its name.
-        matches = [item for item in self._pages(f"repos/{self.repository}/releases")
-                   if _release_of(_object(item), tag)]
+        # One listed by both is as listed here, later: published in between, it is no draft any more.
+        listed = [_object(item) for item in self._pages(f"repos/{self.repository}/releases")]
+        ids = {item.get("id") for item in listed}
+        matches = [item for item in [*listed, *(self.drafts[key] for key in self.drafts if key not in ids)]
+                   if _release_of(item, tag)]
         if len(matches) > 1:
             raise ValueError("Multiple releases use this tag; resolve them manually")
         return self._draft(matches[0]) if matches else None

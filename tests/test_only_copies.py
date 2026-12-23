@@ -16,7 +16,8 @@ from helab.io_ops.admin import cache_admin
 from helab.io_ops.purge import cache_purge
 from helab.utils.folder_cache import FolderCache
 from helab.utils.io_service import IOService
-from helab.views.CacheTab import PURGE_OFFLINE, kept_text
+from helab.utils.folder_info import CLEAR_OFFLINE
+from helab.views.CacheTab import kept_text
 from test_cache_tab import finish, frozen_cache, make_tab
 from test_raw_fill import done, fill, write_raw
 from test_txy_loading import data_folder, opened, run_load, v4_options
@@ -117,11 +118,11 @@ def test_a_purge_keeps_what_it_cant_look_at_and_marks_nothing(tmp_path: Path, mo
                                                               away: str) -> None:
     archive = Archive(tmp_path, "run")
     if away == "listing fails":
-        from helab.io_ops import purge
+        from helab.io_ops import looking
 
         def refuse(path: str, *_: Any) -> Any:
             raise PermissionError(13, "Permission denied", path)
-        monkeypatch.setattr(purge, "_scandir", refuse)
+        monkeypatch.setattr(looking, "_scandir", refuse)
     else:
         archive.drive.rename(tmp_path / "unplugged")
         if away == "another drive there":  # (The same mount path, another data root.)
@@ -202,6 +203,6 @@ def test_the_tab_says_what_a_purge_kept_and_doesnt_start_one_offline(
         monkeypatch.setattr(FolderCache, "offline", property(lambda self: True))
         v4_ages(tab)
         tab.purge_raw()
-        assert not purges(service) and tab.message == PURGE_OFFLINE
+        assert not purges(service) and tab.message == CLEAR_OFFLINE
     finally:
         service.shutdown()

@@ -14,6 +14,8 @@ from helab.utils.folder_cache import FolderCache
 from helab.utils.io_service import IOService
 from helab.views import DataRootsTab as tab_module
 from helab.views.DataRootsTab import CLEAR, DataRootsTab
+from clearing_helpers import clear_ticked
+from helab.utils.folder_info import LOOKS_FIRST
 
 pytestmark = pytest.mark.no_auto_data_root
 
@@ -63,7 +65,7 @@ def test_clearing_a_root_removes_only_its_rows_and_keeps_folder_flags(store: Cac
     save(store, f"root://{A}0", store.start_dataset_job(f"root://{A}0"), 2.0)
     before = store.root_usage()
     assert before[A]["folders"] == 4 and before[A]["bytes"] > 0 and before[B]["folders"] == 4
-    removal = store.clear_root(A)
+    removal = clear_ticked(store, root=A)
     assert sorted(removal.paths or ()) == [f"root://{A}", f"root://{A}/run_1", f"root://{A}/run_1/a",
                                            f"root://{A}/run_2"]
     assert removal.datasets == 3 and set(removal.kinds) == {"datasets", "summaries", "histories", "subtrees", "listings"}
@@ -81,7 +83,7 @@ def test_a_save_already_running_below_the_root_cannot_bring_data_back(store: Cac
     running = {path: store.start_dataset_job(path) for path in (cached, new)}
     records = store.guard([new], ("summaries",))
     other = store.start_dataset_job(f"root://{B}/run")
-    store.clear_root(A)
+    clear_ticked(store, root=A)
     for path, guard in running.items():
         with pytest.raises(SaveRejected):
             save(store, path, guard, 3.0)
@@ -109,7 +111,7 @@ def test_the_removal_reaches_folder_cache(qtbot: QtBot, monkeypatch: pytest.Monk
     cache.remember_scan(path, {"status": "ok", "scanned_at": time.time()})
     owner = cache.cache_admin("clear_root", uuid=A)
     request = next(r for r in service.pending if r.owner == owner)
-    assert request.operation == "cache_admin" and request.payload["action"] == "clear_root"
+    assert request.operation == "cache_clear" and request.payload["action"] == "clear_root"
     assert request.payload["params"] == {"uuid": A}
     service.resultReady.emit(request, {"kind": "removed", "paths": [path],
                                        "kinds": ["datasets", "summaries", "histories", "subtrees"]})
@@ -167,7 +169,7 @@ def test_clear_names_the_root_and_its_size_then_asks_a_helper(
                      "HeLab's cached raw pulses and saved folder status. Your d files aren't touched. "
                      "The .helab-root, folder flags and cached analysis stay.\n\n"
                      "Some of it is the only copy (TXY data of 1 folder and HeLab's cached raw pulses of 5 shots): "
-                     "their files are gone from their folders, so it can't be read again.\n\n" + tab_module.MOVED_SINCE] and len(jobs) == 1
+                     "their files are gone from their folders, so it can't be read again.\n\n" + LOOKS_FIRST] and len(jobs) == 1
     page.clear_selected()
     assert jobs[-1] == ("clear_root", {"uuid": A}) and not page.clear_button.isEnabled()
     assert page.cache is not None

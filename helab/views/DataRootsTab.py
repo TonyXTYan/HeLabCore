@@ -16,10 +16,11 @@ from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QLabel, QLineEdit,
 
 from helab.utils import file_manager, folder_cache
 from helab.utils.accessible import identify, identify_buttons
-from helab.views.CacheTab import only_copies_text
+from helab.views.CacheTab import kept_text, only_copies_text
 from helab.views.wrap_row import WrapRow
 from helab.views.gaps import CELL_PADDING_STYLE
-from helab.utils.folder_cache import OFFLINE_TOOLTIP, FolderCache, marker_path
+from helab.utils.folder_cache import CLEAR_DECLINED, OFFLINE_TOOLTIP, FolderCache, marker_path
+from helab.utils.folder_info import LOOKS_FIRST
 from helab.utils.number_format import byte_size
 from helab.utils.io_service import IORequest
 
@@ -38,9 +39,6 @@ DELETE_TEXT = ("Deletes {marker}. This folder and its subfolders use RAM only on
                "a new marker gets a new ID and starts fresh. Other computers that use this drive lose their "
                "disk cache for it too.")
 CLEAR = "Clear cached data…"
-# What a question that counts only copies can't know: folders are marked when HeLab lists them.
-MOVED_SINCE = ("If you have moved or deleted raw files since HeLab last loaded their folder, their cached pulses may be "
-               "the only copy too: HeLab doesn't look in the folders for this.")
 CLEAR_TOOLTIP = ("Clear what this computer cached below this data root (TXY data, raw pulses and saved folder status). "
                  "The .helab-root, folder flags and cached analysis stay.")
 # Saved analysis results below the root (result caching R2), apart from its cached data (Tony, 2026-10-22).
@@ -300,6 +298,10 @@ class DataRootsTab(QWidget):
         row = self.selected()
         if row is None or self.cache is None or self._job:
             return
+        if self.cache.clear_refused:
+            self.message = self.cache.clear_refused
+            self._update()
+            return
         cached = row.get("cached")
         what = (f"{cached['folders']:,} cached folder{'' if cached['folders'] == 1 else 's'} "
                 f"({byte_size(cached['bytes'], 'disk')})" if cached else "the cached data")
@@ -311,11 +313,11 @@ class DataRootsTab(QWidget):
                             "cached raw pulses and saved folder status. Your d files aren't touched. "
                             "The .helab-root, folder flags and cached analysis stay."
                             + (f"\n\n{only}" if only else "")
-                            + (f"\n\n{MOVED_SINCE}" if cached and cached["folders"] else ""), "Clear"):
+                            + f"\n\n{LOOKS_FIRST}", "Clear"):
             return
         self._job = self.cache.cache_admin("clear_root", uuid=row["uuid"])
         self._job_name = "Clear cached data"
-        self.message = "" if self._job else "Disk cache queue full — try again"
+        self.message = "" if self._job else self.cache.clear_refused or "Disk cache queue full — try again"
         self._update()
 
     def clear_results_selected(self) -> None:
@@ -384,7 +386,9 @@ class DataRootsTab(QWidget):
                 self.message = f"Could not read the disk cache: {message}"
         elif owner == self._job:
             self._job = ""
-            self.message = f"{self._job_name} failed: {message}" if message else ""
+            self.message = ("Nothing was removed" if message == CLEAR_DECLINED else
+                            f"{self._job_name} failed: {message}" if message else
+                            kept_text(*self.cache.clear_kept(owner)) if self.cache is not None else "")
             self.refresh()
         else:
             return

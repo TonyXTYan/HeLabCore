@@ -13,7 +13,7 @@ import sqlite3
 import time
 import weakref
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Iterator, cast
 
 import pytest
 from PyQt6.QtCore import QSettings
@@ -26,6 +26,7 @@ from helab.utils.cache_store import KINDS, CacheStore, StoreError, StoreReadOnly
 from helab.utils.folder_cache import (PRESET_FOUND, PRESETS_SAVING, PRESETS_WAIT_READ, FolderCache, get_folder_cache,
                                       store_options)
 from helab.utils.io_service import IOService
+from clearing_helpers import clear_ticked, purge_all
 
 ARR, SCR = "arrangement", "script"
 A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
@@ -76,9 +77,9 @@ def test_presets_survive_clear_all_purges_making_room_and_a_roots_clear(tmp_path
         store.write_presets([row("run", "{}", 10.0), row("p", "{}", 10.0, SCR, "a/Plot")])
         store.remove(KINDS)  # Clear all.
         store.purge_records(time.time() + 1, include_failures=True)
-        store.purge_datasets(time.time() + 1)
+        purge_all(store, time.time() + 1)
         store.trim(0)  # Make room, as far as it goes.
-        store.clear_root(A)  # Settings › Data roots › Clear cached data…
+        clear_ticked(store, root=A)  # Settings › Data roots › Clear cached data…
         store.clear_prefs(13.0)
         store.rekey_subtree(f"root://{A}", f"root://{A}x")
     with CacheStore(root) as store:  # A restart.
@@ -155,7 +156,7 @@ def test_rows_meant_for_another_store_are_never_written(tmp_path: Path) -> None:
     for named in ("another-store", None):
         events: list[Any] = []
         cache_admin(options, "presets", events.append, rows=[row("p", '"mine"', 5.0)],
-                    **({"store": named} if named else {}))
+                    **cast(Any, {"store": named} if named else {}))
         [answer] = [event for event in events if event["kind"] == "presets"]
         assert answer["saved"] == [] and answer["rows"] == [row("p", '"theirs"', 1.0)] and answer["store"] == store_id
 
@@ -263,14 +264,19 @@ def test_with_the_disk_cache_off_presets_last_the_session(service: IOService,
     assert cache.preset_records(ARR) == {("", "run"): "{}"} and not cache._preset_jobs
 
 
+def unreadable(root: Path) -> None:
+    """A store HeLab can't open and leaves as it is: of an older layout. (A damaged one is set aside.)"""
+    with CacheStore(str(root)) as store, store.transaction():
+        store._conn.execute("UPDATE meta SET value = '1' WHERE key = 'layout_version'")
+
+
 def test_a_store_that_cant_be_read_is_named_never_none(qtbot: QtBot, service: IOService,
                                                        monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     cache = get_folder_cache(service)
     cache.set_presets([(ARR, "", "kept", "{}")])
     settled(qtbot, cache)
     broken = tmp_path / "broken"
-    broken.mkdir()
-    (broken / "records.sqlite").write_bytes(b"not a database" * 100)
+    unreadable(broken)
     monkeypatch.setattr("helab.utils.folder_cache.store_options", lambda: {"directory": str(broken)})
     monkeypatch.setattr(cache.service, "cache_options", lambda: {"directory": str(broken)})  # (As a job starts.)
     cache.set_presets([(ARR, "", "new", "{}")])
@@ -360,8 +366,7 @@ def test_with_the_names_unreadable_a_change_waits_and_is_checked_once_they_are_r
     cache = get_folder_cache(service)
     good = store_options()
     broken = tmp_path / "broken"
-    broken.mkdir()
-    (broken / "records.sqlite").write_bytes(b"not a database" * 100)
+    unreadable(broken)
     monkeypatch.setattr(cache.service, "cache_options", lambda: {"directory": str(broken)})
     cache.set_presets([(ARR, "", "p", '"mine"')])
     settled(qtbot, cache)

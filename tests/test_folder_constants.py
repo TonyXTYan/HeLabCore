@@ -19,6 +19,7 @@ from helab.utils.cache_store import KINDS, CacheStore
 from helab.utils.folder_cache import FolderCache, store_options
 from helab.utils.io_service import IORequest, IOService
 from helab.views.FolderConstantsDialog import FolderConstantsDialog
+from clearing_helpers import clear_answered, clear_ticked, purge_all
 
 A, B = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 
@@ -37,8 +38,8 @@ def test_constants_are_saved_per_folder_newest_choice_wins_and_survive_clears(tm
         store.set_prefs(f"root://{A}/run", True, False, 12.0)
         store.remove(KINDS)  # Clear all.
         store.purge_records(time.time() + 1, include_failures=True)
-        store.purge_datasets(time.time() + 1)
-        store.clear_root(A)  # Settings › Data roots › Clear cached data…
+        purge_all(store, time.time() + 1)
+        clear_ticked(store, root=A)  # Settings › Data roots › Clear cached data…
         store.clear_prefs(13.0)  # The Cache tab's Forget folder choices: flags only.
     with CacheStore(root) as store:  # A restart.
         read = store.read_constants([f"root://{A}/run", f"root://{A}/other", f"root://{A}/run/sub", f"root://{A}"])
@@ -108,7 +109,7 @@ def test_listings_send_each_subfolders_constants_and_the_folders_above(tmp_path:
     uuid = json.loads((tmp_path / ".helab-root").read_text())["uuid"]
     for action, params in (("clear", {}), ("purge", {"cutoff": time.time() + 1, "what": "records",
                                                       "include_failures": True}), ("clear_root", {"uuid": uuid})):
-        cache_admin(options, action, lambda event: None, **params)
+        (cache_admin if action == "purge" else clear_answered)(options, action, lambda event: None, **params)
     listed.clear()
     list_folder(str(parent), listed.append, options)
     entry = next(e for event in listed if event["kind"] == "entries" for e in event["entries"]
@@ -135,7 +136,8 @@ def frozen(monkeypatch: pytest.MonkeyPatch) -> tuple[IOService, FolderCache]:
 
 
 def admin(service: IOService, action: str) -> IORequest:
-    return next(r for r in reversed(service.pending) if r.operation == "cache_admin" and r.payload["action"] == action)
+    return next(r for r in reversed(service.pending) if r.operation in ("cache_admin", "cache_clear")
+                and r.payload["action"] == action)
 
 
 def answer(service: IOService, request: IORequest, *events: dict[str, Any]) -> None:

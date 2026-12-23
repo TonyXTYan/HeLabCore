@@ -20,6 +20,8 @@ from helab.io_ops.admin import cache_admin
 from helab.utils import cache_move, cache_store
 from helab.utils.cache_store import (CacheStore, DatasetRecord, RawEntry, SaveRejected, StoreError, older_stores,
                                      room_items)
+from clearing_helpers import clear_answered, clear_ticked
+from helab.utils.cache_store import PURGE_KINDS, Scope
 
 A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
@@ -103,12 +105,12 @@ def test_a_clear_after_a_job_started_rejects_its_batch_and_retires_its_files(tmp
         store.save_raw_batch(RUN, [entry(store, 1)], store.start_raw_job(RUN))
         guard = store.start_raw_job(RUN)
         if clear == "all":
-            removal = store.remove_raw()
-            assert removal.paths is None and removal.rows == 1
+            removal = clear_ticked(store, "raw")
+            assert removal.paths is None and removal.raw_rows == 1
         elif clear == "folder":
-            assert store.remove_raw([RUN]).paths == (RUN,)
+            assert clear_ticked(store, "raw", paths=[RUN]).raw_paths == (RUN,)
         else:
-            assert store.clear_root(A).raw_rows == 1
+            assert clear_ticked(store, root=A).raw_rows == 1
         late = entry(store, 2)
         with pytest.raises(SaveRejected, match="cleared"):
             store.save_raw_batch(RUN, [late], guard)
@@ -119,9 +121,9 @@ def test_a_clear_after_a_job_started_rejects_its_batch_and_retires_its_files(tmp
 def test_other_clears_dont_fence_a_folders_raw_saves(tmp_path: Path) -> None:
     with v4(tmp_path) as store:
         guard = store.start_raw_job(RUN)
-        store.remove_raw([X])  # (Another folder's raw layers.)
+        clear_ticked(store, "raw", paths=[X])  # (Another folder's raw layers.)
         store.remove(cache_store.KINDS, [RUN])  # (Its datasets and records: kinds of their own, cache-2.)
-        store.clear_root(B)  # (Another root.)
+        clear_ticked(store, root=B)  # (Another root.)
         assert store.save_raw_batch(RUN, [entry(store, 1)], guard).saved == (1,)
 
 
@@ -218,7 +220,7 @@ def test_store_v3_keeps_no_raw_layers(tmp_path: Path) -> None:
         with pytest.raises(StoreError, match="store-v4"):
             store.start_raw_job(RUN)
         assert store.raw_rows(RUN).missing and store.read_raw(RUN, 1).missing
-        assert store.remove_raw().rows == 0 and "raw" not in store.inventory()
+        assert clear_ticked(store, "raw").raw_rows == 0 and "raw" not in store.inventory()
 
 
 def test_the_admin_clears_raw_layers_and_says_so(tmp_path: Path) -> None:
@@ -228,17 +230,17 @@ def test_the_admin_clears_raw_layers_and_says_so(tmp_path: Path) -> None:
             store.save_raw_batch(path, [entry(store, 1)], store.start_raw_job(path))
     options: dict[str, Any] = {"directory": directory}
     events: list[Any] = []
-    cache_admin(options, "clear_raw", events.append, paths=[RUN])
+    clear_answered(options, "clear_raw", events.append, paths=[RUN])
     [removed] = [event for event in events if event["kind"] == "removed"]
     assert removed["kinds"] == ["raw"] and removed["paths"] == [RUN] and removed["raw"] == 1
     assert events[-1]["kind"] == "admin_result" and events[-1]["raw"] == 1
     events.clear()
-    cache_admin(options, "clear", events.append)  # (Clear all: raw layers too.)
+    clear_answered(options, "clear", events.append)  # (Clear all: raw layers too.)
     assert {tuple(event["kinds"]) for event in events if event["kind"] == "removed"} >= {("raw",)}
     with CacheStore(directory) as store:
         assert store.inventory()["raw"]["count"] == 0
     with pytest.raises(ValueError, match="Unknown cache kinds"):
-        cache_admin(options, "clear", events.append, kinds=["nothing"])
+        clear_answered(options, "clear", events.append, kinds=["nothing"])
 
 
 def test_a_roots_clear_takes_its_raw_layers_and_says_so(tmp_path: Path) -> None:
@@ -246,7 +248,7 @@ def test_a_roots_clear_takes_its_raw_layers_and_says_so(tmp_path: Path) -> None:
     with CacheStore(directory) as store:
         store.save_raw_batch(RUN, [entry(store, 1)], store.start_raw_job(RUN))
     events: list[Any] = []
-    cache_admin({"directory": directory}, "clear_root", events.append, uuid=A)
+    clear_answered({"directory": directory}, "clear_root", events.append, uuid=A)
     raw = [event for event in events if event["kind"] == "removed" and event["kinds"] == ["raw"]]
     assert raw and raw[0]["paths"] == [RUN] and raw[0]["raw"] == 1
 
@@ -309,15 +311,17 @@ def test_dont_cache_with_remove_cached_data_takes_raw_layers_seen_and_keeps_only
         store.save_raw_batch(RUN, entries, store.start_raw_job(RUN), now=10.0)
         store.mark_raw_seen(RUN, {1: (entries[0].size, entries[0].mtime_ns)}, 20.0)  # (Shot 2: the only copy.)
         guard = store.start_raw_job(RUN)
-        _, removal = store.set_prefs_removing(RUN, True, False, 30.0, remove_cached=True)
-        assert removal is not None and (removal.raw_paths, removal.raw_rows) == ((RUN,), 1)
+        store.set_prefs(RUN, True, False, 30.0)
+        held = store.held(RUN, PURGE_KINDS)
+        assert held is not None
+        removal = store.remove_held([(held, False)])  # (Its folder was looked at; none ticked.)
+        assert (removal.raw_paths, removal.raw_rows) == ((RUN,), 1)
         assert set(store.raw_rows(RUN).value or {}) == {2} and entries[0].file in retired(store)
         with pytest.raises(SaveRejected):  # (Fenced, and the folder isn't cached any more anyway.)
             store.save_raw_batch(RUN, [entry(store, 1)], guard)
         store.save_raw_batch(X, [entry(store, 1)], store.start_raw_job(X))
     events: list[Any] = []
-    cache_admin({"directory": directory}, "prefs", events.append, path=X, no_cache=True, remove_cached=True,
-                set_at=40.0)
+    clear_answered({"directory": directory}, "clear_folder", events.append, paths=[X])
     raw = [event for event in events if event["kind"] == "removed" and event["kinds"] == ["raw"]]
     assert raw and raw[0]["paths"] == [X] and raw[0]["raw"] == 1
 
