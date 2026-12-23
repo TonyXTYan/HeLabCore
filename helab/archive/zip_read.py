@@ -30,6 +30,15 @@ from helab.archive.manifest import MANIFEST_NAME, Manifest, ManifestError
 ZSTANDARD = 93  # zip's number for it.
 BUFFER = 256 * 1024  # Read ahead, so small files next to each other take one read of a share, not one each.
 MANIFEST_MAX = 256 * 1024 * 1024
+# What decompressing damaged bytes raises (bzip2 raises a plain OSError).
+_DAMAGE: tuple[type[Exception], ...] = (zipfile.BadZipFile, zlib.error, lzma.LZMAError, EOFError, ValueError)
+if sys.version_info >= (3, 14):
+    try:
+        from compression.zstd import ZstdError
+    except ImportError:  # (A Python built without it.)
+        pass
+    else:
+        _DAMAGE += (ZstdError,)
 _NTFS, _UNIX_TIME = 0x000A, 0x5455
 _FILETIME_1970 = 116_444_736_000_000_000  # 1970-01-01 in Windows' 100 ns since 1601.
 
@@ -154,7 +163,7 @@ class MemberFile(io.RawIOBase):
         try:
             data: bytes = self._stream.read(-1 if size is None else size)
             return data
-        except (zipfile.BadZipFile, zlib.error, lzma.LZMAError, EOFError, ValueError) as exc:
+        except _DAMAGE as exc:
             raise ArchiveError(f"Damaged in the archive: {exc or type(exc).__name__}", self.path) from exc
         except OSError as exc:
             if isinstance(exc, ArchiveError) or exc.errno is not None:
