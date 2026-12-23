@@ -11,17 +11,19 @@ import shutil
 import time
 from typing import Any
 
+import numpy as np
 import pytest
 
 from helab.archive import records
 from helab.io_ops import repoint as repointing, transfer
 from helab.io_ops.events import RepointedRun
 from helab.io_ops.repoint import cache_repoint, repoint
+from helab.io_ops.save_held import save_held
 from helab.utils.cache_store import PURGE_KINDS, CacheStore
 
 from test_clears_look_first import clear, convert, question, result, txy_in, waiting_save
 from test_convert_helab import write_raw as write_hits
-from test_convert_on_read import HITS, asked
+from test_convert_on_read import HITS, asked, expected, shots_of
 from test_only_copies import Archive, make_marker
 from test_raw_fill import done, fill, write_raw
 from test_raw_layers_store import entry as raw_entry
@@ -582,17 +584,62 @@ def converted_on_read(tmp_path: Path) -> tuple[Archive, dict[str, Any]]:
     return archive, choice
 
 
-def test_shots_converted_when_read_arent_converted_again_where_the_times_changed(tmp_path: Path) -> None:
+def times_lost(folder: Path) -> int:
+    at = int(time.time() - 300) * 10**9
+    for file in folder.iterdir():
+        os.utime(file, ns=(at, at))
+    return at
+
+
+def save_as_live(archive: Archive, choice: dict[str, Any], held: Path) -> None:
+    """The rows of ``converted_on_read``, held in RAM, saved as Live saves them, in place of the load's."""
+    with opened(archive.options, archive.drive) as store:
+        fingerprint, info = store._conn.execute("SELECT fingerprint, info FROM txy_views").fetchone()
+        for table in ("txy_views", "txy_layers", "txy_segments"):
+            store._conn.execute(f"DELETE FROM {table}")
+    held.mkdir()
+    for shot in (1, 2):
+        np.save(held / f"{shot}.npy", expected(shot), allow_pickle=False)
+    sent: list[Any] = []
+    save_held(str(archive.folders["run"]), sent.append, archive.options, [item[:3] for item in json.loads(fingerprint)],
+              [], str(held), txy=choice, held_txy=json.loads(info)["txy"])
+    assert first(sent, "cache_saved")
+
+
+@pytest.mark.parametrize("live", [False, True], ids=["a load's", "Live's"])
+def test_shots_converted_when_read_arent_converted_again_where_the_times_changed(tmp_path: Path, live: bool) -> None:
     archive, choice = converted_on_read(tmp_path)
     assert done(fill(archive.folders["run"], archive.options))["saved"] == 2  # (Their checksums.)
+    if live:
+        save_as_live(archive, choice, tmp_path / "held")
     new = run_moved(archive, "run", "archive")
-    at = int(time.time() - 300) * 10**9
-    for file in new.iterdir():
-        os.utime(file, ns=(at, at))
+    at = times_lost(new)
     assert move(archive, archive.folders["run"], new)[0]["outcome"] == "moved"
     loaded = first(run_load(new, tmp_path, archive.options, txy=choice), "loaded")
     assert loaded["load_counts"].get("converted", 0) == 0 and loaded["load_counts"]["reused_disk"] == 2
     assert [entry[2] for entry in loaded["fingerprint"]] == [at, at]
+
+
+def test_rows_live_saved_while_their_raw_file_was_away_stay_that_shots(tmp_path: Path) -> None:
+    """Their key says a TXY's then, in the layer's entry and in the view's alike: the move leaves both as they are, so the
+    view still finds them."""
+    archive, choice = converted_on_read(tmp_path)
+    source = archive.folders["run"]
+    assert done(fill(source, archive.options))["saved"] == 2
+    (source / "d1.txt").rename(tmp_path / "d1.txt")
+    save_as_live(archive, choice, tmp_path / "held")
+    (tmp_path / "d1.txt").rename(source / "d1.txt")
+    new = run_moved(archive, "run", "archive")
+    times_lost(new)
+    assert move(archive, source, new)[0]["outcome"] == "moved"
+    with opened(archive.options, archive.drive) as store:
+        [view] = [json.loads(text) for (text,) in store._conn.execute("SELECT fingerprint FROM txy_views")]
+        [layer] = (store.txy_layers(str(new)).value or {}).values()
+        assert [item[5][2] for item in view] == ["txy", "raw"]
+        assert {item[0]: tuple(item[5]) for item in view} == {
+            shot: (entry.size, entry.mtime_ns, entry.kind) for shot, entry in layer.entries.items()}
+    shots = shots_of(run_load(new, tmp_path, archive.options, txy=choice))
+    assert sorted(shots) == [1, 2] and all(np.array_equal(rows, expected(shot)) for shot, rows in shots.items())
 
 
 @pytest.mark.parametrize("recorded", [True, False])
