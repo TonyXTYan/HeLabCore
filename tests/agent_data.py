@@ -5,10 +5,14 @@ from dataclasses import replace
 import os
 from pathlib import Path
 
+import pytest
+
 from headless_data import cloud_run
+from helab.headless.barrier import can_be_whole
 from helab.headless.access import Access, allow, read_access, write_access
 from helab.headless.folder import find_root
 from helab.utils.constants import app_folder
+from helab_agent.service import script_folder_id
 
 SCRIPT = '''from helab.scripts.quick import quickplot
 
@@ -42,4 +46,14 @@ def damage_access() -> None:
     Path(os.path.join(app_folder(), "agent-access.json")).write_text("{", encoding="utf-8")
 
 
-__all__ = ["SCRIPT", "allow_nothing", "allow_only", "damage_access", "drive", "read_access"]
+needs_whole = pytest.mark.skipif(not can_be_whole(), reason="agents' scripts don't run on Windows")
+
+
+def mine(folder: Path, source: str = SCRIPT) -> tuple[Path, str]:
+    """A script folder of the person's with ``source``; what an agent calls its analysis."""
+    folder.mkdir()
+    (folder / "mine.py").write_text(source, encoding="utf-8")
+    return folder, f"{script_folder_id(str(folder))}:quick.mine.atoms"
+
+
+__all__ = ["mine", "needs_whole", "SCRIPT", "allow_nothing", "allow_only", "damage_access", "drive", "read_access"]

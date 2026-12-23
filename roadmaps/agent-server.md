@@ -405,6 +405,9 @@ the person's variables; a memory and time limit.
 - **If the system's barrier can't be set, agent scripts and your scripts don't run**, and the reply says
   why. Bundled analyses still do. `helab agent check` tries it: it attempts a write and a read that must
   fail.
+- **Built stricter than this:** a script an agent wrote doesn't run on Windows at all, since raw data can be on a network
+  drive. An AppContainer, which has no way to a network drive or the network, could lift that later (not tried); it needs
+  Python's and HeLab's folders opened to it. What follows then holds for your own ticked folders.
 - **What remains.** On Windows, a hostile script that goes around Python could read files the person can
   read, send them over the network, and write to a *network* drive, where the integrity level isn't
   enforced by the server (Inferred). It would have to find the data first. On every system it can waste

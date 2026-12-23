@@ -15,6 +15,7 @@ import tempfile
 import threading
 from typing import Any
 
+from helab.headless import barrier
 from helab.headless.access import Access, AllowedFolder, read_access
 from helab.headless.errors import HeadlessError
 from helab.headless.session import Headless, Outcome, RunRequest
@@ -109,9 +110,17 @@ class Service:
             raise HeadlessError("not_found", "This script folder isn't allowed for agents (Settings › Plugins).")
         return "", analysis, "", ""
 
+    @staticmethod
+    def _scripts_off(access: Access) -> str:
+        """Why agents' scripts can't be used ("" when they can)."""
+        if not barrier.can_be_whole():
+            return ("Scripts written by agents don't run on Windows, which can't keep one from network drives and other files. "
+                    "HeLab's own analyses and the person's allowed script folders do.")
+        return "" if access.write_scripts else "Scripts by agents are switched off (Settings › Plugins)."
+
     def _version(self, access: Access, analysis: str) -> Version:
-        if not access.write_scripts:
-            raise HeadlessError("not_found", "Scripts by agents are switched off (Settings › Plugins).")
+        if why := self._scripts_off(access):
+            raise HeadlessError("barrier" if not barrier.can_be_whole() else "not_found", why)
         matched = AGENT.fullmatch(analysis)
         try:
             return self.scripts.find(matched[1] if matched else "", int(matched[2]) if matched and matched[2] else None)
@@ -173,7 +182,7 @@ class Service:
         return self._answer(self.jobs.add(work, frozenset(script_folder_id(path) for path in access.scripts)))
 
     def _one(self, folder: str, wanted: str, origin: str, asked: str, cancel: threading.Event) -> dict[str, Any]:
-        given = self.headless.catalogue(folder, cancel)
+        given = self.headless.catalogue(folder, cancel, origin == "agent")
         own = [item for item in given["analyses"] if (item["origin"] != "bundled") == bool(folder)
                and (item["analysis"] == wanted or origin == "agent")]
         if len(own) != 1:
@@ -194,7 +203,8 @@ class Service:
         access = self.access()
         allowed, name = self._folder(access, run)
         folder, wanted, origin, needed = self._script(access, analysis)
-        request = RunRequest(name, wanted, action, dict(settings), show == "picture", folder, origin, False, allowed)
+        request = RunRequest(name, wanted, action, dict(settings), show == "picture", folder, origin, False, allowed,
+                             origin == "agent")
 
         def work(cancel: threading.Event, progress: Callable[[Mapping[str, Any]], None]) -> Made:
             outcome = self.headless.run(request, cancel, progress)
@@ -223,8 +233,8 @@ class Service:
 
     def save_script(self, name: str, source: str, note: str) -> Reply:
         """Keep a new version of an agent script and try whether it loads."""
-        if not self.access().write_scripts:
-            raise HeadlessError("not_found", "Scripts by agents are switched off (Settings › Plugins).")
+        if why := self._scripts_off(self.access()):
+            raise HeadlessError("barrier" if not barrier.can_be_whole() else "not_found", why)
         try:
             version = self.scripts.save(name, source, note)
         except ScriptProblem as problem:
@@ -244,15 +254,16 @@ class Service:
         """The agent scripts with their newest version, or every version of one, newest first."""
         def told(item: Version) -> dict[str, Any]:
             return {"version": item.number, "saved_at": item.saved_at, "sha256": item.sha256[:16], "note": cut(item.note, 80)}
-        may = self.access().write_scripts
+        why = self._scripts_off(self.access())
+        may = {"may_write": not why, **({"why_not": why} if why else {})}
         if name:
             versions = self.scripts.versions(name)
             if not versions:
                 raise HeadlessError("not_found", "No agent script has this name. Without a name, list_scripts gives them all.")
-            return Reply({"name": name, "versions": [told(item) for item in reversed(versions)], "may_write": may})
+            return Reply({"name": name, "versions": [told(item) for item in reversed(versions)], **may})
         found = [(name, self.scripts.versions(name)) for name in self.scripts.names()]
         return Reply({"scripts": [{"name": name, "versions": len(versions), "newest": told(versions[-1])} for name, versions in found if versions],
-                      "may_write": may})
+                      **may})
 
     def read_script(self, name: str, version: int, start: int) -> Reply:
         """An agent script's text, from character ``start``; ``example`` is one to start from."""

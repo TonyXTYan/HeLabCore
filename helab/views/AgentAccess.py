@@ -13,6 +13,7 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton,
                              QVBoxLayout, QWidget)
 
+from helab.headless.barrier import can_be_whole
 from helab.headless.access import (AGENT_FOLDERS, AGENT_PLUGIN, LABEL_LENGTH, Access, AllowedFolder, allow, clean_name, read_access,
                                    write_access)
 from helab.plugins import registry
@@ -40,6 +41,10 @@ NO_FOLDER = "No folder is allowed yet."
 WRITE = "Agents may write scripts"
 WRITE_TIP = ("Agents save analysis scripts in a folder of their own and run them on a copy of a run's shots, closed in by the "
              "operating system. None ever runs in this window.")
+WRITE_NOT_HERE = ("Not on Windows: it can't keep a script nobody has read from your network drives and other files. Agents still run "
+                  "HeLab's own analyses, and your script folders ticked below.")
+SCRIPTS_WINDOWS = ("Windows closes these in only partly: a script can read your files, and one that goes around Python could write to a "
+                   "network drive or use the network. Tick a folder only if you know every script in it.")
 SCRIPTS = "Your script folders that agents may run (they see names, settings and error messages, never a file):"
 
 
@@ -130,12 +135,15 @@ class AgentAccessPanel(QWidget):
         self.stops: dict[str, QPushButton] = {}
         self.write_scripts = identify(QCheckBox(WRITE), "agent_write_scripts")
         self.write_scripts.setToolTip(WRITE_TIP)
+        self.write_scripts.setEnabled(can_be_whole())
         self.rows.addWidget(self.write_scripts)
+        if not can_be_whole():
+            self.rows.addWidget(words(WRITE_NOT_HERE))
         self.scripts: dict[str, QCheckBox] = {}
         known = [os.path.abspath(path) for path in script_folders]
         known += [path for path in read_access(app_folder()).scripts if path not in known]
         if known:
-            self.rows.addWidget(words(SCRIPTS))
+            self.rows.addWidget(words(SCRIPTS if can_be_whole() else f"{SCRIPTS}\n{SCRIPTS_WINDOWS}"))
         for number, path in enumerate(known, 1):
             self.scripts[path] = identify(QCheckBox(path.replace("&", "&&")), f"agent_script_folder_{number}", f"Agents may run {path}")
             self.rows.addWidget(self.scripts[path])
@@ -151,7 +159,7 @@ class AgentAccessPanel(QWidget):
     def load(self) -> None:
         """Show the list as it is saved."""
         access = read_access(app_folder())
-        self.write_scripts.setChecked(access.write_scripts)
+        self.write_scripts.setChecked(access.write_scripts and can_be_whole())
         for path, box in self.scripts.items():
             box.setChecked(path in access.scripts)
         for name, button in self.places.items():
@@ -189,8 +197,9 @@ class AgentAccessPanel(QWidget):
         """Save the ticks, if they changed."""
         chosen = tuple(path for path, box in self.scripts.items() if box.isChecked())
         now = read_access(app_folder())
-        if (now.scripts, now.write_scripts) != (chosen, self.write_scripts.isChecked()):
-            change(lambda access: replace(access, scripts=chosen, write_scripts=self.write_scripts.isChecked()), self)
+        write = self.write_scripts.isChecked() if can_be_whole() else now.write_scripts
+        if (now.scripts, now.write_scripts) != (chosen, write):
+            change(lambda access: replace(access, scripts=chosen, write_scripts=write), self)
 
 
 def agent_folder(name: str) -> str:

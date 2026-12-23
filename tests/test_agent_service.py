@@ -17,11 +17,12 @@ from typing import Any
 import numpy as np
 import pytest
 
-from agent_data import SCRIPT, allow_nothing, allow_only, damage_access, drive
+from agent_data import SCRIPT, allow_nothing, allow_only, damage_access, drive, mine as my_scripts, needs_whole
 from headless_data import snapshot
+from helab.headless import barrier
 from helab.headless.access import read_access
 from helab.headless.errors import HeadlessError
-from helab.headless.session import Headless, Limits
+from helab.headless.session import Headless, Limits, RunRequest
 from helab.utils.constants import app_folder
 from helab_agent import pages, replies, service as service_module
 from helab_agent.jobs import KEPT, WAITING, Jobs
@@ -97,11 +98,12 @@ def test_nothing_is_reached_that_a_person_did_not_allow(service: Service, place:
     assert service.list_folders().value["folders"] == [] and not service.list_scripts().value["may_write"]
 
 
-def test_taking_a_folder_away_stops_its_running_job(service: Service, place: tuple[Path, str]) -> None:
-    _, folder = place
+def test_taking_a_folder_away_stops_its_running_job(service: Service, tmp_path: Path) -> None:
+    root, uuid = drive(tmp_path / "drive")
+    scripts, slow = my_scripts(tmp_path / "scripts", SCRIPT.replace("    return", "    import time; time.sleep(60)\n    return"))
+    folder = allow_only(root / "open", uuid, scripts=(scripts,))
     service.wait = 0.0
-    service.save_script("slow", SCRIPT.replace("    return", "    import time; time.sleep(60)\n    return"), "")
-    job = service.run_analysis(f"{folder}/run a", "agent:slow", "", {}, "numbers").value
+    job = service.run_analysis(f"{folder}/run a", slow, "", {}, "numbers").value
     assert job["state"] in ("waiting", "running")
     found = service.jobs.find(job["job"])
     limit = time.monotonic() + 30
@@ -154,6 +156,7 @@ def test_a_page_holds_text_as_text_and_only_the_newest_stay(tmp_path: Path, monk
     assert len(kept) == 4 and "mine.html" in kept and names[-1] in kept
 
 
+@needs_whole
 def test_an_agent_writes_a_script_reads_its_mistake_and_mends_it(service: Service, place: tuple[Path, str]) -> None:
     run = f"{place[1]}/run a"
     first = service.save_script("atoms", SCRIPT.replace("t_seconds", "t_secondz"), "first try").value
@@ -183,6 +186,7 @@ def test_an_agent_writes_a_script_reads_its_mistake_and_mends_it(service: Servic
         assert "switched off" in refused(work).message
 
 
+@needs_whole
 def test_the_examples_given_to_agents_work(service: Service, place: tuple[Path, str]) -> None:
     run = f"{place[1]}/run a"
     example = service.read_script("example", 0, 0).value["source"]
@@ -198,6 +202,34 @@ def test_the_examples_given_to_agents_work(service: Service, place: tuple[Path, 
     assert service.save_script("short", textwrap.dedent(short), "").value["loads"]
     value = service.run_analysis(run, "agent:short", "", {}, "numbers").value
     assert value["outputs"][0]["rows"] == 12
+
+
+def test_where_the_system_cant_close_it_in_no_agents_script_is_kept_or_run(
+        service: Service, place: tuple[Path, str], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Windows: low integrity doesn't keep a script from network drives, where raw data can be."""
+    service.scripts.save("earlier", SCRIPT)
+    monkeypatch.setattr("helab.headless.barrier.can_be_whole", lambda: False)
+    for work in (lambda: service.save_script("new", SCRIPT, ""), lambda: service.list_analyses("agent:earlier"),
+                 lambda: service.run_analysis(f"{place[1]}/run a", "agent:earlier", "", {}, "numbers")):
+        error = refused(work)
+        assert error.code == "barrier" and "network drives" in error.message
+    listed = service.list_scripts().value
+    assert listed["may_write"] is False and "Windows" in listed["why_not"] and service.scripts.names() == ["earlier"]
+    assert service.run_analysis(f"{place[1]}/run a", COUNTS, "", {}, "numbers").value["state"] == "completed"
+
+
+def test_the_compute_process_itself_refuses_an_unread_script_there(headless: Headless, tmp_path: Path) -> None:
+    """Whoever asks: the process that would run it looks at the barrier it has."""
+    root, _ = drive(tmp_path / "drive")
+    scripts, _ = my_scripts(tmp_path / "scripts")
+    request = RunRequest(str(root / "open" / "run a"), "", folder=str(scripts), unread=True)
+    if barrier.can_be_whole():
+        assert headless.run(request).answer["run"]["shots_used"] == 12
+    else:
+        assert refused(lambda: headless.run(request)).code == "barrier"
+        assert refused(lambda: headless.catalogue(str(scripts), unread=True)).code == "barrier"
+        assert headless.run(replace(request, unread=False)).answer["run"]["shots_used"] == 12
+    assert not barrier.Barrier("low integrity level", writes=True).whole and barrier.Barrier("x", writes=True, reads=True).whole
 
 
 def test_a_persons_script_folder_runs_only_when_ticked(service: Service, tmp_path: Path) -> None:
@@ -347,6 +379,7 @@ def test_a_column_keeps_what_tells_its_values_apart(values: Any, told: list[Any]
     json.dumps(given)
 
 
+@needs_whole
 def test_replies_say_no_place_and_quote_no_line_of_a_persons_script(service: Service, tmp_path: Path) -> None:
     root, uuid = drive(tmp_path / "SECRETPARENT")
     mine = tmp_path / "my scripts"
@@ -377,6 +410,7 @@ class Key(DatasetAnalysis):
     assert re.fullmatch("root://[0-9a-f]{16}", next(item["value"] for item in found["outputs"] if item["name"] == "key"))
 
 
+@needs_whole
 def test_a_script_that_hangs_as_it_loads_can_be_stopped(service: Service, place: tuple[Path, str]) -> None:
     service.wait = 1.0
     saved = service.save_script("hangs", "import time\ntime.sleep(1000)\n" + SCRIPT, "").value

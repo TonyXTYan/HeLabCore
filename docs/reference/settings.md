@@ -100,7 +100,7 @@ Below **agent** is what [AI agents](../how-to/agents.md) may do. Its boxes are s
 
 - The folders they may read, each with **Stop allowing**, which works at once. You allow one from its menu in the folder
   list: **Allow agents to read…**.
-- **Agents may write scripts** (on): they save scripts in a folder of their own and run them closed in.
+- **Agents may write scripts** (on; never on Windows, which can't close them in): they save scripts in a folder of their own and run them closed in.
 - **Your script folders that agents may run** (off, each).
 - **Open results folder**, **Open scripts folder** and **Open logs folder**: the pages, scripts and record of calls.
 

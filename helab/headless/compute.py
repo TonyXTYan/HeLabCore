@@ -439,6 +439,11 @@ def main(argv: list[str]) -> int:
         lines.send(answers, {"ready": False, "error": HeadlessError(
             "barrier", f"This computer can't close a script in ({why}), so only HeLab's bundled analyses run here.").to_json()})
         return 0
+    if config.get("need_whole") and not held.whole:
+        lines.send(answers, {"ready": False, "error": HeadlessError(
+            "barrier", "Scripts written by agents don't run on this computer: its operating system can't keep one from every "
+                       "other file, network drives included. HeLab's own analyses run.").to_json()})
+        return 0
     refused: list[str] = []
     barrier.install_guard([temp], refused.append)
     analyses = Analyses(folders)

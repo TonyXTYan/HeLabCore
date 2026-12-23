@@ -21,8 +21,9 @@ import anyio
 from mcp import Client, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-from agent_data import SCRIPT, allow_only, drive
+from agent_data import SCRIPT, allow_only, drive, mine, needs_whole
 from headless_data import snapshot
+from helab.headless.barrier import can_be_whole
 from helab.headless.session import Headless, Limits
 from helab.plugins import registry
 from helab.utils import cache_locks
@@ -86,27 +87,30 @@ def test_a_client_goes_from_folders_to_a_picture_and_a_page(service: Service, tm
         assert (await ask(client, "get_result", job=value["job"], table=table))[1]["values"]
         result, value = await ask(client, "run_analysis", run=f"{folder}/../private/run b", analysis="helab.release_time")
         assert result.is_error and value["error"] == "not_found"
-        assert (await ask(client, "save_script", name="atoms", source=SCRIPT))[1]["loads"] is True
-        assert (await ask(client, "run_analysis", run=run, analysis="agent:atoms", show="interactive"))[1]["page"]["file"]
+        assert (await ask(client, "run_analysis", run=run, analysis="helab.release_time", show="interactive"))[1]["page"]["file"]
+        result, value = await ask(client, "save_script", name="atoms", source=SCRIPT)
+        if can_be_whole():
+            assert value["loads"] is True
+            assert (await ask(client, "run_analysis", run=run, analysis="agent:atoms"))[1]["analysis"]["origin"] == "agent"
+        else:
+            assert result.is_error and value["error"] == "barrier"
         # (Inputs that don't fit a tool's schema never reach it.)
         assert (await client.call_tool("run_analysis", {"run": run, "analysis": "helab.release_time", "show": "film"})).is_error
     talk(make_server(service, log, "0"), mode, story)
     assert snapshot(root) == before
     lines = [json.loads(line) for line in next((tmp_path / "logs").iterdir()).read_text(encoding="utf-8").splitlines()]
-    assert [line["tool"] for line in lines][:3] == ["list_folders", "list_runs", "check_run"] and {line["outcome"] for line in lines} == {"ok", "not_found"}
+    assert [line["tool"] for line in lines][:3] == ["list_folders", "list_runs", "check_run"] and {line["outcome"] for line in lines} - {"barrier"} == {"ok", "not_found"}
     assert str(root) not in json.dumps(lines)
 
 
 def test_a_slow_run_gives_a_job_that_can_be_stopped(service: Service, tmp_path: Path) -> None:
     root, uuid = drive(tmp_path / "drive")
-    run = f"{allow_only(root / 'open', uuid)}/run a"
+    scripts, slow = mine(tmp_path / "scripts", SCRIPT.replace("    return", "    import time; time.sleep(90)\n    return"))
+    run = f"{allow_only(root / 'open', uuid, scripts=(scripts,))}/run a"
     service.wait = 0.5
 
     async def story(client: Client) -> None:
-        _, saved = await ask(client, "save_script", name="slow", source=SCRIPT.replace("    return", "    import time; time.sleep(90)\n    return"))
-        while "job" in saved and saved["state"] != "completed":
-            _, saved = await ask(client, "get_result", job=saved["job"], wait_s=5)
-        _, value = await ask(client, "run_analysis", run=run, analysis="agent:slow")
+        _, value = await ask(client, "run_analysis", run=run, analysis=slow)
         assert value["state"] in ("waiting", "running")
         # Another call is answered meanwhile.
         assert (await ask(client, "list_folders"))[1]["folders"]
@@ -166,7 +170,8 @@ def test_nothing_outlives_the_client(tmp_path: Path, how: str) -> None:
     """The client closes the streams, or the server is killed, during a script that never returns."""
     import psutil
     root, uuid = drive(tmp_path / "drive")
-    run = f"{allow_only(root / 'open', uuid)}/run a"
+    scripts, forever = mine(tmp_path / "scripts", SCRIPT.replace("    return", "    while True: pass\n    return"))
+    run = f"{allow_only(root / 'open', uuid, scripts=(scripts,))}/run a"
     command, environment = server_command(tmp_path / "site", "serve")
     server = subprocess.Popen(command, env=environment, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     try:
@@ -182,10 +187,7 @@ def test_nothing_outlives_the_client(tmp_path: Path, how: str) -> None:
         say(id=1, method="initialize", params={"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}})
         assert b"serverInfo" in server.stdout.readline()
         say(method="notifications/initialized")
-        mark = tmp_path.name
-        call(2, "save_script", name="forever", source=SCRIPT.replace("    return", "    while True: pass\n    return"), note=mark)
-        assert b"loads" in server.stdout.readline()
-        call(3, "run_analysis", run=run, analysis="agent:forever")
+        call(2, "run_analysis", run=run, analysis=forever)
         children: list[psutil.Process] = []
         limit = time.monotonic() + 40
         while time.monotonic() < limit and not any(child.is_running() and child.cpu_times().user > 4 for child in children):
@@ -206,6 +208,7 @@ def test_nothing_outlives_the_client(tmp_path: Path, how: str) -> None:
         server.wait(20)
 
 
+@needs_whole
 def test_a_text_that_cant_be_sent_doesnt_end_the_server(service: Service, tmp_path: Path) -> None:
     root, uuid = drive(tmp_path / "drive")
     run = f"{allow_only(root / 'open', uuid)}/run a"

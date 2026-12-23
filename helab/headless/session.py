@@ -88,6 +88,8 @@ class RunRequest:
         links: Whether shot files that are links are followed.
         within: With this allowed folder, ``path`` is a name below it (``helab.headless.browse``), looked up in the
             reader; links are never followed then.
+        unread: Whether nobody has read the script in ``folder`` (an agent wrote it): it then runs only where the system
+            keeps it from every other file (``barrier.Barrier.whole``), which Windows can't.
     """
     path: str
     analysis: str
@@ -98,6 +100,7 @@ class RunRequest:
     origin: str = "script folder"
     links: bool = True
     within: AllowedFolder | None = None
+    unread: bool = False
 
 
 @dataclass(frozen=True)
@@ -355,7 +358,7 @@ class Headless:
                 reader.request({"load": request.path if request.within else os.path.abspath(request.path), "out": copied,
                                 "settings": settings.to_json(), "links": request.links, **_within(request.within)},
                                self.limits.seconds, self.limits.quiet, cancel, progress)
-                compute = self._computing(settings, request.folder, cancel)
+                compute = self._computing(settings, request.folder, cancel, request.unread)
                 left = max(1.0, self.limits.seconds - (time.monotonic() - started))
                 answer = compute.request({"run": copied, "out": out, "analysis": request.analysis, "action": request.action,
                                           "settings": dict(request.settings), "picture": request.picture,
@@ -403,14 +406,14 @@ class Headless:
                 shutil.rmtree(copied, ignore_errors=True)
                 self._rest()
 
-    def catalogue(self, folder: str = "", cancel: threading.Event | None = None) -> dict[str, Any]:
+    def catalogue(self, folder: str = "", cancel: threading.Event | None = None, unread: bool = False) -> dict[str, Any]:
         """The analyses and their settings: the bundled ones, and with ``folder`` that script folder's too:
-        ``{"analyses": […], "errors": […]}``. Loading a folder runs its files' own code, closed in."""
+        ``{"analyses": […], "errors": […]}``. Loading a folder runs its files' own code, closed in; ``unread`` as in ``RunRequest``."""
         with self._lock:
             settings = self._settings()
             self._open(settings)
             try:
-                return self._computing(settings, folder, cancel).request({"catalogue": True}, self.limits.start, self.limits.start, cancel)
+                return self._computing(settings, folder, cancel, unread).request({"catalogue": True}, self.limits.start, self.limits.start, cancel)
             finally:
                 if folder:
                     self._end_compute()
@@ -487,11 +490,11 @@ class Headless:
             self._reads = places
         return self._reader
 
-    def _computing(self, settings: RunSettings, folder: str, cancel: threading.Event | None = None) -> Child:
+    def _computing(self, settings: RunSettings, folder: str, cancel: threading.Event | None = None, unread: bool = False) -> Child:
         if folder or self._compute is not None and not self._compute.alive():
             self._end_compute()
         if self._compute is None:
-            self._compute = Child("compute", {"folders": [os.path.abspath(folder)] if folder else [], "need_barrier": bool(folder)},
+            self._compute = Child("compute", {"folders": [os.path.abspath(folder)] if folder else [], "need_barrier": bool(folder), "need_whole": bool(folder) and unread},
                                   os.path.join(self._home, "compute"), os.path.join(self._home, "runs"), self.limits,
                                   settings, cancel)
         return self._compute

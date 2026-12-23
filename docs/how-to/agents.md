@@ -64,14 +64,15 @@ Asked for an *interactive* plot, the agent has HeLab save a page with zoom and v
 
 ## Scripts agents write
 
-Agents save scripts in a folder of their own, every version, and run them on a copy of a run's shots. The operating system
-closes those runs in:
+On macOS and Linux, agents save scripts in a folder of their own, every version, and run them on a copy of a run's shots.
+The operating system closes those runs in. **On Windows agents can't write scripts**, because Windows can't keep one from
+your network drives and other files: they run HeLab's analyses, and your script folders that you tick.
 
-| | A script can't write outside its own folder | It can't read your files | It can't use the network |
+| | A script can't write outside its own folder, whatever the drive | It can't read your files | It can't use the network |
 |---|---|---|---|
 | macOS | yes | yes | yes |
 | Linux (6.2 or later) | yes | yes | yes, for TCP from 6.7 |
-| Windows | yes, on local drives | **no** | **no**, only Python's own ways are stopped |
+| Windows (your ticked folders only) | on the computer's own drives; on a network drive only Python's own ways are stopped | **no** | **no**, only Python's own ways are stopped |
 
 Where the system can't do this, scripts don't run and HeLab's own analyses still do. `helab agent check` tells you.
 

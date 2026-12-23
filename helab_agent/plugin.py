@@ -77,7 +77,8 @@ def check(host: Host) -> int:
                 else:
                     print("Barrier: works. A script can't write outside its own folder"
                           + ("; it can't read there either" if about.endswith("read no") else
-                             ". It could read other files (this system has no barrier for that)"))
+                             ". It could still read other files, and write to network drives past Python's own guard, so "
+                             "scripts written by agents don't run here"))
             except HeadlessError as error:
                 good = False
                 print(f"Barrier: {error.message} Scripts won't run for agents; HeLab's own analyses do.")

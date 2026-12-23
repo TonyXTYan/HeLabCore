@@ -37,7 +37,8 @@ Reading a result:
 - "origin": "agent" means a script an agent wrote made the numbers, not one of HeLab's analyses. Say so when you report them.
 
 Your own analyses: save_script keeps a Python script (every version), run_analysis runs it as "agent:<name>" or
-"agent:<name>@<version>". It works on a copy of the shots, closed in: no files elsewhere, no network, no programs. In short:
+"agent:<name>@<version>". It works on a copy of the shots, closed in: no files elsewhere, no network, no programs.
+On Windows this is refused, as it can't be closed in there. In short:
 
     from helab.scripts.quick import quickplot
 

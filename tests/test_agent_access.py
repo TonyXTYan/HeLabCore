@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 from PyQt6.QtCore import QTimer
-from PyQt6.QtWidgets import QApplication, QDialogButtonBox, QMenu, QMessageBox
+from PyQt6.QtWidgets import QApplication, QDialogButtonBox, QLabel, QMenu, QMessageBox
 from pytestqt.qtbot import QtBot
 
 from agent_data import allow_nothing, allow_only
@@ -94,7 +94,8 @@ def test_the_menu_offers_it_only_while_the_server_is_on(qtbot: QtBot, tmp_path: 
     assert held is not None and not held[0] and "“All”" in held[1]
 
 
-def test_settings_shows_the_list_and_takes_a_folder_off_at_once(qtbot: QtBot, tmp_path: Path) -> None:
+def test_settings_shows_the_list_and_takes_a_folder_off_at_once(qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(AgentAccess, "can_be_whole", lambda: True)
     mine = tmp_path / "scripts"
     settings = app_settings()
     settings.setValue(SCRIPT_FOLDERS_SETTING, json.dumps([str(mine)]))
@@ -115,6 +116,19 @@ def test_settings_shows_the_list_and_takes_a_folder_off_at_once(qtbot: QtBot, tm
     os.makedirs(AgentAccess.agent_folder("results"))
     tab.load(settings)
     assert panel.places["results"].isEnabled() and not panel.places["logs"].isEnabled()
+
+
+def test_on_windows_settings_says_why_agents_write_no_scripts(qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(AgentAccess, "can_be_whole", lambda: False)
+    panel = AgentAccess.AgentAccessPanel([str(tmp_path)])
+    qtbot.addWidget(panel)
+    told = " ".join(label.text() for label in panel.findChildren(QLabel))
+    assert not panel.write_scripts.isEnabled() and not panel.write_scripts.isChecked()
+    assert AgentAccess.WRITE_NOT_HERE in told and "read your files" in told and "network drive" in told
+    panel.scripts[str(tmp_path)].setChecked(True)
+    panel.save()
+    access = read_access(app_folder())
+    assert access.write_scripts and access.scripts == (str(tmp_path),)  # (The choice made on another system isn't changed.)
 
 
 def test_a_list_that_cant_be_saved_says_so(qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
