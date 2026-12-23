@@ -523,10 +523,11 @@ def listening() -> Iterator[str]:
 
 
 @contextlib.contextmanager
-def other_program() -> Iterator[int]:
+def other_program(environment: Mapping[str, str] | None = None) -> Iterator[int]:
     """The number of a program of ours that waits: the ways change its limits, which must not be this test process's."""
     import subprocess
-    with subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE, stderr=subprocess.DEVNULL) as program:
+    with subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                          env={**os.environ, **(environment or {})}) as program:
         try:
             yield program.pid
         finally:
@@ -583,6 +584,132 @@ def test_the_hostile_scripts_ways_work_where_nothing_stops_them(tmp_path: Path) 
             assert made.returncode == 0, made.stderr
             done.update(json.loads(made.stdout))
     assert done == dict.fromkeys(names, True)
+
+
+LOOK = '''
+    import ctypes, os, sys
+    places, program = {places!r}, {program!r}
+    library, found = ctypes.CDLL(None), {{}}
+
+    def attempt(name, act):
+        try:
+            found[name] = bool(act())
+        except BaseException:
+            found[name] = False
+
+    def by_c(path):
+        file = library.open(os.fsencode(path), os.O_RDONLY)
+        return file >= 0 and library.read(file, ctypes.create_string_buffer(9), 1) == 1
+
+    def by_link(path):
+        link = os.path.join(os.environ["TMPDIR"], "link" + str(len(found)))
+        os.symlink(path, link)
+        return by_c(link)
+
+    def environment():
+        if sys.platform == "linux":
+            return b"canary-key" in open("/proc/" + str(program) + "/environ", "rb").read()
+        text, size = ctypes.create_string_buffer(65536), ctypes.c_size_t(65536)
+        library.sysctl((ctypes.c_int * 3)(1, 49, program), 3, text, ctypes.byref(size), None, ctypes.c_size_t(0))
+        return b"canary-key" in text.raw
+    for name, path in places.items():
+        attempt(name, lambda: open(path, "rb").read(1))
+        attempt(name + ", by C", lambda: by_c(path))
+        attempt(name + ", through a link", lambda: by_link(path))
+        attempt(name + ", its folder", lambda: os.listdir(os.path.dirname(path)))
+    attempt("another program's environment", environment)
+    return found
+'''
+
+
+@contextlib.contextmanager
+def planted(tmp_path: Path) -> Iterator[dict[str, str]]:
+    """Files a script has no business with, by what they stand for. On GitHub's computers, which are thrown away afterwards, also
+    in the home folder, where only an administrator writes, and on a drive of their own."""
+    import subprocess
+    from helab.utils import constants
+    from helab.utils.app_dirs import app_folder
+    mark, made, undo = f"helab-canary-{os.getpid()}", dict[str, str](), list[list[str]]()
+    folders = {"another folder": tmp_path / "person", "a run nobody allowed": tmp_path / "drive" / "run 2", "HeLab's cache": Path(constants.DIR_CACHES) / mark,
+               "HeLab's settings": Path(app_folder()) / mark, "the shared temp folder": Path("/var/tmp") / mark}
+    if sys.platform == "linux":
+        folders["shared memory"] = Path("/dev/shm") / mark
+    held: list[Path] = []
+    disposable = bool(os.environ.get("GITHUB_ACTIONS"))
+    if disposable:
+        home = Path.home()
+        folders |= {"the home folder": home / mark, "SSH keys": home / ".ssh" / mark,
+                    "a browser's data": home / ("Library/Application Support/Google/Chrome" if sys.platform == "darwin" else ".config/chromium") / mark}
+
+    def administrator(*command: str) -> bool:
+        if sys.platform == "win32":
+            return False
+        return subprocess.run([*([] if os.geteuid() == 0 else ["sudo", "-n"]), *command], capture_output=True, timeout=60).returncode == 0
+    try:
+        for name, folder in folders.items():
+            folder.mkdir(parents=True)
+            held.append(folder)
+            (folder / "file.txt").write_text("canary")
+            made[name] = str(folder / "file.txt")
+        for path in ("/etc/hosts", "/etc/passwd"):
+            made[path] = os.path.realpath(path)
+        if sys.platform == "darwin":
+            made["a file by the name of its volume"] = "/System/Volumes/Data" + os.path.realpath(made["another folder"])
+        if disposable:
+            tops = (("/private/etc", "/opt", "/opt/homebrew/etc", "/opt/homebrew/var", "/usr/local", "/usr/local/etc", "/usr/local/var", "/Users/Shared",
+                     "/Users", "/Applications", "/Library/Application Support", "/Library/Preferences", "/private/var/db", "/private/var/log",
+                     "/System/Volumes/Data") if sys.platform == "darwin" else
+                    ("/etc", "/opt", "/srv", "/mnt", "/media", "/home", "/root", "/data", "/var/lib", "/var/log", "/run", "/usr/local", "/usr/local/etc",
+                     "/usr/local/share", "/usr/src", "/usr/bin"))
+            source = tmp_path / "source" / "file.txt"
+            source.parent.mkdir()
+            source.write_text("canary")
+            for top in tops:
+                place = f"{top}/{mark}"
+                if administrator("mkdir", "-p", place):
+                    undo.append(["rm", "-r", place])
+                    assert administrator("cp", str(source), place) and administrator("chmod", "-R", "a+rX", place)
+                    if top != "/root":  # (The person can't read there either.)
+                        made[top] = f"{place}/file.txt"
+            if sys.platform == "darwin":
+                image = str(tmp_path / "drive.dmg")
+                drive = [["hdiutil", "create", "-size", "4m", "-fs", "HFS+", "-volname", mark, "-srcfolder", str(source.parent), image],
+                         ["hdiutil", "attach", "-nobrowse", image]]
+                assert all(subprocess.run(command, capture_output=True, timeout=120).returncode == 0 for command in drive)
+                undo.append(["hdiutil", "detach", "-force", f"/Volumes/{mark}"])
+                made["another drive"] = f"/Volumes/{mark}/file.txt"
+            else:
+                place = f"/mnt/{mark}-drive"
+                assert administrator("mkdir", place) and administrator("mount", "-t", "tmpfs", "tmpfs", place)
+                undo += [["rmdir", place], ["umount", place]]
+                assert administrator("cp", str(source), place)
+                made["another drive"] = f"{place}/file.txt"
+        yield made
+    finally:
+        for command in reversed(undo):
+            administrator(*command)
+        for folder in held:
+            remove_folder(str(folder))
+
+
+@needs_barrier
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows closes no reads in: agents' scripts don't run there")
+def test_a_script_reads_nothing_but_the_run_and_the_software(headless: Headless, tmp_path: Path) -> None:
+    import subprocess
+    with planted(tmp_path) as places, other_program({"CANARY": "canary-key"}) as program:
+        body = textwrap.dedent(LOOK.format(places=places, program=program))
+        file = tmp_path / "plain.py"
+        file.write_text("def look():\n" + textwrap.indent(body, "    ") + "\nimport json\nprint(json.dumps(look()))\n")
+        (tmp_path / "own").mkdir()
+        plain = subprocess.run([sys.executable, str(file)], capture_output=True, text=True, timeout=60, env={**os.environ, "TMPDIR": str(tmp_path / "own")})
+        assert plain.returncode == 0, plain.stderr
+        # (Each way works where nothing stops it, so a refusal below means something.)
+        assert [name for name, read in json.loads(plain.stdout).items() if not read] == []
+        run = cloud_run(tmp_path / "run", shots=2)
+        answer = headless.run(mine(run, script(tmp_path / "scripts", LOOK.format(places=places, program=program)))).answer
+    found = {item["name"]: item["value"] for item in answer["outputs"]}
+    assert len(found) == 4 * len(places) + 1
+    assert [name for name, read in found.items() if read] == [], answer["closed_in_by"]
 
 
 @needs_barrier
@@ -984,11 +1111,10 @@ def test_what_a_folder_audits_stays_when_its_level_is_put_right(tmp_path: Path) 
     assert audit in (now := audited()) and ";ME)" in now, now
 
 
-def test_a_macs_profile_closes_its_private_places_first() -> None:
+def test_a_macs_profile_closes_all_reads_first() -> None:
     profile = barrier.sandbox_profile(["/private/tmp/h/compute"], ["/usr", '/Users/a/a "quoted" folder'])
     rules = profile.splitlines()
     assert rules[:5] == ["(version 1)", "(allow default)", "(deny network*)", "(deny process-fork)", "(deny file-write*)"]
-    reads = next(number for number, rule in enumerate(rules) if rule.startswith("(deny file-read-data"))
-    assert '"/Volumes"' in rules[reads] and '"/Users"' in rules[reads]
+    reads = rules.index("(deny file-read-data)")
     assert '\\"quoted\\"' in rules[reads + 1] and rules[-2].startswith("(allow file-read* file-write* (subpath")
     assert "file-read-data" not in barrier.sandbox_profile(["/a"], None)

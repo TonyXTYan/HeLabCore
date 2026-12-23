@@ -40,7 +40,8 @@ TEXT_WIDTH = 520
 NO_FOLDER = "No folder is allowed yet."
 WRITE = "Agents may write scripts"
 WRITE_TIP = ("Agents save analysis scripts in a folder of their own and run them on a copy of a run's shots, closed in by the "
-             "operating system. None ever runs in this window.")
+             "operating system. A script can read that copy, Python and the system's software, and nothing else: it can see that a file "
+             "or a drive is there, not what is in it. None ever runs in this window.")
 WRITE_NOT_HERE = ("Not on Windows: it can't keep a script nobody has read from your network drives and other files. Agents still run "
                   "HeLab's own analyses, and your script folders ticked below.")
 SCRIPTS_WINDOWS = ("Windows closes these in only partly: a script can read any of your files, and one that goes around Python could "

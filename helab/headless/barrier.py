@@ -18,11 +18,13 @@ What the system's layer covers differs, and ``Barrier`` says what holds here:
 System     Writes outside its folders     Reads outside the readable ones Network
 =========  =============================  ==============================  =======================
 Linux      refused                        refused                         refused
-macOS      refused                        home folders and volumes        refused
-                                          refused
+macOS      refused                        refused                         refused
 Windows    refused on local drives; a     not refused                     not refused
            network drive's server decides
 =========  =============================  ==============================  =======================
+
+"Readable" is the software alone (``readable_here``): Python, its packages, HeLab, the system's libraries and fonts. Whether a
+file is there, its size and dates, and the names of connected drives can be seen everywhere.
 
 Landlock doesn't cover a file's dates, mode and attributes, nor local sockets, through which another program can be asked to
 start one: the filter refuses those, and every new process. macOS lets a process lower the priority of the person's other
@@ -364,9 +366,6 @@ def _landlock(writable: Sequence[str], readable: Sequence[str] | None) -> Barrie
 SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 # Set for a process started through ``wrapped``, which then knows it is closed in.
 SANDBOXED_ENV = "HELAB_HEADLESS_SANDBOXED"
-# Where data and people's own files are on a Mac; the rest of the system's files stay readable.
-_MAC_PRIVATE = ("/Users", "/Volumes", "/Network", "/private/tmp", "/private/var/folders")
-
 # Fonts, the system's log and names of users.
 _MAC_SERVICES = ("com.apple.fonts", "com.apple.FontObjectsServer", "com.apple.FontServer", "com.apple.logd", "com.apple.system.logger",
                  "com.apple.diagnosticd", "com.apple.system.notification_center", "com.apple.system.opendirectoryd.libinfo",
@@ -391,10 +390,14 @@ def sandbox_profile(writable: Sequence[str], readable: Sequence[str] | None) -> 
     rules += [f"(if (defined? '{name}) (deny {name}))" for name in (
         "lsopen", "appleevent-send", "job-creation", "user-preference-write", "user-preference-read", "file-link", "file-clone")]
     if readable is not None:
-        rules.append(f"(deny file-read-data {' '.join(f'(subpath {_quoted(path)})' for path in _MAC_PRIVATE)})")
-        # (The writable folders too, by the same name: a rule for ``file-read-data`` is asked before one for
-        # ``file-read*``, wherever it stands.)
-        rules.append(f"(allow file-read-data {under([*readable, *writable])})")
+        # (Everything but what is named, folders' lists too. The writable folders by the same name: a rule for ``file-read-data`` is
+        # asked before one for ``file-read*``, wherever it stands. A program's start reads the list of ``/``.)
+        rules.append("(deny file-read-data)")
+        rules.append(f'(allow file-read-data (literal "/") (literal "/dev/null") (literal "/dev/dtracehelper") '
+                     f'{under([*readable, *writable])})')
+        # (Another program's command line and environment, where a key can be.)
+        rules += ["(if (defined? 'process-info*) (deny process-info*))", "(if (defined? 'process-info*) (allow process-info* (target self)))",
+                  "(if (defined? 'sysctl-name-prefix) (deny sysctl-read (sysctl-name-prefix \"kern.procargs\")))"]
     rules.append(f'(allow file-read* file-write* {under(writable)} (literal "/dev/null") (literal "/dev/dtracehelper"))')
     # (The folders themselves stay where they are: a link in one's place would have the next process write where it leads.)
     rules.append(f"(deny file-write-unlink {' '.join(f'(literal {_quoted(os.path.realpath(path))})' for path in writable)})")
@@ -579,10 +582,35 @@ def close_in(writable: Sequence[str], readable: Sequence[str] | None) -> Barrier
     raise BarrierUnavailable(f"HeLab knows no way on {sys.platform}")
 
 
+# Of a folder Python is installed in, what it and its packages are in: the folder itself can be ``/usr``, or a person's own.
+_PYTHONS_PARTS = ("lib", "lib64", "lib32", "pyvenv.cfg", "Python", "Resources", "Frameworks")
+# (Python's ``mimetypes`` stops at one that is there and can't be read.)
+_MIME_TYPES = tuple(f"/etc/{place}mime.types" for place in ("", "httpd/", "httpd/conf/", "apache/", "apache2/")) \
+    + tuple(f"/usr/local/{place}/mime.types" for place in ("etc", "etc/httpd/conf", "lib/netscape"))
+# The system's software: libraries, fonts, time zones. Never a folder that also holds what people or services keep.
+_LINUX_SYSTEM = (
+    "/usr/lib", "/usr/lib64", "/usr/lib32", "/usr/share", "/usr/local/lib", "/usr/local/lib64", "/usr/local/share/fonts",
+    "/lib", "/lib64", "/lib32", "/nix/store",
+    "/etc/ld.so.cache", "/etc/fonts", "/var/cache/fontconfig", "/etc/localtime", "/etc/os-release",
+    "/etc/ssl/openssl.cnf", "/etc/pki/tls/openssl.cnf", *_MIME_TYPES,
+    # (Of /proc, this process's own folder and the computer's facts: never another process's.)
+    "/proc/self", "/proc/cpuinfo", "/proc/meminfo", "/proc/stat", "/proc/filesystems", "/proc/sys/vm/overcommit_memory",
+    "/sys/devices/system", "/dev/urandom", "/dev/random")
+_MAC_SYSTEM = (
+    "/System/Library", "/System/Cryptexes", "/System/iOSSupport", "/System/Volumes/Preboot", "/Library/Apple", "/Library/ColorSync",
+    "/Library/Fonts",
+    "/usr/lib", "/usr/share", "/private/var/db/dyld", "/private/var/db/timezone", "/private/etc/ssl/openssl.cnf", *_MIME_TYPES,
+    # (What Homebrew's and MacPorts' Python links to: not their ``etc`` and ``var``, where services keep databases.)
+    *(f"{place}/{part}" for place in ("/opt/homebrew", "/usr/local") for part in ("Cellar", "Frameworks", "lib", "opt")),
+    "/opt/local/lib", "/opt/local/libexec", "/opt/local/Library/Frameworks",
+    "/dev/urandom", "/dev/random", "/dev/zero", "/dev/autofs_nowait")
+
+
 def _import_roots() -> list[str]:
     """Where Python, its packages, HeLab and the system's libraries are: what any process needs to read."""
-    roots = [sys.prefix, sys.base_prefix, sys.exec_prefix, os.path.dirname(os.path.realpath(sys.executable)),
-             os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) + os.sep + "helab",
+    here = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    roots = [*(os.path.join(prefix, part) for prefix in (sys.prefix, sys.base_prefix, sys.exec_prefix) for part in _PYTHONS_PARTS),
+             sys.executable, getattr(sys, "_base_executable", ""), os.path.join(here, "helab"),
              *(entry for entry in sys.path if entry and os.path.isabs(entry) and "site-packages" in entry)]
     if bundle := getattr(sys, "_MEIPASS", ""):
         roots.append(str(bundle))
@@ -590,11 +618,7 @@ def _import_roots() -> list[str]:
         contents = os.path.dirname(os.path.dirname(os.path.realpath(sys.executable)))
         if sys.platform == "darwin" and os.path.basename(contents) == "Contents":
             roots.append(contents)
-    if sys.platform == "linux":
-        # (Of /proc, this process's own folder and the computer's facts: never another process's.)
-        roots += ["/usr", "/lib", "/lib64", "/lib32", "/bin", "/sbin", "/etc", "/nix", "/sys/devices/system", "/sys/fs/cgroup",
-                  "/proc/self", "/proc/cpuinfo", "/proc/meminfo", "/proc/stat", "/proc/sys", "/proc/filesystems",
-                  "/dev/urandom", "/dev/random"]
+    roots += _LINUX_SYSTEM if sys.platform == "linux" else _MAC_SYSTEM if sys.platform == "darwin" else ()
     return list(dict.fromkeys(os.path.realpath(root) for root in roots if root and os.path.exists(root)))
 
 

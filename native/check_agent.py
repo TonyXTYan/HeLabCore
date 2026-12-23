@@ -29,6 +29,20 @@ SCRIPT = '''from helab.scripts.quick import quickplot
 def atoms(shots):
     return [(shot.id, len(shot.t_seconds)) for shot in shots]
 '''
+# Which of these a script can read: all of them where nothing stops it.
+LOOK = '''from helab.scripts.quick import quickplot
+
+def read(path):
+    try:
+        with open(path, "rb") as file:
+            return len(file.read(1))
+    except OSError:
+        return 0
+
+@quickplot("Look", xlabel="File", ylabel="Read")
+def look(shots):
+    return [(number, read(path)) for number, path in enumerate({places!r})]
+'''
 
 
 class Server:
@@ -145,8 +159,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             else:
                 saved, _ = server.tool("save_script", name="atoms", source=SCRIPT)
                 own, _ = server.tool("run_analysis", run=run, analysis="agent:atoms")
+                private = [str(path) for path in (place / "data" / "run 1" / "d_txy_forc1.txt", place / "settings.ini",
+                                                  place / "app" / "agent-access.json", Path(os.path.realpath("/etc/hosts")))]
+                if not all(Path(path).read_bytes()[:1] for path in private):
+                    raise SystemExit("One of the files a script mustn't read can't be read here either")
+                server.tool("save_script", name="look", source=LOOK.format(places=private))
+                seen, _ = server.tool("run_analysis", run=run, analysis="agent:look")
                 script = {"loads a script": saved["loads"],
-                          "runs a script": sum(row[1] for row in own["outputs"][0]["values"]) == events}
+                          "runs a script": sum(row[1] for row in own["outputs"][0]["values"]) == events,
+                          "keeps a script from other files": [row[1] for row in seen["outputs"][0]["values"]] == [0] * 4}
             facts = {
                 "lists the run": [item["run"] for item in listed["runs"]] == [run],
                 "counts every event": checked["events"]["total"] == value["run"]["events"] == events,

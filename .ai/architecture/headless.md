@@ -70,9 +70,15 @@ needs a local web server); a plot only Plotly can draw gives a note instead.
 
 | System | How | Not covered |
 |---|---|---|
-| Linux 6.2+ (x86-64, ARM64) | Landlock and a seccomp filter (`call_filter`: no new process, socket, `io_uring`, shared memory or keys; nothing done to another process, limits and signals through `fcntl` included; no change of a file's mode, dates or attributes), set by the process on itself before any thread or NumPy import | whether a file is there, its size and dates |
-| macOS | started through `sandbox-exec` with a profile (`sandbox_profile`; only the services in `_MAC_SERVICES`: others start programs or write preferences for whoever asks) | reads of system files; lowering another program's priority, which slows it |
+| Linux 6.2+ (x86-64, ARM64) | Landlock and a seccomp filter (`call_filter`: no new process, socket, `io_uring`, shared memory or keys; nothing done to another process, limits and signals through `fcntl` included; no change of a file's mode, dates or attributes), set by the process on itself before any thread or NumPy import | what can be seen of a file without reading it: that it is there, its size and dates; the names of connected drives |
+| macOS | started through `sandbox-exec` with a profile (`sandbox_profile`; only the services in `_MAC_SERVICES`: others start programs or write preferences for whoever asks) | the same; lowering another program's priority, which slows it |
 | Windows | low integrity level and a one-process job | reads and the network; a network drive's server decides about writes |
+
+A compute process reads the software alone, by a list of what is allowed (`readable_here`), never of what isn't: Python's own
+`lib` and packages, HeLab, the system's libraries, fonts and time zones, a few files of `/etc` by name. Not the rest of `/etc`,
+`/usr`, `/opt`, `/Library` or any drive, nor another program's environment. A library that needs one more file gets that file on the
+list. `test_a_script_reads_nothing_but_the_run_and_the_software` plants files in all these places (most of them on GitHub's
+computers only), `native/check_agent.py` some for the packaged app.
 
 The reader (HeLab's code alone) has no such level on Windows, only the job: a low process writes to every folder marked low,
 and the reader needs the disk cache's, which can hold the only copy of an archived run's raw pulses. `usual_label` gives a

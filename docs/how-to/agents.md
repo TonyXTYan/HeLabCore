@@ -78,6 +78,13 @@ your network drives and other files: they run HeLab's analyses, and your script 
 | Linux (6.2 or later, x86-64 or ARM64) | yes | yes | yes |
 | Windows (your ticked folders only) | on the computer's own drives; on a network drive only Python's own ways are stopped | **no** | **no**, only Python's own ways are stopped |
 
+On macOS and Linux a script can read the copy of the run, its own folder and the software it runs on: Python and its packages,
+HeLab, the system's libraries and fonts. Everything else is refused: your home folder, other people's, other drives and network
+shares, HeLab's settings and cache, runs you didn't allow, passwords and keys of other programs. What stays visible:
+
+- that a file or folder exists at a place the script guesses, its size and dates, and the names of connected drives,
+- the software itself. Anything of yours put into Python's packages folder counts as software.
+
 Where the system can't do this, scripts don't run and HeLab's own analyses still do. `check` tells you.
 
 HeLab takes the places of your folders out of its replies. A script could still find ways to say where it runs, so give an
