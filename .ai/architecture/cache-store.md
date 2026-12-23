@@ -305,10 +305,13 @@ raw file is listed; the two priority modes share one view; whole rows in Make ro
     - **The move:** `CacheStore.repoint`, one transaction, only while both folders' cached data is what was compared
       (`Held.token`). Raw layers, TXY layers with their views, the dataset, results and `SETTINGS_TABLES` change `path`; times
       are set to the new files' (layer entries, fingerprints, `raw_times`, signatures). What `new` has stays, and shots only `old` has join its layers (`_merge_txy`, their segments
-      renumbered); for settings and results the newer one. `old`'s epochs are bumped, `new`'s `job_seq` is raised to `old`'s. Its records (summary, history,
+      renumbered); for settings and results the newer one. `old`'s epochs are bumped, what moves gets a new `job_seq`,
+      so a job of `new` already running can't replace it. A layer joined from two TXY readers' data loses its views'
+      `txy_reader`, so the next load reads it again. Its records (summary, history,
       listing) stay behind. Then HeLab's folder of converted TXY is renamed with its index rows (`TxyIndex.move_folder`).
     - **Refused:** `differs`, `not_there`, `no_root`, `same`, `waiting` (a save or result waits for an answer), `occupied` (`new` has cached
-      data of other files), `original_there`, `changed` (a save meanwhile), `failed` (its cached data can't be
+      data of other files), `original_there`, `unsettled` (a file there is within the
+      settle time or dated in the future: nothing is read), `changed` (a save, or its files there, meanwhile), `failed` (its cached data can't be
       read; the other runs go on), `nothing`.
     - **UI:** `helab/views/RepointDialogs.py` (`Repointing`), from `LastCopiesDialog`'s button, a folder's right-click menu and
       Settings › Cache › Find moved runs… (`cache_clear` action `look`: the question with nothing to clear). Runs moved while a

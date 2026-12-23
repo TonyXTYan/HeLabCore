@@ -22,11 +22,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import hashlib
+import math
 import os
+import time
 from typing import Any, Collection, Iterable, Literal, Mapping, NamedTuple, TYPE_CHECKING
 from urllib.parse import unquote
 
-from helab.io_ops import helab_txy, stores
+from helab.io_ops import fingerprints, helab_txy, stores
 from helab.io_ops.events import DifferentFile, RepointedEvent, RepointedRun
 from helab.io_ops.infra import Emit, Heartbeat, Pause, _guard, _isdir, _trace, _traced_error, emit
 from helab.io_ops.looking import Found, Looker, shown_path
@@ -53,6 +55,7 @@ class _Match:
     matlab: dict[int, int] = field(default_factory=dict)
     unmade: set[str] = field(default_factory=set)
     differ: list[DifferentFile] = field(default_factory=list)
+    unsettled: list[str] = field(default_factory=list)  # Its files there that may still be being written: nothing compared.
     matched: int = 0
 
 
@@ -168,6 +171,7 @@ class _Mover:
         if store.results_waiting(key) or any(
                 item.kind == "waiting" for one in (held, there) if one is not None for item in one.items):
             return _refused(key, shown, path, "waiting", "Data of it waits for your answer (Make room) first", held)
+        looked_at = time.time()
         found = self.looker.look(new_key)
         if found.state != "there":
             return _refused(key, shown, path, "not_there", found.detail or "There is no such folder", held)
@@ -175,7 +179,11 @@ class _Mover:
             return _refused(key, shown, path, "occupied", "HeLab has cached data of that folder whose files aren't there, "
                             "or changed", held)
         converted = self._converted(key)
-        match = self._compare(held, found, path, converted)
+        match = self._compare(held, found, path, converted, looked_at)
+        if match.unsettled:
+            return _refused(key, shown, path, "unsettled", f"{', '.join(match.unsettled[:3])}"
+                            f"{' and others' if len(match.unsettled) > 3 else ''} there may still be being written (changed just "
+                            "now, or dated in the future). Try again in a moment", held)
         if match.differ:
             return {**_refused(key, shown, path, "differs", "", held), "matched": match.matched,
                     "differ": len(match.differ), "files": match.differ[:MAX_FILES]}
@@ -183,6 +191,11 @@ class _Mover:
             self.looker.look(key)
             if held.split(self.looker.there[key])[1] is None:
                 return _refused(key, shown, path, "original_there", "Its files are still in the old folder too", held)
+        # (Comparing may have taken long: they must still be the files compared.)
+        again = self.looker.look(new_key)
+        if again.state != "there" or any(again.raw.get(shot) != found.raw.get(shot) for shot in match.raw) or any(
+                again.matlab.get(shot) != found.matlab.get(shot) for shot in match.matlab):
+            return _refused(key, shown, path, "changed", "Its files there changed while HeLab compared them", held)
         try:
             store.repoint(key, new_key, token=held.token(), new_token="" if there is None else there.token(),
                           raw=match.raw, matlab=match.matlab, unmade=match.unmade)
@@ -222,9 +235,16 @@ class _Mover:
 
     # Comparing
 
-    def _compare(self, held: Held, found: Found, path: str, converted: list[_Converted]) -> _Match:
+    def _compare(self, held: Held, found: Found, path: str, converted: list[_Converted], looked_at: float) -> _Match:
         match = _Match()
         raw, matlab = self._sources(held, found, converted, match)
+        # Files still being written are never read, nor taken for what they will be (the settle time, as a load's).
+        after = looked_at - fingerprints.SETTLE_SECONDS if fingerprints.SETTLE_SECONDS > 0 else math.inf
+        match.unsettled = [found.names.get((kind, shot), f"shot {shot}") for kind, shots, files in (
+            ("raw", raw, found.raw), ("matlab", matlab, found.matlab)) for shot in sorted(shots)
+            if shot in files and files[shot][1] / 1e9 > after]
+        if match.unsettled:
+            return match
         sample = _sample([shot for shot, sources in raw.items() if any(source.sha256 for source in sources)])
         for shot, sources in sorted(raw.items()):
             Pause.checkpoint(self.send)

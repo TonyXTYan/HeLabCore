@@ -893,7 +893,7 @@ class RepointedRun(TypedDict):
     """What became of one run whose cached data was to move to another folder (``io_ops.repoint``): ``key`` its old folder as
     stored, ``path`` as the user knows it, ``new`` the folder it was pointed at (``new_key``: as stored, once moved). ``refused``: nothing of it changed, and
     ``reason`` says why: ``differs`` (``files``: the first of the ``differ`` that do; ``matched`` do match), ``not_there``,
-    ``no_root``, ``same``, ``waiting``, ``occupied``, ``original_there``, ``changed``, ``failed`` or ``nothing``, with ``detail`` in
+    ``no_root``, ``same``, ``waiting``, ``occupied``, ``original_there``, ``unsettled``, ``changed``, ``failed`` or ``nothing``, with ``detail`` in
     words. Its cached shots and bytes."""
     key: str
     path: str

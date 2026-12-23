@@ -140,7 +140,8 @@ HeLab cached of it stays under the old folder. You can point it at the new one:
 HeLab first compares the files in the folder you pick with the ones it read. The cached data moves
 only if **every** file is there and is the same one: same size and time, with a few read in full to be
 sure (where the cache still holds what was in them). If a file's time differs (some copies lose it), HeLab reads the whole file and compares its
-contents. Extra files don't matter. If anything differs, nothing changes, and HeLab names the files.
+contents. Files still being written (changed in the last few seconds) are never compared: HeLab asks you
+to try again in a moment. Extra files don't matter. If anything differs, nothing changes, and HeLab names the files.
 
 The run's cached raw pulses, TXY data, converted TXY and cached analysis move, with its folder flags,
 constants, cache policy and TXY choice. If both folders have one of these, the newer choice stays, and
