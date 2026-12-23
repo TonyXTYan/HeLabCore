@@ -3,6 +3,7 @@ original left as it was. Real copies and compares run in real helpers, on synthe
 from __future__ import annotations
 
 import os
+import shutil
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -181,6 +182,41 @@ def test_a_day_of_runs_moves_whole_and_says_which_constants_stay_behind(moving: 
     record = moving.record()
     assert record.cache_at and moving.cached(target / moving.run.name) == (2, 2)
     assert "constants set on" in record.cache_note and str(day) in record.cache_note
+
+
+@pytest.mark.parametrize("marked", [False, True])
+def test_a_run_of_the_day_that_stays_behind_keeps_its_flags_and_constants(moving: Moving, qtbot: QtBot, marked: bool) -> None:
+    """One run's copy lost a file: its cached data stays with the original, and so does what was set on it and above it, also
+    once the original has another name and the folders beside it have moved."""
+    day, target = moving.archive.drive / "day", moving.drive / "2026-12-23"
+    for name in ("1/a", "3/c"):
+        shutil.copytree(moving.run, day / name)
+        run_load(day / name, moving.tmp, moving.archive.options)
+    (day / "0").mkdir()
+    stays = day / "3" / "c"
+    with opened(moving.archive.options, moving.archive.drive) as store:
+        for folder, at in ((day / "0", 40.0), (day / "3", 50.0), (stays, 60.0)):
+            store.set_constants(str(folder), {"trap_axial": at}, 5.0)
+        store.set_prefs(str(stays), False, True, 5.0)
+    assert moving.copies.start(str(day), str(target)) == ""
+    moving.wait(qtbot)
+    if marked:
+        app_settings().setValue(COPIES_NEEDED_SETTING, 1)
+        assert moving.copies.mark(moving.record().id) == ""
+        moving.wait(qtbot)
+        assert not day.exists()
+    (target / "3" / "c" / "d_txy_forc1.txt").unlink()
+    assert moving.copies.follow(moving.record().id) == ""
+    moving.wait(qtbot)
+    assert not moving.record().cache_at and "d_txy_forc1.txt" in moving.record().cache_note
+    assert moving.cached(target / "1" / "a")[0] == 2 and moving.cached(target / "3" / "c")[0] == 0 and moving.cached(stays)[0] == 2
+    with opened(moving.archive.options, moving.archive.drive) as store:
+        kept = store.read_constants([str(day / "3"), str(stays)])
+        assert [(item.value or {})["values"]["trap_axial"] for item in kept.values()] == [50.0, 60.0]
+        assert (store.read_prefs([str(stays)])[str(stays)].value or {}).get("no_auto_load")
+    with opened(moving.archive.options, moving.drive) as store:
+        moved = store.read_constants([str(target / name) for name in ("3", "3/c")])
+        assert not any(item.value for item in moved.values())
 
 
 def test_outside_a_data_root_the_dialog_says_the_cache_stays_and_it_does(
