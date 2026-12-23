@@ -7,7 +7,7 @@ import sqlite3
 import sys
 from typing import Any, Literal, TYPE_CHECKING
 
-from helab.io_ops import infra, stores
+from helab.io_ops import archives, infra, stores
 from helab.io_ops.infra import (Emit, Heartbeat, _cached_volume_id, _isdir, _lstat, _mounts, _read_marker,
                                 _stat, _trace, _traced_error, emit)
 
@@ -283,6 +283,7 @@ def create_root(path: str, cache_options: dict[str, Any] | None, send: Emit = em
     file name and contents to place by hand.
     """
     from helab.utils.data_roots import MARKER_NAME, new_marker
+    archives.refuse_writing(path, "No .helab-root placed")
     marker, contents = new_marker(path)
     file = os.path.join(path, MARKER_NAME)
     created = False

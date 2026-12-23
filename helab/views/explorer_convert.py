@@ -55,6 +55,7 @@ from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import (QButtonGroup, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QLabel, QMessageBox,
                              QPushButton, QRadioButton, QVBoxLayout, QWidget)
 
+from helab.archive import names as archive_names
 from helab.convert.profile import DetectorProfile, file_tag
 from helab.convert.raw import ReadStop
 from helab.utils import activity, cache_location, events, folder_cache
@@ -136,6 +137,8 @@ def beside_unavailable(cache: FolderCache, path: str) -> str:
     """Why the folder's beside setting can't be saved now ("" when it can): it needs the disk cache and a
     confirmed data root (the setting is saved with the root). The Live menu and Folder details' offer ask
     this alike."""
+    if archive_names.within(path):
+        return "HeLab never writes into a zip file"
     if not folder_cache.store_options():
         return "the disk cache is off for this session"
     if cache.no_root(path) is not None:

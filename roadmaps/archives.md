@@ -15,7 +15,8 @@ number or behaviour estimated, not measured on lab data).
 | Index with SHA-256, staged and resumable copy, read back from the disk, Live block | built (2026-12-23): [how it works](../.ai/architecture/archives.md) |
 | **Copy to…** for plain folders, Window › Copies | built (2026-12-23) |
 | **Move to…**, with the cached data following | next |
-| Read a zip as a run folder; pack into zip; compare zip settings | next, in that order |
+| Read a zip as a run folder | built (2026-12-23). Not yet: reusing the original folder's cached data (§6) |
+| Pack into zip; compare zip settings | next, in that order |
 | Per-drive catalogue, pointer files, other formats, cloud | not started |
 
 **Where the built copy differs from the text below:**

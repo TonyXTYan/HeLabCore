@@ -18,6 +18,7 @@ from PyQt6.QtGui import (QColor, QCursor, QFontMetrics, QIcon, QKeySequence, QPa
                          QResizeEvent)
 from PyQt6.QtWidgets import (QApplication, QMessageBox, QHBoxLayout, QLineEdit, QMenu, QPushButton, QStyledItemDelegate, QStyleOptionViewItem, QToolTip, QTreeView, QInputDialog,
                              QStyle, QToolButton, QVBoxLayout, QWidget, QSizePolicy)
+from helab.archive import names as archive_names
 from helab.models.SnapshotFileSystemModel import FolderNode, SnapshotFileSystemModel
 from helab.models.StatusReport import StatusReport
 from helab.resources.icons import CHECK_COLOR, LOAD_COLOR, StatusIcons
@@ -2488,6 +2489,8 @@ class FolderExplorer(QWidget):
         if bundled_example_folder(path):
             return False, "The bundled examples are read-only. Choose a folder of your own."
         cache = self.model.cache
+        if archive_names.within(path):
+            return False, "A zip file belongs to the data root of the folder it is in; HeLab never writes into one"
         if not folder_cache.store_options():
             return False, "The disk cache is off for this session"
         if cache.offline:

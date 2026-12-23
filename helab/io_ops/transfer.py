@@ -31,7 +31,7 @@ from typing import Any, BinaryIO, Callable, Iterator, Mapping, NoReturn
 from helab.archive import diskio, manifest as manifests, records
 from helab.archive.manifest import FileEntry, Manifest, same_name, system_file
 from helab.archive.records import Record
-from helab.io_ops import fingerprints
+from helab.io_ops import archives, fingerprints
 from helab.io_ops.events import TransferCheckedEvent, TransferPhase
 from helab.io_ops.infra import Emit, Heartbeat, _entry_stat, _guard, _lstat, _read_gate, _scandir, _trace, _traced_error, emit
 from helab.utils import file_kinds
@@ -127,6 +127,8 @@ def list_run(source: str, beat: Callable[[int], None], reason: str) -> Listing:
     files: list[Found] = []
     folders: list[tuple[str, int]] = []
     skipped: list[str] = []
+    if archives.find(source) is not None:
+        raise TransferError(f"{source} is in a zip file, which HeLab reads but doesn't copy yet.")
     top = _lstat(source, reason)
     if not stat.S_ISDIR(top.st_mode):
         raise TransferError(f"{source} isn't a folder" + (" but a link to one" if stat.S_ISLNK(top.st_mode) else ""))
