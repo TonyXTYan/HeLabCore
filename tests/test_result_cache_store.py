@@ -9,7 +9,7 @@ import os
 from pathlib import Path
 import time
 import uuid
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import pytest
@@ -20,6 +20,9 @@ from helab.io_ops.admin import cache_admin
 from helab.io_ops.results import result_find, result_save
 from helab.utils import cache_store
 from helab.utils.cache_store import KINDS, CacheStore, DatasetRecord, SaveGuard, SaveRejected
+from clearing_helpers import clear_answered, clear_ticked
+from functools import partial
+from types import SimpleNamespace
 
 A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
@@ -115,7 +118,7 @@ def test_clear_cached_data_leaves_results_and_their_saves(tmp_path: Path) -> Non
         save(store, lookup="kept")
         guard = store.start_result_job(RUN)
         store.remove(KINDS)  # Clear all of the dataset cache.
-        store.clear_root(A)  # The root's Clear cached data.
+        clear_ticked(store, root=A)  # The root's Clear cached data.
         store.remove(("datasets",), [RUN], _stored_keys=True)  # The folder's cached data.
         assert store.find_result(RUN, "kept").found
         assert save(store, guard=guard).saved  # Its epoch isn't the results'.
@@ -361,7 +364,7 @@ def test_no_removal_of_results_touches_presets(tmp_path: Path) -> None:
         assert presets(store) == kept
         for removal in (lambda: store.remove_results(cutoff=time.time() + 60), lambda: store.remove_results([RUN]),
                         lambda: store.remove_results(root=A), lambda: store.remove_results(),
-                        lambda: store.remove(list(KINDS)), lambda: store.clear_root(A)):
+                        lambda: store.remove(list(KINDS)), lambda: clear_ticked(store, root=A)):
             save(store, lookup="again")
             removal()
             assert presets(store) == kept
@@ -432,7 +435,7 @@ def test_a_roots_clear_cached_analysis_through_the_admin(tmp_path: Path) -> None
         key = store._path_key(str(folder))
     identifier = key[len("root://"):].partition("/")[0]
     events: list[Any] = []
-    cache_admin(cache, "clear_root", events.append, uuid=identifier)  # Clear cached data: results stay.
+    clear_answered(cache, "clear_root", events.append, uuid=identifier)  # Clear cached data: results stay.
     assert find(tmp_path, folder, cache)[-1]["kind"] == "result_found"
     cache_admin(cache, "clear_root_results", events.append, uuid=identifier)
     removed = [event for event in events if event["kind"] == "removed" and event["kinds"] == ["results"]]
@@ -571,8 +574,9 @@ def test_a_newer_copy_saved_after_the_question_is_never_removed_by_it(tmp_path: 
         older = store.find_result(RUN, "older").value
         assert older is not None and refused.room.result_ids == (older.row["result_id"],)  # Now the oldest.
         entry = {"reason": "over_budget", "result": True}
-        first = CacheDialogs.question({**entry, "room": {"result_ids": list(asked.result_ids), "possible": True}})
-        again = CacheDialogs.question({**entry, "room": {"result_ids": list(refused.room.result_ids), "possible": True}})
+        question = partial(CacheDialogs.question, cast(Any, SimpleNamespace(cache=SimpleNamespace(clear_refused=""))))
+        first = question({**entry, "room": {"result_ids": list(asked.result_ids), "possible": True}})
+        again = question({**entry, "room": {"result_ids": list(refused.room.result_ids), "possible": True}})
         assert first != again  # Asked again.
         adopted = store.adopt_pending_result(new.pending_id, budget=budget, budget_set_at=4.0, make_room=True,
                                              expected_room=list(refused.room.result_ids))

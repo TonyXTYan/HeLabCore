@@ -123,7 +123,8 @@ class AdminResultFields(TypedDict, total=False):
     converted_txy: ConvertedSummaryField
     # ``mark_used``'s marks ([root, folder, at]) a busy or failing index left unwritten (A30.4).
     unwritten: list[list[Any]]
-    # ``cache_purge``: folders whose TXY data or raw pulses stayed, as their files weren't found or couldn't be looked at.
+    # ``cache_purge`` and ``cache_clear``: folders whose cached data stayed, as their files weren't found
+    # (``kept_gone``) or couldn't be looked at, or changed (``kept_away``).
     kept_gone: int
     kept_away: int
 
@@ -845,11 +846,38 @@ class AdminResultEvent(AdminResultFields, UsageFields):
     next_deadline: float | None
 
 
-class InvalidatedEvent(UsageFields):
-    """The end of an ``invalidate`` request (``admin_result``, action ``invalidate``)."""
-    kind: Literal["admin_result"]
-    action: Literal["invalidate"]
-    next_deadline: float | None
+class UnfoundRun(TypedDict):
+    """A run whose cached data may be the only copy (``looking.run_of``), for the list a Clear or Make room shows.
+    ``token``: exactly this data, as looked at (an answer names it); ``key``: whose it is (the folder as stored);
+    ``path``: the folder as the user knows it; ``why``:
+    ``gone`` (no such folder now), ``missing`` (it is there, some files aren't), ``changed`` (files there differ from those
+    read) or ``away`` (couldn't be looked at: ``detail`` says why). ``missing``/``changed``: how many files.
+    ``raw_shots``/``txy_shots``/``converted_shots``: the shots whose cached raw pulses, TXY data or converted TXY it is.
+    ``seen_at``: when HeLab last saw its files (None: unknown)."""
+    token: str
+    key: str
+    path: str
+    why: Literal["gone", "missing", "changed", "away"]
+    detail: str
+    missing: int
+    changed: int
+    raw_shots: int
+    txy_shots: int
+    converted_shots: int
+    bytes: int
+    seen_at: float | None
+
+
+class ClearQuestionEvent(TypedDict):
+    """A Clear looked and removed nothing (``cache_clear``): the ``runs`` whose files it didn't find as they were read, and
+    ``more`` than it lists (``key``: ``why``; always kept); ``folders`` and ``bytes``: what goes without asking. ``whole``: all of it
+    goes, or none (an older HeLab's cache). The app asks, then sends the Clear again with the answer."""
+    kind: Literal["clear_question"]
+    runs: list[UnfoundRun]
+    more: dict[str, str]
+    folders: int
+    bytes: int
+    whole: bool
 
 
 class SweptEvent(UsageFields):
@@ -1279,7 +1307,7 @@ HelperEvent = Union[
     ShotsMissingEvent, TooLargeEvent, CachedLoadedEvent, UnchangedCachedLoadedEvent, UnchangedHeldLoadedEvent,
     LoadedEvent, HeldLoadedEvent, LiveLoadedEvent, LiveUnchangedEvent,
     CacheSavedEvent, DiskCachedEvent, CacheSaveFailedEvent, PendingSaveEvent, RemovedEvent, InventoryEvent,
-    PrefsClearedEvent, FolderInfoEvent, AdminResultEvent, InvalidatedEvent, SweptEvent, SweptReadOnlyEvent,
+    PrefsClearedEvent, FolderInfoEvent, AdminResultEvent, ClearQuestionEvent, SweptEvent, SweptReadOnlyEvent,
     MoveCheckEvent, MoveProgressEvent, MoveDoneEvent, MoveFailedEvent, MoveCleanedEvent, MoveAbortedEvent,
     MoveRecoveredEvent, TraceFolderEvent,
     RootFoundEvent, RootChangedEvent, RootDuplicateEvent, RootRekeyedEvent, RootConfirmedEvent, RootCreatedEvent,
@@ -1300,7 +1328,7 @@ KINDS = frozenset({
     "load_source", "progress", "file_started", "file_finished", "shot", "scan_summary", "shots_missing",
     "too_large", "loaded", "live_unchanged",
     "cache_saved", "disk_cached", "cache_save_failed", "cache_full", "cache_approval", "removed", "inventory",
-    "prefs_cleared", "folder_info", "admin_result", "swept",
+    "prefs_cleared", "folder_info", "admin_result", "clear_question", "swept",
     "move_check", "move_progress", "move_done", "move_failed", "move_cleaned", "move_aborted", "move_recovered",
     "trace_folder",
     "root_found", "root_changed", "root_duplicate", "root_rekeyed", "root_confirmed", "root_created",

@@ -54,7 +54,8 @@ Near the budget, HeLab asks rather than deletes:
   **Ignore this time** (it asks again if usage rises by another 10 % of the budget).
 - **A save that doesn't fit** asks "Disk cache full": **Make room** removes the least recently
   used cached data of other folders until it fits (the window says how much it removes), or
-  **Don't cache this folder now**.
+  **Don't cache this folder now**. HeLab looks for those folders' files first. If making room would
+  take what may be a run's only copy, it asks again, naming the run.
 - **An update that grows a cached folder** while the cache is 80 % full asks "Save the cache
   update?": **Save update** or **Don't cache this update now**.
 
@@ -102,17 +103,40 @@ purges keep them; **Settings › Cache › Folder preferences › Clear…** res
 
 Everything below asks first and says what goes and what stays. Loaded data stays open.
 
+### Runs whose files HeLab can't find
+
+What HeLab cached of a run may be the only copy left: you archived the run folder, deleted it, or its
+drive isn't connected. So before any Clear removes cached data, raw pulses or converted TXY, HeLab
+looks in the folders they came from. If every file is there as HeLab read it, the Clear goes ahead.
+Otherwise nothing is removed yet, and a list shows each run it couldn't match:
+
+- **Why:** its folder isn't there now, some files are missing, files changed since HeLab read them,
+  or HeLab couldn't look (its drive isn't connected).
+- **Cached shots** and **Size:** what HeLab holds of the run, as raw pulses and TXY.
+- **Files last seen**, and **Where it was**.
+
+HeLab keeps a listed run whole unless you tick it, even if only some of its files are missing. **Clear
+the rest** clears only the runs it found every file of; with runs ticked, the button says how many it
+deletes; **Cancel** removes nothing. HeLab looks once more just before it deletes, and keeps any run that
+isn't exactly as the list showed it. A save still waiting for your answer counts as cached data too.
+
+A cache left by an older HeLab can only be cleared as a whole, so its list has no ticks. Clears of
+folder records and of cached analysis don't look: they hold no data of a run. Looking reads the data
+folders, so Clears of cached data don't run while **File › Work Offline** is on.
+
+### Where to clear
+
 - **Settings › Cache** clears by kind (**Cached data**, **Folder summaries**, **Scan failures**,
   **Subfolder status**, **Folder listings**, **Cached analysis**, and the raw pulses and TXY data
   rows), or everything with **Clear all…** (which keeps cached analysis, folder preferences and
-  presets). **Remove old entries** removes what you haven't used for a number of days. Before it
-  removes TXY data or cached raw pulses, HeLab looks for the files they came from: data whose files
-  are gone or changed stays, as it may be the only copy (a run folder you archived), and so does data on a drive
-  that isn't connected. The Cache tab then says how many folders were kept.
-- **Settings › Data roots › Clear cached data…** clears one data root, only copies included: the
-  question says how many HeLab knows of. It doesn't look in the folders, so if you moved or deleted
-  raw files since HeLab last loaded them, their cached pulses may be the only copy without being counted.
-- Right-click a folder › **Clear loaded data cache** clears that folder.
+  presets). **Remove old entries** removes what you haven't used for a number of days. It
+  never asks about runs whose files HeLab can't find: it keeps them, and the Cache tab says how many.
+- **Settings › Data roots › Clear cached data…** clears one data root.
+- Right-click a folder › **Clear loaded data cache** clears that folder. **Don't cache this folder**
+  offers the same.
+- [Folder info](../how-to/folder-info.md#clearing-one-folder) clears one folder by kind.
+- Lowering the **Budget** below what is used removes the least recently used cached data, and names
+  the runs it would take the only copy of.
 
 ## What HeLab never deletes without asking
 
