@@ -1,7 +1,8 @@
-from dataclasses import replace
+from dataclasses import asdict, replace
 import hashlib
 import json
 from pathlib import Path
+import re
 import subprocess
 import zipfile
 
@@ -485,6 +486,97 @@ def test_a_draft_listed_as_untagged_is_found_by_its_name(monkeypatch: pytest.Mon
         api.get_release(TAG)
 
 
+def finished_draft(tmp_path: Path) -> dict[str, object]:
+    """v0.0.5a1's draft with every file uploaded, as CI's main-drafts job passes it on (listed as "untagged-…")."""
+    api = MemoryReleases()
+    publish_draft(api, TAG, SHA, True, archives(tmp_path), "Notes")
+    assert api.release is not None
+    return {"id": 7, "draft": True, "tag_name": "untagged-1", "name": f"Automated Release {TAG}",
+            "body": api.release.body, "assets": [asdict(asset) for asset in api.release.assets]}
+
+
+def read_only(monkeypatch: pytest.MonkeyPatch, api: GitHubReleases, listed: list[dict[str, object]]) -> None:
+    """``api`` with a token that only reads: GitHub lists it the published releases, and a draft's files are a 404."""
+    def request(method: str, endpoint: str, payload: dict[str, object] | None = None,
+                file: Path | None = None) -> object:
+        assert method == "GET"
+        if endpoint == "repos/owner/repo/releases?per_page=100&page=1":
+            return listed
+        for release in listed:
+            if endpoint == f"repos/owner/repo/releases/{release['id']}/assets?per_page=100&page=1":
+                return release["assets"]
+        raise subprocess.CalledProcessError(1, endpoint, stderr="HTTP 404")
+    monkeypatch.setattr(api, "_request", request)
+
+
+def test_a_draft_given_to_a_token_that_only_reads_is_known(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    draft = finished_draft(tmp_path)
+    alone = GitHubReleases("owner/repo")
+    read_only(monkeypatch, alone, [])
+    assert alone.get_release(TAG) is None  # (Why the drafts are listed by a job of their own.)
+    api = GitHubReleases("owner/repo", [draft])
+    read_only(monkeypatch, api, [])
+    release = api.get_release(TAG)
+    assert release is not None and release.id == 7 and release_complete(release, SHA)
+    assert api.get_release("v0.0.6") is None
+
+
+def test_a_draft_published_since_it_was_listed_is_read_as_published(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    draft = finished_draft(tmp_path)
+    api = GitHubReleases("owner/repo", [draft])
+    read_only(monkeypatch, api, [{**draft, "draft": False, "tag_name": TAG}])
+    release = api.get_release(TAG)
+    assert release is not None and not release.draft and release.id == 7
+
+
+@pytest.mark.parametrize("text", [None, "", "null", "{}"])
+def test_no_list_of_drafts_is_an_error_not_no_drafts(text: str | None) -> None:
+    with pytest.raises(ValueError, match="no list of main's draft releases"):
+        selection.given_drafts(text)
+    assert selection.given_drafts("[]") == []
+
+
+@pytest.mark.parametrize("complete", [True, False])
+def test_the_selection_on_main_reads_the_drafts_it_is_given(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                           complete: bool) -> None:
+    """``python -m helab.release`` as get-version runs it on main, its token reading only: a finished draft isn't
+    built again, an unfinished one is; without the drafts it stops."""
+    draft = {**finished_draft(tmp_path), **({} if complete else {"assets": []})}
+    output = tmp_path / "output"
+    monkeypatch.setattr(selection, "__version__", "0.0.5a1")
+    monkeypatch.setattr(selection, "_git", lambda root, *arguments: {
+        "tag": TAG, "rev-parse": LATER_SHA if arguments[-1] == "HEAD" else SHA,
+        "show": '__version__ = "0.0.5a1"', "merge-base": ""}[arguments[0]])
+    monkeypatch.setattr(GitHubReleases, "_request", lambda *arguments, **options: [])
+    monkeypatch.setattr("sys.argv", ["release", "--ref", "refs/heads/main", "--repository", "owner/repo",
+                                     "--output", str(output)])
+    monkeypatch.delenv("HELAB_DRAFT_RELEASES", raising=False)
+    with pytest.raises(ValueError, match="no list"):
+        selection.main()
+    monkeypatch.setenv("HELAB_DRAFT_RELEASES", json.dumps([draft]))
+    selection.main()
+    values = dict(line.split("=", 1) for line in output.read_text().splitlines())
+    assert values["should_release"] == ("false" if complete else "true")
+    assert values["build_sha"] == (LATER_SHA if complete else SHA)
+
+
+def test_only_the_release_job_and_the_draft_list_can_write() -> None:
+    """Least privilege: the workflow's jobs read, but the release job and main-drafts, which runs one API call and
+    nothing else: no checkout, no package, no other action."""
+    workflow = (ROOT / ".github" / "workflows" / "dev-cicd.yml").read_text(encoding="utf-8")
+    top, jobs = workflow.split("\njobs:\n", 1)
+    assert "\npermissions:\n  contents: read\n" in top and "write" not in top.split("\npermissions:\n", 1)[1]
+    named = {match[1]: body for body in re.split(r"\n(?=  [a-z-]+:\n)", "\n" + jobs)
+             if (match := re.match(r"\s*([a-z-]+):\n", body))}
+    assert {name for name, body in named.items() if re.search(r"^ +[a-z-]+: write\b", body, re.MULTILINE)} == {
+        "main-drafts", "release"}
+    drafts = named["main-drafts"]
+    assert "uses:" not in drafts and "pip" not in drafts.replace("pipefail", "") and drafts.count("- name:") == 1
+    assert "if: github.ref == 'refs/heads/main'" in drafts and "shell: bash" in drafts
+    assert "needs: main-drafts" in named["get-version"]
+    assert "HELAB_DRAFT_RELEASES: ${{ needs.main-drafts.outputs.drafts }}" in named["get-version"]
+
+
 def test_duplicate_or_missing_digest_assets_do_not_count_as_complete(tmp_path: Path) -> None:
     api = MemoryReleases()
     publish_draft(api, TAG, SHA, True, archives(tmp_path), "Notes")
@@ -752,7 +844,7 @@ def test_the_release_job_passes_the_run_page_from_the_server_url() -> None:
     step = job.split("- name: Create or resume the draft and its verified assets", 1)[1]
     assert "RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" in step
     assert '--server-url "$SERVER_URL" --run-url "$RUN_URL"' in step
-    assert job.index("pip install packaging") < job.index("python -m helab.release_draft")
+    assert job.index("""pip install "$(grep -E '^packaging==' requirements.lock)\"""") < job.index("python -m helab.release_draft")
     assert "fetch-depth: 0" in job  # tags_in_history needs the tags and history.
 
 

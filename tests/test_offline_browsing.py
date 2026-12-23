@@ -475,9 +475,11 @@ def test_cache_maintenance_runs_offline_and_marker_writes_do_not(
         qtbot: QtBot, offline_restart: tuple[IOService, FolderCache, Path]) -> None:
     service, cache, data = offline_restart
     service.pending.clear()
-    for action in ("inventory", "clear_root", "forget_root"):
+    for action in ("inventory", "clear_root_results", "forget_root"):
         assert cache.cache_admin(action, uuid="u", location="l")
     assert [r.operation for r in service.pending] == ["cache_admin"] * 3
+    # (A Clear of cached data looks for its files in their folders first, so it can't run, and says why.)
+    assert cache.cache_admin("clear_root", uuid="u") == "" and "Work Offline" in cache.clear_refused
     events: list[str] = []
     cache.resultReady.connect(lambda request, event: events.append(event["kind"]))
     cache.remove_root("tab", str(data), "u", "l")  # (Settings → Data roots › Delete .helab-root…)

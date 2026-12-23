@@ -15,6 +15,8 @@ from __future__ import annotations
 
 from typing import Any, Literal, NotRequired, Required, Sequence, TypedDict, Union
 
+from helab.utils.store_aside import KeptStore
+
 # Fields several events carry, spread into them by the helper (``**``).
 
 
@@ -123,7 +125,8 @@ class AdminResultFields(TypedDict, total=False):
     converted_txy: ConvertedSummaryField
     # ``mark_used``'s marks ([root, folder, at]) a busy or failing index left unwritten (A30.4).
     unwritten: list[list[Any]]
-    # ``cache_purge``: folders whose TXY data or raw pulses stayed, as their files weren't found or couldn't be looked at.
+    # ``cache_purge`` and ``cache_clear``: folders whose cached data stayed, as their files weren't found
+    # (``kept_gone``) or couldn't be looked at, or changed (``kept_away``).
     kept_gone: int
     kept_away: int
 
@@ -845,10 +848,83 @@ class AdminResultEvent(AdminResultFields, UsageFields):
     next_deadline: float | None
 
 
-class InvalidatedEvent(UsageFields):
-    """The end of an ``invalidate`` request (``admin_result``, action ``invalidate``)."""
-    kind: Literal["admin_result"]
-    action: Literal["invalidate"]
+class UnfoundRun(TypedDict):
+    """A run whose cached data may be the only copy (``looking.run_of``), for the list a Clear or Make room shows.
+    ``token``: exactly this data, as looked at (an answer names it); ``key``: whose it is (the folder as stored);
+    ``path``: the folder as the user knows it; ``why``:
+    ``gone`` (no such folder now), ``missing`` (it is there, some files aren't), ``changed`` (files there differ from those
+    read) or ``away`` (couldn't be looked at: ``detail`` says why). ``missing``/``changed``: how many files.
+    ``raw_shots``/``txy_shots``/``converted_shots``: the shots whose cached raw pulses, TXY data or converted TXY it is.
+    ``seen_at``: when HeLab last saw its files (None: unknown)."""
+    token: str
+    key: str
+    path: str
+    why: Literal["gone", "missing", "changed", "away"]
+    detail: str
+    missing: int
+    changed: int
+    raw_shots: int
+    txy_shots: int
+    converted_shots: int
+    bytes: int
+    seen_at: float | None
+
+
+class ClearQuestionEvent(TypedDict):
+    """A Clear looked and removed nothing (``cache_clear``): the ``runs`` whose files it didn't find as they were read, and
+    ``more`` than it lists (``key``: ``why``; always kept); ``folders`` and ``bytes``: what goes without asking. ``whole``: all of it
+    goes, or none (an older HeLab's cache). The app asks, then sends the Clear again with the answer."""
+    kind: Literal["clear_question"]
+    runs: list[UnfoundRun]
+    more: dict[str, str]
+    folders: int
+    bytes: int
+    whole: bool
+    # Asked by "Find moved runs…" (action ``look``): the runs alone, with nothing to clear.
+    look: NotRequired[bool]
+
+
+class DifferentFile(TypedDict):
+    """A file of a run that isn't in the folder it was pointed at as HeLab read it: ``missing``, another ``size``, other
+    ``contents``, or ``unknown`` (its time differs and nothing says what was in it, or it couldn't be read)."""
+    name: str
+    why: Literal["missing", "size", "contents", "unknown"]
+
+
+class RepointedRun(TypedDict):
+    """What became of one run whose cached data was to move to another folder (``io_ops.repoint``): ``key`` its old folder as
+    stored, ``path`` as the user knows it, ``new`` the folder it was pointed at (``new_key``: as stored, once moved). ``refused``: nothing of it changed, and
+    ``reason`` says why: ``differs`` (``files``: the first of the ``differ`` that do; ``matched`` do match), ``not_there``,
+    ``no_root``, ``same``, ``waiting``, ``occupied``, ``original_there``, ``no_cache``, ``unsettled``, ``changed``, ``failed`` or ``nothing``, with ``detail`` in
+    words. Its cached shots and bytes."""
+    key: str
+    path: str
+    new: str
+    new_key: str
+    outcome: Literal["moved", "refused"]
+    reason: str
+    detail: str
+    matched: int
+    differ: int
+    files: list[DifferentFile]
+    raw_shots: int
+    txy_shots: int
+    bytes: int
+    # Moved: the folders above its old one whose constants it had, and doesn't in the new one.
+    constants_above: list[str]
+
+
+class RepointedEvent(UsageFields):
+    """The end of a ``cache_repoint``: what became of each run, and the folders (old, new) with nothing cached whose flags,
+    constants and choices moved along."""
+    kind: Literal["repointed"]
+    old: str
+    new: str
+    runs: list[RepointedRun]
+    settings: list[list[str]]
+    # What the new folders keep as set there, the old ones having other: the new folder and which (``repoint.SETTINGS``).
+    settings_left: list[list[str]]
+    store: NotRequired[str]
     next_deadline: float | None
 
 
@@ -860,6 +936,7 @@ class SweptEvent(UsageFields):
     expired_ids: list[str]
     still_open: int
     next_deadline: float | None
+    kept_stores: list[KeptStore]  # The stores set aside because their records were lost (``store_aside``).
 
 
 class RawOverwrittenEvent(TypedDict):
@@ -927,6 +1004,7 @@ class MoveFailedEvent(TypedDict):
 class MoveCleanedEvent(TypedDict):
     kind: Literal["move_cleaned"]
     left: list[str]
+    kept: str  # Why something in the old folder was kept ("" if nothing was).
 
 
 class MoveAbortedEvent(TypedDict):
@@ -1351,7 +1429,7 @@ HelperEvent = Union[
     ShotsMissingEvent, TooLargeEvent, CachedLoadedEvent, UnchangedCachedLoadedEvent, UnchangedHeldLoadedEvent,
     LoadedEvent, HeldLoadedEvent, LiveLoadedEvent, LiveUnchangedEvent,
     CacheSavedEvent, DiskCachedEvent, CacheSaveFailedEvent, PendingSaveEvent, RemovedEvent, InventoryEvent,
-    PrefsClearedEvent, FolderInfoEvent, AdminResultEvent, InvalidatedEvent, SweptEvent, SweptReadOnlyEvent,
+    PrefsClearedEvent, FolderInfoEvent, AdminResultEvent, ClearQuestionEvent, RepointedEvent, SweptEvent, SweptReadOnlyEvent,
     MoveCheckEvent, MoveProgressEvent, MoveDoneEvent, MoveFailedEvent, MoveCleanedEvent, MoveAbortedEvent,
     MoveRecoveredEvent, TraceFolderEvent,
     RootFoundEvent, RootChangedEvent, RootDuplicateEvent, RootRekeyedEvent, RootConfirmedEvent, RootCreatedEvent,
@@ -1373,7 +1451,7 @@ KINDS = frozenset({
     "load_source", "progress", "file_started", "file_finished", "shot", "scan_summary", "shots_missing",
     "too_large", "loaded", "live_unchanged",
     "cache_saved", "disk_cached", "cache_save_failed", "cache_full", "cache_approval", "removed", "inventory",
-    "prefs_cleared", "folder_info", "admin_result", "swept",
+    "prefs_cleared", "folder_info", "admin_result", "clear_question", "repointed", "swept",
     "move_check", "move_progress", "move_done", "move_failed", "move_cleaned", "move_aborted", "move_recovered",
     "trace_folder",
     "root_found", "root_changed", "root_duplicate", "root_rekeyed", "root_confirmed", "root_created",

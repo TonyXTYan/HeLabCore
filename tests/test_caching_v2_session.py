@@ -34,6 +34,7 @@ from helab.utils.cache_store import CacheStore, txy_item
 from helab.utils.folder_cache import store_options
 
 from test_store_v4 import files, switch_on, v3_with_state  # noqa: F401  (switch_on: a fixture)
+from clearing_helpers import clear_answered
 
 ROOT = Path(__file__).resolve().parents[1]
 CASE = (ROOT / "tests" / "data" / "convert" / "cases" / "basic" / "d1.txt").read_bytes()
@@ -133,7 +134,7 @@ def test_a_session_with_store_v4_live_leaves_store_v3_as_it_was(switch_on: None,
 
     # Clear (Settings › Cache's Clear all): every kind, raw pulses and (stage 2) TXY layers too.
     sent: list[Any] = []
-    cache_admin(options, "clear", sent.append)
+    clear_answered(options, "clear", sent.append)
     removed = [event for event in sent if event["kind"] == "removed"]
     assert [kind for event in removed for kind in event["kinds"]][-2:] == ["raw", "txy"]
     assert next(event for event in removed if "raw" in event["kinds"])["raw"] == 3
@@ -306,7 +307,7 @@ def test_a_stage_2_session_with_layers_leaves_store_v3_as_it_was(switch_on: None
 
     # 4. Clear all: datasets, records, raw pulses and TXY layers.
     cleared: list[Any] = []
-    cache_admin(options, "clear", cleared.append)
+    clear_answered(options, "clear", cleared.append)
     assert {kind for event in cleared if event["kind"] == "removed" for kind in event["kinds"]} >= {"raw", "txy"}
     with opened(options, x, y, live) as store:
         assert store.inventory()["txy"]["layers"] == 0 and store.inventory()["raw"]["count"] == 0
@@ -432,7 +433,7 @@ def test_a_stage_3_session_converts_on_read_and_leaves_store_v3_as_it_was(
 
     # 4. Clear all, and store-v3 as it was, opened by nothing but LegacyStore.
     cleared: list[Any] = []
-    cache_admin(options, "clear", cleared.append)
+    clear_answered(options, "clear", cleared.append)
     with opened(options, x) as store:
         assert store.inventory()["txy"]["layers"] == 0 and store.inventory()["raw"]["count"] == 0
     assert files(v3) == before and v3_opens == []
@@ -458,7 +459,7 @@ def test_a_stage_4_session_txy_only_removes_raw_pulses_only_when_asked(
     (x / "d3.txt").write_bytes(CASE)
     os.utime(x / "d3.txt", (OLD, OLD))
     assert filled(x, options)["reason"] == "policy"  # (TXY only: no new raw pulses.)
-    cache_admin(options, "clear_raw", lambda event: None, paths=[str(x)])  # (The user's yes.)
+    clear_answered(options, "clear_raw", lambda event: None, paths=[str(x)])  # (The user's yes.)
     with opened(options, x, y) as store:
         assert store.raw_rows(str(x)).value == {} and store.raw_rows(str(y)).value
     raw_before = {name: (x / name).read_bytes() for name in ("d1.txt", "d2.txt", "d3.txt")}
@@ -471,6 +472,6 @@ def test_a_stage_4_session_txy_only_removes_raw_pulses_only_when_asked(
     assert next(event for event in events if event["kind"] == "loaded")["load_counts"]["converted"] == 3
     assert {name: (x / name).read_bytes() for name in raw_before} == raw_before
     cache_admin(options, "folder_choice", lambda event: None, path=str(y), policy="raw+used", set_at=6.0)
-    cache_admin(options, "clear_raw", lambda event: None, following=True)
+    clear_answered(options, "clear_raw", lambda event: None, following=True)
     with opened(options, y) as store:
         assert store.raw_rows(str(y)).value  # (Its own policy: kept.)

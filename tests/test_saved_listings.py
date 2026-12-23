@@ -26,6 +26,7 @@ from helab.utils.cache_store import CacheStore
 
 from test_cache_tab import admin_request, finish, frozen_cache, inventory, make_tab
 from test_store_migration import A, old_store, schema
+from clearing_helpers import clear_ticked
 
 
 def data_folder(path: Path) -> None:
@@ -177,7 +178,7 @@ def test_a_clear_after_the_listing_started_makes_its_save_a_no_op(tmp_path: Path
         elif cleared == "folder":
             store.remove(("listings",), [path])
         else:
-            store.clear_root(store._path_key(path)[len("root://"):].partition("/")[0])
+            clear_ticked(store, root=store._path_key(path)[len("root://"):].partition("/")[0])
         assert save_listing(store, guard, path, ["run_a"], status) == "skipped"
         assert read_listing(store, path).missing
 

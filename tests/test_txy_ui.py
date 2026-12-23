@@ -134,8 +134,8 @@ def test_each_kind_of_cached_data_has_its_own_purge_in_store_v4(qtbot: QtBot, mo
         tab._job = ""
         tab.purge_datasets()
         assert "cached data for 0 folders (0 B)" in asked[-1][1] and "TXY data" not in asked[-1][1]
-        assert {r.payload["what"] for r in service.pending if r.operation == "cache_purge"} == {"txy", "raw"}
-        assert admin_request(service, "purge").payload["params"]["what"] == "datasets"  # (No source file to look for.)
+        assert {r.payload["what"] for r in service.pending if r.operation == "cache_purge"} == {
+            "txy", "raw", "datasets"}  # (Each looks for the files first.)
     finally:
         service.shutdown()
 
@@ -222,9 +222,15 @@ def test_lowering_the_budget_asks_from_the_helpers_plan_and_removes_exactly_it(
                 "txy_bytes": 40 * MB}
         items = room_items(room)
         finish(service, planning, {"kind": "admin_result", "action": "trim", "room": room, "items": items})
-        assert "only copy: its TXY files are gone from z" in asked[-1][1] and "Lowering the budget" in asked[-1][1]
+        assert "only copy: HeLab didn't find its TXY files for z" in asked[-1][1] and "Lowering the budget" in asked[-1][1]
         trim = admin_request(service, "trim")
         assert trim is not planning and trim.payload["params"]["plan"] == items
+        # What it would remove changed meanwhile: nothing went, and the new plan is asked about.
+        questions, now = len(asked), {**room, "txy_only": [["/data/y", "matlab"]]}
+        finish(service, trim, {"kind": "admin_result", "action": "trim", "room": now, "items": room_items(now)})
+        assert len(asked) == questions + 1 and "its TXY files for y" in asked[-1][1] and not applied
+        trim = admin_request(service, "trim")
+        assert trim.payload["params"]["plan"] == room_items(now)
         finish(service, trim, {"kind": "admin_result", "action": "trim", "datasets": 0, "bytes": 70 * MB})
         assert applied == [True]
         tab.confirm = lambda title, text, verb: False
@@ -246,7 +252,7 @@ def test_make_room_names_txy_layers_and_its_items_are_the_stores() -> None:
             "txy_only": [["/data/z", "matlab"]], "txy_bytes": 3 * MB}
     text = room_text(room)
     assert "HeLab makes again from their cached raw pulses" in text and "read again from their TXY files" in text
-    assert "TXY data that is the only copy: its TXY files are gone from z" in text
+    assert "TXY data that may be the only copy: HeLab didn't find its TXY files for z" in text
     assert room_items(room) == list(cache_store.room_items(
         ["/data/x"], ["/data/w"], [], [("/data/r", "helab:h")], [("/data/y", "matlab")], [("/data/z", "matlab")]))
     assert room_items(room)[1] == cache_store.txy_item("txy:", "/data/r", "helab:h")

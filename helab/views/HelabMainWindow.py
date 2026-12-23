@@ -65,6 +65,7 @@ from helab.views import live_launch, state_dump
 from helab.views.CopiesWindow import CopiesWindow, CopyFolderDialog, PackFolderDialog
 from helab.views.folder_copies import folder_copies
 from helab.views.ActivityWindow import ActivityActions, ActivitySources, ActivityWindow, ClickOpens
+from helab.views.LastCopiesDialog import ClearQuestions
 from helab.views.MemoryUsageWindow import MemoryUsageWindow
 from helab.views.MissingShotsWindow import MissingShotsWindow
 from helab.views.QuitSaveDialog import QuitSaveDialog
@@ -186,6 +187,8 @@ class HelabMainWindow(QMainWindow):
         self._offline_changed(cache.offline)
         self.cache_dialogs = CacheDialogs(cache, self, lambda: self.show_settings_dialog(purge=True),
                                           self.show_status_notice)
+        # A Clear that may take the only copy of some runs: their list, before anything goes.
+        self.clear_questions = ClearQuestions(cache, self)
         # A folder's files dated ahead of this computer's clock: once per share or volume per session.
         self.clock_skew_warning = ClockSkewWarning(cache, self)
         # Old log files: tidied once at startup (``main`` calls its ``start``), off the GUI thread.
@@ -2637,6 +2640,7 @@ class HelabMainWindow(QMainWindow):
         self.plots.detach()  # The RAM budget, then the Settings panel.
         if not self._cache_dialogs_detached:
             self.cache_dialogs.detach()
+        self.clear_questions.detach()
         self.clock_skew_warning.detach()
         self.watchdog.stop()
         for timer in self.findChildren(QTimer):
@@ -2665,6 +2669,7 @@ class HelabMainWindow(QMainWindow):
         # Save update) wait for the next session.
         cache.cancel_for_quit()
         self.cache_dialogs.detach()
+        self.clear_questions.detach()
         self._cache_dialogs_detached = True
         self._quit_dialog = QuitSaveDialog(cache, self)
         self._quit_dialog.finished.connect(self._quit_after_saves)
