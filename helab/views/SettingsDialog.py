@@ -29,6 +29,7 @@ from helab.views.DataRootsTab import DataRootsTab
 from helab.views.CacheTab import CacheTab, read_result_reuse
 from helab.views.ConverterTab import ConverterTab
 from helab.views.LabParametersTab import LabParametersTab
+from helab.views.PluginsTab import PluginsTab
 from helab.updates.settings_rows import UpdateSettingsRows
 
 
@@ -41,7 +42,7 @@ def read_settle_seconds(settings: QSettings) -> float:
 
 class SettingsDialog(QDialog):
     # Its tabs' titles, in order (Debug › Settings Tab lists them; a test checks they match).
-    TAB_TITLES = ("General", "Lab parameters", "TXY converter", "Scripts", "Cache", "Data roots")
+    TAB_TITLES = ("General", "Lab parameters", "TXY converter", "Scripts", "Plugins", "Cache", "Data roots")
 
     def __init__(self, parent: Optional[QWidget] = None, *, settings: QSettings | None = None,
                  cache: FolderCache | None = None) -> None:
@@ -223,6 +224,9 @@ class SettingsDialog(QDialog):
         self.scripts_layout.addWidget(QLabel("Scripts Settings"))
         self.tabs.addTab(self.scripts_tab, "Scripts")
 
+        self.plugins_tab = PluginsTab(self.settings)
+        self.tabs.addTab(self.plugins_tab, "Plugins")
+
 
         # Cache Tab
         # self.cache_tab = QWidget()
@@ -389,6 +393,7 @@ class SettingsDialog(QDialog):
     def _write_settings(self) -> None:
         settings = self.settings
         settings.setValue(DIR_TEMPS_SETTING, self.dir_temps_edit.text())
+        self.plugins_tab.save(settings)
         settings.setValue(LOAD_MODE_SETTING, self.load_mode_combo.currentData())
         settings.setValue(SIMULTANEOUS_IO_SETTING, self.simultaneous_io_spin.value())
         settings.setValue(CHECK_LEVEL_SETTING, self.check_level_combo.currentData())
@@ -462,6 +467,7 @@ class SettingsDialog(QDialog):
             settings.setValue(WORK_OFFLINE_SETTING, True)  # (Online: cleared; the window goes online as Settings closes.)
         self.load_settings()
         self.lab_tab.load(settings)
+        self.plugins_tab.load(settings)
         self.cache_tab.show_disk_budget(read_disk_budget(settings))
         self.cache_tab.ram_budget.setValue(read_ram_budget_steps(settings, self.cache_tab.ram_budget.total))
         self.cache_tab.live_autosave.setValue(read_live_autosave(settings))

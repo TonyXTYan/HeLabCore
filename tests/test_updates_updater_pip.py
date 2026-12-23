@@ -19,7 +19,7 @@ from typing import Any
 
 import pytest
 
-from test_updates_updater import REPO_URL, Lab, why
+from test_updates_updater import REPO_URL, SETUP, Lab, why
 
 FAKE_UV_PIP = r'''
 import json, os, re, shutil, subprocess, sys, tempfile, venv
@@ -53,7 +53,7 @@ def dist(name, version, files=None, requires=()):
         (info / key).write_text(text)
 for line in entry["requirements"]:
     line = line.strip()
-    match = re.fullmatch(r"helab @ git\+(https://\S+)@(\S+)", line)
+    match = re.fullmatch(r"helab(?:\[[a-z,-]+\])? @ git\+(https://\S+)@(\S+)", line)
     if match:
         url, revision = match[1], match[2]
         wrong = Path(os.environ["FAKE_UV_REF"])
@@ -331,3 +331,17 @@ def test_a_package_whose_local_file_is_gone_is_refused(lab: PipLab) -> None:
     plan = lab.dry_run(target=target)
     assert not plan["ok"] and "from local files that are gone" in " ".join(plan["refusals"]), plan["refusals"]
     assert "labtool (" in " ".join(plan["refusals"])
+
+
+def test_an_update_keeps_an_installed_extra_with_its_own_lock(lab: PipLab) -> None:
+    """``helab[agent]``: a package the extra needs only from the new version on comes with it."""
+    info = next(lab.pip_venv.rglob("helab-0.0.1.dist-info"))
+    with (info / "METADATA").open("a") as file:
+        file.write('Provides-Extra: agent\nRequires-Dist: labextra; extra == "agent"\n')
+    target = lab.publish("0.0.2", tag=True, lock="a", files={"setup.py": SETUP, "requirements-agent.lock": "labextra==1.3\nnewer==1.0\n"})
+    last = lab.run(target=target)
+    assert last["outcome"] == "updated", why(last)
+    [build] = [call for call in lab.uv_entries() if call["argv"][:2] == ["pip", "install"]]
+    assert build["requirements"] == [f"helab[agent] @ git+{REPO_URL}@{target}", "a", "labextra"]
+    assert build["constraints"].split() == ["a", "labextra==1.3", "newer==1.0"]
+    assert "Keeping HeLab's extras: agent" in last["_log"]

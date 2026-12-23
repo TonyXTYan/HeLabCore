@@ -10,6 +10,8 @@ HeLab installs one command, `helab`. Without a subcommand it starts the app; `he
 | `helab convert --watch FOLDER …` | Convert a folder's raw files to TXY, without the GUI. |
 | `helab cache dump FILE.hlb` | Print a disk cache file's header. Read only. |
 | `helab cache export …` | Export disk cache files to NumPy, MATLAB or CSV files. Read only. |
+| `helab plugins` | List the installed [plugins](../how-to/plugins.md) and whether each is on. |
+| `helab NAME …` | Run the command of the plugin `NAME`, if it is installed and on. |
 
 `python -m helab` works the same as `helab`, with the same subcommands and options. In the packaged
 app, run the executable inside it with the same arguments: `HeLab.app/Contents/MacOS/HeLab convert …`

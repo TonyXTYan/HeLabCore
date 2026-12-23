@@ -209,6 +209,7 @@ that draws in the window. Each is a new optional field of `Plugin`, so version 1
   package and state. The choice is a setting on that computer (`plugins/enabled`).
 - **Versioned:** `api` must equal a version this HeLab supports, or the plugin is listed as "made for
   another HeLab" and not imported. A plugin's own version is in its records.
+- **Built** as described here ([how](../.ai/architecture/headless.md#plugins-helabplugins)); turned on by ID *and* package.
 - **Fails:** an import error, a wrong `api` or an exception in `main` ends that command with exit code 1,
   one line on stderr and a traceback in HeLab's log. Settings › Plugins shows the last error.
 
