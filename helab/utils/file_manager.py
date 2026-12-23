@@ -13,9 +13,18 @@ import sys
 
 from PyQt6.QtCore import QProcess
 
+from helab.archive import names as archive_names
+
 
 def open_command(path: str) -> tuple[str, list[str]]:
-    """The program and arguments that open ``path`` (a folder in the file manager, a file in its app)."""
+    """The program and arguments that open ``path`` (a folder in the file manager, a file in its app). A zip, or a folder in
+    one, is shown selected where it lies: opening it would unpack it beside itself on macOS, into the data."""
+    if archive := archive_names.within(path):
+        if sys.platform == "darwin":
+            return "open", ["-R", archive]
+        if sys.platform == "win32":
+            return "explorer", ["/select,", os.path.normpath(archive)]
+        return "xdg-open", [os.path.dirname(archive)]
     if sys.platform == "darwin":
         return "open", [path]
     if sys.platform == "win32":

@@ -66,6 +66,8 @@ the run any more: nothing that relies on a copy may go by the contents alone.
   exit is confirmed; after a task that ended by itself the generation goes up, since `submit` takes an equal key still in `active` as a duplicate.
 - **The Live block** (Tony, 2026-12-21: refused, not warned): `FolderCopies.in_use` (Live or a conversion on the folder, inside it or
   above it, in any tab) stops a copy; `copying` stops `live_unavailable` and `convert_unavailable`. Paths compare by text.
+- **Same names.** `_run` refuses a file whose name is there already, and `_names_lost` runs before the read-back, so a drive that ignores
+  capitals or accents is named as the reason, never as a bad drive. `_tidy` and `_drift` compare names as `same_name` does (HFS+).
 - `placed` lists the destination's parent again in tabs showing it. `events.COPY_DONE` and `COPY_STOPPED` notify.
 
 ## Marking an original (`transfer.mark`)
@@ -108,10 +110,10 @@ What differs:
 ## Comparing settings (`zip_benchmark.measure`)
 
 - **Sample:** files evenly spaced through the listing (each kind in shot order), so kinds count as in the run; at most 16 MB of one file; held in
-  memory. Its reading time gives the run's drive speed.
+  memory. Its reading time gives the run's drive speed. Packed in `mixed` order, so that any first part of it holds every kind.
 - **Pack time** is the wall clock's from the first file to the end of `fsync`, on `packing.threads()` cores; **read time** is one core through `ZipArchive`
   on a `DiskFile`, the better of two. A slow method stops after 8 s with fewer files.
-- **Test zips:** `<place>/.helab-bench-<id>/sample.zip`, one at a time, marked. The helper deletes the folder at its end. A killed one can't, so the place
+- **Test zips:** `<place>/.helab-bench-<id>/sample.zip`, one at a time, marked. The helper deletes the folder at its end, failed or not, and says whether it is gone. A killed one can't, so the place
   and id are in the `zip_benchmark_scratch` setting (a list) from before it starts until a `clean` says the folder is gone, which it never does while the drive is away.
 - It runs in the transfer lane, so never beside a copy or a pack; a pause waits between methods, never inside a timed part.
 
@@ -123,12 +125,20 @@ What differs:
   code that opens a source file must use `SourceFile` or `_read_txy_file`, not `open`.
 - **`_lstat` of the archive itself is the file on the disk**, unlike `_stat`: code that must know what is really there uses it.
 - **A folder in an archive has the archive's (size, date)**, so the quick check is one stat; nothing in it can change alone.
-- **Dates**, first found first: the index at its top (only for files whose size it gives too), the NTFS extra field, the Unix one, zip's own
+- **Dates**, first found first: the zip's index, then the index of a run inside it (`run_042/helab-manifest.json`), each only for files whose
+  size it gives too, the NTFS extra field, the Unix one, zip's own
   (2 s, local time, taken as this computer's).
 - **Fail, never guess:** each read ends with the CRC-32, and a mismatch is an `ArchiveError`, which a load counts as an unread shot with its
-  reason. Two entries of one name, a file and a folder of one name, encryption and unknown methods are refused. `__MACOSX`, links and names
-  with `..` are left out.
-- **An archive is in a data root, never one:** a `.helab-root` inside is hidden, `_read_marker` finds none, `create_root` refuses.
+  reason. Two entries of one name, a file and a folder of one name, encryption and unknown methods are refused. `__MACOSX` (unless the zip has HeLab's index at its
+  top) and links are left out.
+- **No name leads outside the zip.** Every name in a path passes `names.usable_part` before anything is joined: `..` and zero bytes never pass,
+  and on Windows neither do drives, devices, reserved characters or a trailing dot or space (`os.path` would turn `C:` or `NUL`
+  into another place). Such an entry is left out, but a raw or TXY file under one refuses the zip, so no shot goes missing unsaid. New code that makes
+  paths from a zip's names must go through `ZipArchive.files` and `folders`.
+- **A zip still being copied:** an unasked scan skips it until it is settled (no failure in its history); opened by hand, a failure says it may
+  still be being written. A new one that opens is read, since each file in it has a checksum.
+- `file_manager.open_command` shows a zip where it lies: macOS's `open` would unpack it beside itself.
+- **An archive is in a data root, never one:** a `.helab-root` inside, in any folder, is hidden, `_read_marker` finds none, `create_root` refuses.
 - **Read only:** Live, beside, a marker and (for now) Copy to… are refused, by the path's text in the app and again in the
   helper.
 - **Its cache is its own.** It isn't yet shared with the folder the zip was made from (roadmap §6, question 2).

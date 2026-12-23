@@ -30,7 +30,7 @@ from helab.archive import diskio, methods, records, zip_write
 from helab.archive.manifest import MANIFEST_NAME, FileEntry, Manifest, ManifestError
 from helab.archive.methods import Compression
 from helab.archive.records import Record
-from helab.archive.zip_read import ArchiveError, ZipArchive
+from helab.archive.zip_read import MANIFEST_MAX, ArchiveError, ZipArchive
 from helab.archive.zip_write import Entry
 from helab.io_ops import transfer
 from helab.io_ops.infra import Emit, Heartbeat, _guard
@@ -56,12 +56,31 @@ def chosen(listing: Listing, kinds: list[str]) -> Listing:
                    listing.skipped, listing.mtime_ns)
 
 
+def name_problem(listing: Listing) -> str:
+    """A name in the folder that a zip can't give back as it is ("" if none), found before anything is packed: reading back
+    would only blame the drive for it, at the end."""
+    for name in (*(folder for folder, _ in listing.folders), *(file.name for file in listing.files)):
+        try:
+            name.encode("utf-8")
+        except UnicodeEncodeError:
+            return f"{name!r} has a character no zip can hold. Rename it first."
+        if "\\" in name:
+            return f"{name} has a backslash in its name, which a zip's readers take for a folder. Rename it first."
+    if any(folder == MANIFEST_NAME for folder, _ in listing.folders):
+        return f"The folder has a subfolder named {MANIFEST_NAME}, the name of HeLab's index in a zip. Rename it first."
+    return ""
+
+
 def _without_old_index(source: str, listing: Listing) -> Listing:
     """Leave out the index of a zip this folder was unpacked from: the new zip gets its own."""
     old = next((file for file in listing.files if file.name == MANIFEST_NAME), None)
     if old is None:
         return listing
+    if transfer.still_written((old,), now := time.time()) is not None:
+        raise TransferError(transfer._writing(old, now, "Resume"))
     try:
+        if old.size > MANIFEST_MAX:
+            raise ManifestError("it is too large")
         Manifest.from_json(b"".join(transfer.source_blocks(source, old, "pack: old index")))
     except ManifestError as exc:
         raise TransferError(f"The folder has a file named {MANIFEST_NAME}, the name of HeLab's index in a zip, that "
@@ -351,7 +370,7 @@ def pack(record: Record, app_dir: str, send: Emit, crash: Crash) -> Record:
     source, target = record.source, record.target
     staging = transfer.staging_path(target)
     made = os.path.join(staging, os.path.basename(target))
-    choice = Compression.parse(str(record.options["compression"]))
+    choice = Compression.known(str(record.options.get("compression")))
     kinds = [str(kind) for kind in record.options["kinds"]]
 
     def step(**changes: Any) -> None:
@@ -371,6 +390,9 @@ def pack(record: Record, app_dir: str, send: Emit, crash: Crash) -> Record:
         return placed()
     if transfer.owned(staging, record.id):
         unclaim(record)
+    if choice is None:  # (A newer HeLab's, or a changed record.)
+        raise TransferError(f"This HeLab doesn't know the compression {record.options.get('compression')!r}. Discard this pack and "
+                            "choose another method.")
     if not methods.available(choice.method):
         raise TransferError(f"{choice.label} isn't available in this HeLab. Discard this pack and choose another method.")
     beat = Heartbeat(send, "pack: listing")
@@ -379,6 +401,8 @@ def pack(record: Record, app_dir: str, send: Emit, crash: Crash) -> Record:
     listing = chosen(run, kinds)
     if not listing.files:
         raise TransferError("The folder has no files to pack.")
+    if problem := name_problem(listing):
+        raise TransferError(problem)
     if (busy := transfer.still_written(listing.files, now := time.time())) is not None:
         raise TransferError(transfer._writing(busy, now, "Resume"))
     if problem := transfer.place_problem(source, target):
@@ -394,11 +418,6 @@ def pack(record: Record, app_dir: str, send: Emit, crash: Crash) -> Record:
     crash("staging")
     journal = Journal(os.path.join(staging, transfer.mark_name(record.id)))
     try:
-        for name in (*(folder for folder, _ in listing.folders), *(file.name for file in listing.files)):
-            try:
-                name.encode("utf-8")
-            except UnicodeEncodeError:
-                raise TransferError(f"{name!r} has a character no zip can hold. Rename it, then Resume.") from None
         folders = [Found(name + "/", 0, mtime_ns) for name, mtime_ns in listing.folders]
         order = [*folders, *listing.files]
         stream = open(made, "r+b" if os.path.lexists(made) else "x+b", buffering=BLOCK)
@@ -510,4 +529,4 @@ def gone_from(record: Record) -> bool:
     return record.step == "verified" and _took_name(record, made)
 
 
-__all__ = ["KINDS", "chosen", "gone_from", "pack", "recheck", "take_name", "threads", "unclaim", "verify"]
+__all__ = ["KINDS", "chosen", "gone_from", "name_problem", "pack", "recheck", "take_name", "threads", "unclaim", "verify"]

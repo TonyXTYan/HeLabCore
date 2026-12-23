@@ -16,15 +16,17 @@ import pytest
 from pytestqt.qtbot import QtBot
 
 from helab.archive import methods
+from helab.archive.methods import Compression
 from helab.archive.presets import CANDIDATES, Measured, Presets, pick
 from helab.io_ops import packing, transfer, zip_benchmark
 from helab.io_ops.transfer import Found, TransferError
+from helab.utils import number_format
 from helab.utils.settings_defaults import (COPY_DESTINATION_SETTING, ZIP_COMPRESSION_SETTING, ZIP_PRESET_SETTING,
                                            ZIP_PRESETS_SETTING, ZIP_SCRATCH_SETTING)
 from helab.utils.settings_store import app_settings
 from helab.views.CopiesWindow import PackFolderDialog
 from helab.views import ZipBenchmark as ZipBenchmarkViews
-from helab.views.ZipBenchmark import ZipBenchmarkDialog, benchmark_of, pack_time, saved_presets
+from helab.views.ZipBenchmark import ZipBenchmarkDialog, benchmark_of, pack_time, saved_presets, speed
 
 from test_folder_copies import App, app, still  # noqa: F401  (The fixtures.)
 from test_packing import Pack
@@ -111,8 +113,10 @@ def test_what_stops_it_is_said_and_nothing_stays(tmp_path: Path, monkeypatch: py
         monkeypatch.setattr(zip_benchmark, "read_sample", fail)
     words = {"space": "Not enough space", "nowhere": "isn't there", "inside": "can't go inside", "zip": "already",
              "empty": "no files", "fails": "destination is full"}[problem]
+    events: list[Any] = []
     with pytest.raises(TransferError, match=words):
-        run(job, **fields)
+        zip_benchmark.zip_benchmark(request(job, **fields), events.append)
+    assert of(events, "zip_benchmark_cleaned")[0]["gone"]  # (Also where it never made anything: no note of it stays.)
     assert os.listdir(job.drive) == (["run_042.zip"] if problem == "zip" else [])
     job.check_source()
 
@@ -131,6 +135,50 @@ def test_clean_deletes_only_what_it_made(tmp_path: Path) -> None:
     with pytest.raises(ValueError):
         zip_benchmark.clean(str(tmp_path), "../x")
     assert not zip_benchmark.clean(str(tmp_path / "unplugged"), ID)  # (Nobody can say it is gone.)
+
+
+def test_test_zips_that_cant_be_deleted_are_never_said_to_be_gone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    job = Pack(tmp_path)
+    real, held = os.remove, True
+
+    def remove(path: Any, **more: Any) -> None:
+        if held and os.fspath(path).endswith(zip_benchmark.ZIP):
+            raise PermissionError(13, "The process cannot access the file")
+        real(path, **more)
+    events: list[Any] = []
+    monkeypatch.setattr(os, "remove", remove)
+    with pytest.raises(TransferError, match="couldn't be written or read"):  # (Its own error, not the cleaning's.)
+        zip_benchmark.zip_benchmark(request(job), events.append)
+    assert not of(events, "zip_benchmark_cleaned")[0]["gone"]
+    held = False
+    assert run(job, action="clean")[0]["gone"] and os.listdir(job.drive) == []
+
+    def unplug(*_: Any) -> Any:
+        job.drive.rename(tmp_path / "unplugged")
+        raise OSError(5, "Input/output error")
+    monkeypatch.setattr(zip_benchmark, "read_sample", unplug)
+    events.clear()
+    with pytest.raises(TransferError):
+        zip_benchmark.zip_benchmark(request(job), events.append)
+    assert not of(events, "zip_benchmark_cleaned")[0]["gone"]
+    (tmp_path / "unplugged").rename(job.drive)
+    assert run(job, action="clean")[0]["gone"] and os.listdir(job.drive) == []
+
+
+def test_any_first_part_of_the_sample_holds_every_kind() -> None:
+    kinds = ["raw"] * 60 + ["txy"] * 30 + ["log"] * 10
+    order = zip_benchmark.mixed(100)
+    assert sorted(order) == list(range(100)) and zip_benchmark.mixed(0) == []
+    for part in (10, 20, 50):
+        first = [kinds[index] for index in order[:part]]
+        assert abs(first.count("raw") - 0.6 * part) <= 2 and abs(first.count("txy") - 0.3 * part) <= 2
+        assert first.count("log") >= part // 20
+
+
+def test_a_clock_that_stands_still_measures_too(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    job = Pack(tmp_path)
+    monkeypatch.setattr(time, "perf_counter", lambda: 1.0)
+    assert all(found["measured"]["read_seconds"] > 0 for found in of(run(job), "zip_benchmark_result"))
 
 
 def test_a_killed_helpers_test_zips_are_cleaned(tmp_path: Path) -> None:
@@ -212,6 +260,13 @@ def test_the_window_measures_saves_and_packing_uses_it(app: App, qtbot: QtBot) -
     presets = saved_presets()
     assert presets is not None and presets.choices["fastest_pack"] == "zstd:1" and not presets.everywhere
     assert app_settings().value(ZIP_PRESET_SETTING) == "fastest_pack" and "Saved" in dialog.message.text()
+    assert not dialog.save_button.isEnabled()
+    dialog.everywhere.setChecked(True)  # (Another choice can be saved too.)
+    assert dialog.save_button.isEnabled() and "Saved" not in dialog.message.text()
+    dialog.everywhere.setChecked(False)
+    dialog.save_button.click()
+    dialog.uses.activated.emit(0)
+    assert dialog.save_button.isEnabled()
     pack = PackFolderDialog(app.copies, str(app.source))
     qtbot.addWidget(pack)
     assert pack.preset.currentData() == "fastest_pack" and str(pack.compression()) == "zstd:1"
@@ -241,6 +296,45 @@ def test_stopping_deletes_the_test_zips(app: App, qtbot: QtBot) -> None:  # noqa
     qtbot.waitUntil(lambda: not benchmark.running, timeout=30_000)
     qtbot.waitUntil(lambda: not app_settings().value(ZIP_SCRATCH_SETTING), timeout=30_000)
     assert os.listdir(app.drive) == []
+
+
+def test_closing_pack_into_zip_stops_the_comparison_it_opened(app: App, qtbot: QtBot) -> None:  # noqa: F811
+    (app.source / "big.txt").write_bytes(os.urandom(12_000_000))
+    os.utime(app.source / "big.txt", ns=(10**18, 10**18))
+    app_settings().setValue(COPY_DESTINATION_SETTING, str(app.drive))
+    presets = Presets({"smallest": "lzma:6"}, tuple(NUMBERS), False, 1.0, "run", str(app.drive))
+    app_settings().setValue(ZIP_PRESETS_SETTING, presets.to_json())
+    app_settings().setValue(ZIP_PRESET_SETTING, "smallest")
+    pack = PackFolderDialog(app.copies, str(app.source))
+    pack.show()
+    pack.set_compression(Compression.parse("zstd:5"))
+    pack.compare.click()
+    first = pack.findChild(ZipBenchmarkDialog)
+    assert first is not None
+    with qtbot.waitSignal(first.destroyed):
+        first.close()
+    assert str(pack.compression()) == "zstd:5" and pack.preset.currentData() == ""  # (Nothing saved: the own choice stays.)
+    pack.compare.click()
+    second = pack.findChild(ZipBenchmarkDialog)
+    assert second is not None
+    second.start_button.click()
+    benchmark = benchmark_of(app.copies)
+    assert benchmark.running
+    pack.close()
+    qtbot.waitUntil(lambda: not benchmark.running, timeout=30_000)
+    qtbot.waitUntil(lambda: not app_settings().value(ZIP_SCRATCH_SETTING), timeout=30_000)
+    assert len(benchmark.measured) < len(CANDIDATES) and os.listdir(app.drive) == []
+
+
+@pytest.mark.parametrize("system, text, unit", [("linux", "850 MB/s", 10**6), ("win32", "811 MiB/s", 2**20)])
+def test_speeds_and_the_sample_are_in_the_systems_own_disk_units(
+        app: App, qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, system: str, text: str, unit: int) -> None:  # noqa: F811
+    monkeypatch.setattr(number_format, "PLATFORM", system)
+    assert speed(850e6) == text
+    dialog = ZipBenchmarkDialog(app.copies, str(app.source))
+    monkeypatch.undo()
+    qtbot.addWidget(dialog)
+    assert dialog.unit == unit and dialog.sample_size.suffix() == f" {text.split()[1][:-2]}"
 
 
 def test_test_zips_on_a_drive_that_went_away_are_deleted_once_it_is_back(app: App, qtbot: QtBot) -> None:  # noqa: F811

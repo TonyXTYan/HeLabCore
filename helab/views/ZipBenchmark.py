@@ -22,7 +22,7 @@ from helab.archive.presets import CANDIDATES, PRESETS, Measured, Presets, pick
 from helab.utils.accessible import identify
 from helab.utils.colours import AMBER
 from helab.utils.io_service import IORequest
-from helab.utils.number_format import byte_size
+from helab.utils.number_format import byte_size, byte_unit
 from helab.utils.settings_defaults import (COPY_DESTINATION_SETTING, ZIP_PRESET_SETTING, ZIP_PRESETS_SETTING,
                                            ZIP_SCRATCH_SETTING, read_setting)
 from helab.utils.settings_store import app_settings
@@ -147,7 +147,7 @@ class ZipBenchmark(QObject):
 
 
 def speed(value: float) -> str:
-    return f"{value / 1e6:,.0f} MB/s" if value >= 10e6 else f"{value / 1e6:,.1f} MB/s"
+    return f"{byte_size(value, 'disk')}/s"
 
 
 def pack_time(item: Measured, sample: dict[str, Any]) -> float:
@@ -190,7 +190,8 @@ class ZipBenchmarkDialog(QDialog):
         self.sample_size = identify(QSpinBox(), "zip_benchmark_sample", "Sample size", "How much of the run to measure with")
         self.sample_size.setRange(8, SAMPLE_MOST_MB)
         self.sample_size.setValue(SAMPLE_MB)
-        self.sample_size.setSuffix(" MB")
+        self.unit, unit = byte_unit(2, "disk")
+        self.sample_size.setSuffix(f" {unit}")
         self.start_button = identify(QPushButton("Compare"), "zip_benchmark_start",
                                      description="Measure each method on a sample of the run")
         self.start_button.clicked.connect(self._start)
@@ -216,9 +217,10 @@ class ZipBenchmarkDialog(QDialog):
                                    "zip_benchmark_everywhere",
                                    description="Leave out methods that need 7-Zip or HeLab to open")
         self.everywhere.setChecked(True)
-        self.everywhere.toggled.connect(self.refresh)
+        self.everywhere.toggled.connect(self._choice_changed)
         layout.addWidget(self.everywhere)
         self.uses = identify(QComboBox(), "zip_benchmark_uses", "Packing uses", "The preset Pack into zip… starts with")
+        self.uses.activated.connect(self._choice_changed)
         self.save_button = identify(QPushButton("Save presets"), "zip_benchmark_save",
                                     description="Save the three presets, and which one packing uses")
         self.save_button.clicked.connect(self._save)
@@ -234,7 +236,8 @@ class ZipBenchmarkDialog(QDialog):
         guard_wheel(self)
         self.benchmark.changed.connect(self.refresh)
         self.finished.connect(self._closed)
-        self._saved = False
+        self._saved = False  # What is chosen now is saved.
+        self.saved_any = False
         self.benchmark.clean_leftover()
         self.refresh()
 
@@ -250,7 +253,7 @@ class ZipBenchmarkDialog(QDialog):
         self._saved = False
         place = self.place.text().strip()
         why = "Choose a full folder path to test on" if not os.path.isabs(place) else self.benchmark.start(
-            self.source, os.path.normpath(place), self.sample_size.value() * 1_000_000)
+            self.source, os.path.normpath(place), self.sample_size.value() * self.unit)
         if why:
             self._say(f"{why}.", warn=True)
 
@@ -307,13 +310,17 @@ class ZipBenchmarkDialog(QDialog):
             text += "\nSaved: Pack into zip… offers these presets."
         self._say(text)
 
+    def _choice_changed(self, *_: object) -> None:
+        self._saved = False
+        self.refresh()
+
     def _save(self) -> None:
         presets = self.benchmark.presets(self.everywhere.isChecked()) if self._mine() else None
         if presets is None:
             return
         app_settings().setValue(ZIP_PRESETS_SETTING, presets.to_json())
         app_settings().setValue(ZIP_PRESET_SETTING, str(self.uses.currentData() or ""))
-        self._saved = True
+        self._saved = self.saved_any = True
         self.refresh()
 
     def _closed(self, _result: int) -> None:

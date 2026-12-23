@@ -14,6 +14,7 @@ import struct
 import subprocess
 import sys
 import time
+from types import SimpleNamespace
 from typing import Any, Callable
 import zipfile
 import zlib
@@ -25,8 +26,9 @@ from helab.archive.manifest import MANIFEST_NAME
 from helab.archive.methods import METHODS, Compression
 from helab.archive.records import Record
 from helab.archive.zip_read import ZipArchive
-from helab.io_ops import packing, transfer
+from helab.io_ops import fingerprints, packing, transfer
 from helab.io_ops.transfer import TransferError
+from helab.views.CopiesWindow import details_text
 
 from test_transfer import Crash, RAW_NS, contents, crash_at, everything, make_run
 
@@ -366,6 +368,62 @@ def test_a_folder_unpacked_from_a_zip_packs_with_a_new_index(job: Pack, tmp_path
     third = records.new("pack", str(job.source), str(job.drive / "third.zip"), job.record.options)
     with pytest.raises(TransferError, match="Rename it"):
         transfer.run(third, job.app, lambda event: None)
+
+
+def test_an_old_index_still_being_written_is_never_read(job: Pack, monkeypatch: pytest.MonkeyPatch) -> None:
+    index = job.source / MANIFEST_NAME
+    index.write_text('{"half": ')
+    monkeypatch.setattr(fingerprints, "SETTLE_SECONDS", 60.0)
+    monkeypatch.setattr(transfer, "source_blocks", lambda source, file, reason: pytest.fail(f"{file.name} was read"))
+    with pytest.raises(TransferError, match=f"{MANIFEST_NAME} is still being written"):
+        job.run()
+    os.utime(index, ns=(RAW_NS, RAW_NS))
+    monkeypatch.setattr(packing, "MANIFEST_MAX", 3)
+    with pytest.raises(TransferError, match="too large.*Rename it"):
+        job.run()
+
+
+def unpackable(job: Pack, name: str) -> str:
+    """Make ``name`` in the run; what a check says of it, which a pack must say too, having written nothing."""
+    made = job.source / name
+    made.mkdir() if name == MANIFEST_NAME else made.write_text("x")
+    events: list[Any] = []
+    transfer.check(str(job.source), str(job.target), events.append, "deflate:6")
+    problem = str(events[-1]["problem"])
+    with pytest.raises(TransferError) as raised:
+        job.run()
+    assert problem and str(raised.value) == problem and os.listdir(job.drive) == []
+    transfer.check(str(job.source), str(job.target), events.append)  # (A plain copy keeps any name.)
+    assert not events[-1]["problem"]
+    return problem
+
+
+def test_a_subfolder_with_the_indexs_name_is_said_before_anything_is_packed(job: Pack) -> None:
+    assert "the name of HeLab's index" in unpackable(job, MANIFEST_NAME)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no such names")
+@pytest.mark.parametrize("name, words", [("a\\b.txt", "backslash"), pytest.param(
+    os.fsdecode(b"bad\xff.txt"), "no zip can hold", marks=pytest.mark.skipif(sys.platform == "darwin", reason="nor macOS"))])
+def test_names_a_zip_cant_give_back_are_said_before_anything_is_packed(job: Pack, name: str, words: str) -> None:
+    assert words in unpackable(job, name)
+
+
+def test_a_runs_own_macosx_folder_is_packed_like_any_other(job: Pack) -> None:
+    (job.source / "__MACOSX").mkdir()
+    (job.source / "__MACOSX" / "d1.txt").write_text("5,1\n")
+    record = job.run()
+    archive = ZipArchive(str(job.target))
+    assert record.step == "placed" and "__MACOSX/d1.txt" in archive.files
+    archive.close()
+
+
+def test_a_compression_a_newer_helab_wrote_is_said(job: Pack) -> None:
+    job.record = replace(job.record, options={**job.record.options, "compression": "brotli:5"})
+    with pytest.raises(TransferError, match="doesn't know the compression 'brotli:5'. Discard"):
+        job.run()
+    assert os.listdir(job.drive) == [] and Compression.known("deflate:77") is None
+    assert "brotli:5 (not known to this HeLab)" in details_text(SimpleNamespace(jobs={}, said={}), job.saved())  # type: ignore[arg-type]
 
 
 def test_a_helper_killed_while_it_packs_leaves_a_pack_to_resume(job: Pack, tmp_path: Path) -> None:
