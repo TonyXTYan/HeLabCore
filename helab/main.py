@@ -19,6 +19,15 @@ if "--helab-script-probe" in sys.argv:
     probe_arg = sys.argv.index("--helab-script-probe")
     from helab.scripts.probe import main as probe_main
     raise SystemExit(probe_main(sys.argv[probe_arg + 1:probe_arg + 4]))
+# The two processes of a headless run (``helab.headless``: one reads a run, one computes on a copy of it): the
+# same way, before anything that starts a GUI, a cache or a thread (the second closes itself in first).
+if "--helab-headless" in sys.argv:
+    headless_arg = sys.argv.index("--helab-headless")
+    if sys.argv[headless_arg + 1] == "reader":
+        from helab.headless.reader import main as headless_main
+    else:
+        from helab.headless.compute import main as headless_main
+    raise SystemExit(headless_main(sys.argv[headless_arg + 2:headless_arg + 3]))
 
 
 UPDATING = ("HeLab is being updated. It starts again by itself when the update has finished; start it then if it "

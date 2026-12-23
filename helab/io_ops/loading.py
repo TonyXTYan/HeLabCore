@@ -318,9 +318,10 @@ def load(path: str, output: str, send: Emit = emit,
             try:
                 # Taken first, before anything is read or imported: only a later job's
                 # save may replace this one's, and a removal from now on stops it.
-                guard = store.start_dataset_job(path, ("summaries",))
-                if txy_cache.layered(store):  # (store-v4: the TXY layers' and views' guard, stage 2.)
-                    txy_guard = store.start_txy_job(path)
+                # (None for a store opened to be read only: nothing will be saved.)
+                guard = None if store.reading else store.start_dataset_job(path, ("summaries",))
+                if txy_cache.layered(store) and not store.reading:
+                    txy_guard = store.start_txy_job(path)  # (store-v4: the layers' and views' guard, stage 2.)
             except StoreError as exc:
                 send({"kind": "cache_warning", "message": f"Disk cache can't be updated: {exc}"})
             prefs = store.read_prefs([path])[path]

@@ -11,6 +11,7 @@ import numpy as np
 import numpy.typing as npt
 
 from helab.analysis.dataset_view import txy
+from helab.analysis.outputs import Column, Output, PlotHint, ResultTable
 from helab.analysis.parameters import ParameterSpec
 from helab.analysis.results import AnalysisContext, AnalysisResult
 from helab.analysis.selection import SHOT_SPECS, select_shots
@@ -131,6 +132,11 @@ def quickplot(title: str, *, xlabel: str = "Shot number", ylabel: str = "Value",
                 if points.ndim != 2 or points.shape[-1] != 2 or points.dtype.kind not in "iuf":
                     raise ValueError("A quick plot must return a sequence of numeric (x, y) pairs")
                 return points.astype(np.float64, copy=False)
+
+            def result_outputs(self, action_name: str, data: _Vector) -> tuple[Output, ...]:
+                return (ResultTable("series", (Column("x", data[:, 0], meaning=xlabel),
+                                               Column("y", data[:, 1], meaning=ylabel)), title,
+                                    PlotHint("x", ("y",))),)
 
             def render(self, result: AnalysisResult, parent: QWidget | None = None) -> QWidget:
                 return series_plot(result.data, xlabel, ylabel, parent)

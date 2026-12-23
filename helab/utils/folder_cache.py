@@ -19,7 +19,7 @@ from PyQt6.QtGui import QIcon, QPixmap
 
 from helab.analysis.constant_layers import clean_layer, folder_layer
 from helab.utils.ram_buffers import Buffers, dataset_buffers
-from helab.utils import app_log, file_kinds, gui_delivery, large_folder, store_v4, txy_sources
+from helab.utils import app_log, file_kinds, gui_delivery, large_folder, store_v4, txy_choice, txy_sources
 from helab.utils.ram_limits import DEFAULT_LIMITS, RamLimits
 from helab.utils.cache_store import APPROVAL_SHARE, KINDS, store_root
 from helab.utils.store_v4 import DIRNAME as STORE_V4_DIRNAME
@@ -28,6 +28,7 @@ from helab.utils.constants import (
     DISK_CACHE_ENABLED, cache_dir, cache_dir_enabled, cache_dir_refused, ram_step_bytes,
 )
 from helab.utils.io_service import IORequest, IOService
+from helab.utils.dataset import Dataset as Dataset  # (Under this name here too: ``as`` exports it.)
 from helab.utils.load_clock import LoadClock
 from helab.utils.order_clock import stamp, wall_stamp
 from helab.utils.time_format import clock as clock_text
@@ -75,15 +76,6 @@ class FolderSnapshot:
     status: dict[str, Any]
     checked_at: float
     listed_at: float = 0.0
-
-
-@dataclass(eq=False)
-class Dataset:
-    path: str
-    signature: str
-    data: dict[int, npt.NDArray[np.float64]]
-    metadata: dict[str, Any]
-    epoch: int
 
 
 @dataclass
@@ -960,9 +952,7 @@ class FolderCache(QObject):
 
     def conversion_options(self) -> dict[str, Any]:
         """The conversion profile as a load's options (``Conversion``'s entry)."""
-        profile = self.convert_profile()
-        return {"profile_hash": profile.content_hash(), "profile_tag": self.convert_profile_tag(),
-                "profile": {"name": profile.name, "version": profile.version, "calibrated": profile.calibrated}}
+        return txy_choice.profile_options(self.convert_profile())
 
     def resolved(self, entries: Sequence[str]) -> dict[str, Any]:
         """A list as a load's options (``txy_sources.with_list``): ``source`` (a mode, or a list's text),
@@ -1037,54 +1027,26 @@ class FolderCache(QObject):
         from helab.analysis.dataset_view import root_key
         from helab.utils.constants import DIR_TEMPS
         given = payload.get(txy_sources.TXY_FIELD)
-        txy = dict(given) if isinstance(given, Mapping) else {}
         options = store_options()
         self.read_user_profiles()  # (A request, not rendering: the first one reads the profile folder, TP-2.)
         root = self.root_of(path)
-        # A plot's own list (Q53.2: ``list``, its entries as saved, ``Conversion`` among them).
-        listed = txy.pop("list", None)
-        # Asked for no choice: the tab's (its dataset is the tab's, ``is_tab_dataset``).
-        txy.setdefault("tab", listed is None and not txy.get("source") and not txy.get("profile_hash"))
-        if not txy.get("profile_hash"):
-            txy.update(self.conversion_options())
-        txy["conversion"] = self.conversion_options()  # (``Conversion``'s profile, whatever the list resolved to.)
-        # Q~2: a list of several entries falls back to the levels above it (a plot's: the folder's own list, then
-        # Settings'; a folder's own: Settings'), then to any TXY in the folder (the helper's last stages).
-        own_folder = self.folder_own_list(path)
-        if listed is not None:
-            entries = txy_sources.valid_list(listed)
-            txy = txy_sources.with_list(txy, entries or self.tab_list(), self._profile_for_tag)
-            above = [*(own_folder or ()), *self.tab_list()]
-        elif txy["tab"]:
-            # The folder's own TXY list (store-v4, Q45.2, Q53.2), else Settings', for the tab's loads, Live and
-            # cached reads.
-            txy = txy_sources.with_list(txy, self.folder_list(path), self._profile_for_tag)
-            above = list(self.tab_list()) if own_folder is not None else []
-        else:
-            above = []
-        if above:
-            txy["fallback"] = txy_sources.items_of(txy, list(dict.fromkeys(above)), self._profile_for_tag)
-        txy["known"] = self.known_profiles()
-        if "profile_def" not in txy and (profile := self.convert_profile()).content_hash() == str(txy["profile_hash"]):
-            # The conversion profile whole (A47.1): a user profile then converts from raw too (stage 3; the
-            # built-ins the helper knows itself; another user profile's TXY is read from its text).
-            txy["profile_def"] = profile.to_dict()
-        if "on_read" not in txy and "policy" in options:
-            # store-v4 (its options carry the policy): Live converts raw files on read too (stage 3, S3~4, R~1).
-            txy["on_read"] = True
-        if "backend" not in txy:
-            # The converter backend a shot made from the raw layer runs on (A47.6): Settings', as conversions use.
-            from helab.utils import constants
-            from helab.utils.settings_store import app_settings
-            txy["backend"] = constants.read_convert_backend(app_settings())
-        txy.update({"source": txy_sources.source_text(txy.get("source")) or self.tab_source(),
-                    "profile_hash": str(txy["profile_hash"]), "profile_tag": str(txy.get("profile_tag") or ""),
-                    "cache_base": os.path.dirname(os.path.abspath(options["directory"])) if options else "",
-                    "cache_directory": str(options.get("directory") or ""),
-                    "temps": DIR_TEMPS, "key": root_key(root[0], root[1], path) if root else self._helab_key(path)})
+        txy = txy_choice.load_options(
+            self.txy_choices(path, options), given if isinstance(given, Mapping) else None,
+            store=str(options.get("directory") or ""), temps=DIR_TEMPS,
+            key=root_key(root[0], root[1], path) if root else self._helab_key(path))
         if not txy["key"] and (self._live_helab.get(self.key(path)) or {}).get("key_asked"):
             txy["key_asked"] = True  # A Live check asked the store this session and found no root: not again.
         return {**payload, txy_sources.TXY_FIELD: txy}
+
+    def txy_choices(self, path: str, options: Mapping[str, Any]) -> txy_choice.TxyChoices:
+        """The TXY choices a load of ``path`` follows (``txy_choice``, shared with headless runs).
+        ``options``: ``store_options()``; store-v4's carry the policy, and Live then converts raw files on read
+        too (stage 3, S3~4, R~1). The backend is Settings', as conversions use (A47.6)."""
+        from helab.utils import constants
+        from helab.utils.settings_store import app_settings
+        return txy_choice.TxyChoices(self.tab_list(), self.convert_profile(), self._user_profiles,
+                                     self.folder_own_list(path), constants.read_convert_backend(app_settings()),
+                                     "policy" in options)
 
     def _helab_key(self, path: str) -> str:
         """The root key a helper found HeLab's folders by when this session knows no root of ``path``: from
@@ -1100,16 +1062,6 @@ class FolderCache(QObject):
         """A folder's own TXY list (Q45.2, Q53.2), None when it follows Settings'. Memory only."""
         choices = self.folder_choices.get(path) or {}
         return txy_sources.parse_list(choices.get("source"), str(choices.get("tag") or ""))
-
-    def known_profiles(self) -> dict[str, dict[str, Any]]:
-        """The conversion profile and the user's by tag (``profile_hash``, ``profile``), for a load's last
-        fallback stage to name HeLab's TXY beside the raw files (Q~2; the built-ins the helper knows)."""
-        found = {tag: {"profile_hash": item["profile_hash"], "profile": item["profile"]}
-                 for tag, item in self._user_profiles.items()}
-        conversion = self.conversion_options()
-        found[str(conversion["profile_tag"])] = {"profile_hash": conversion["profile_hash"],
-                                                 "profile": conversion["profile"]}
-        return found
 
     def folder_list(self, path: str) -> txy_sources.Entries:
         """The TXY list a tab load of ``path`` reads, as saved: the folder's own (Q45.2, Q53.2), else Settings'.

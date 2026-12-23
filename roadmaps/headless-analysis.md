@@ -5,6 +5,9 @@ runner, batch use later. Added: 2026-10-13. Sequencing clarified by Tony;
 interface and lifecycle details are draft.
 Priority and completion: [overview](_readme.md).
 
+A design for the first milestone, agreed and being built (2026-12-23):
+[agent server](agent-server.md#layer-1--headless-analysis-core).
+
 ## Purpose
 
 Run HeLab analyses without opening a window, for repeatable command-line work,

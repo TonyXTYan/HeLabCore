@@ -76,7 +76,9 @@ def _store_or_off(cache_options: dict[str, Any] | None, send: Emit, path: str,
     from helab.utils.cache_store import OPEN_FAILED, StoreError
     from helab.utils.data_roots import VolumeUnverified
     try:
-        return _cache_store(cache_options["directory"], [path], local_lane=local_lane,
+        # (``reading``: a headless run's, which changes nothing: the known volumes' keys, as the local lane's.)
+        reading = bool(cache_options.get("reading"))
+        return _cache_store(cache_options["directory"], [path], local_lane=local_lane or reading, reading=reading,
                             verified_volumes=verified_volumes, offline=bool(cache_options.get("offline"))), False
     except VolumeUnverified:
         raise
@@ -94,7 +96,8 @@ def _store_or_off(cache_options: dict[str, Any] | None, send: Emit, path: str,
 
 def _cache_store(root: str, source_paths: list[str] | None = None,
                  *, local_lane: bool = False, allow_unrooted: bool = False,
-                 verified_volumes: list[list[str]] | None = None, offline: bool = False) -> CacheStore:
+                 verified_volumes: list[list[str]] | None = None, offline: bool = False,
+                 reading: bool = False) -> CacheStore:
     """Open root-keyed records; the local lane uses only captured volume IDs.
 
     Source helpers record the share or volume at each source path's mount (``mount_hints``).
@@ -105,6 +108,9 @@ def _cache_store(root: str, source_paths: list[str] | None = None,
     local lane trusts only those hints and the system volume's: a disk swapped in at the same
     mount path and device would otherwise inherit the previous disk's ID, and its cached data.
     A source path on another hinted mount raises ``VolumeUnverified``.
+
+    ``reading`` opens the store as it is and never writes it (``CacheStore``'s ``reading``); use it with
+    ``local_lane``, whose keys come from the volumes recorded before.
     """
     from helab.utils.cache_paths import CachePaths, UnresolvedRemotePath, _inside, _normal
     from helab.utils.cache_store import OPEN_FAILED, CacheStore, StoreError
@@ -116,7 +122,7 @@ def _cache_store(root: str, source_paths: list[str] | None = None,
         mounts = _mounts("disk cache keys")
         paths = CachePaths(mounts)
         try:
-            store = CacheStore(root, root_mode=True)
+            store = CacheStore(root, root_mode=True, reading=reading)
         except OSError as exc:  # Its folder can't be made (the store's own errors are StoreErrors).
             raise StoreError(f"{OPEN_FAILED}: {exc}") from exc
         if local_lane:

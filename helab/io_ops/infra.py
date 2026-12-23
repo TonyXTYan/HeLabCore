@@ -75,9 +75,10 @@ def _guard_rules() -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
     anything inside it is refused, as is anything below a mount top (the top itself is fine)."""
     import tempfile
     from helab.utils.constants import DEV_POTENTIAL_DATA_PATHS
-    temp = tempfile.gettempdir()
+    # (The note folder's own folder is the tests' temp folder: a headless run's processes have another one.)
+    temps = [tempfile.gettempdir(), *([os.path.dirname(SOURCE_GUARD)] if SOURCE_GUARD else [])]
     checkout = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    allowed = tuple(dict.fromkeys(_normal(path) for path in (temp, os.path.realpath(temp), checkout)))
+    allowed = tuple(dict.fromkeys(_normal(path) for path in (*temps, *map(os.path.realpath, temps), checkout)))
     data = [_normal(path) for path in DEV_POTENTIAL_DATA_PATHS if path]
     denied = tuple(path for path in data if not any(_within(path, folder) for folder in allowed))
     tops = [*MOUNT_TOPS, os.path.expanduser("~/Library/CloudStorage")] if sys.platform != "win32" else []

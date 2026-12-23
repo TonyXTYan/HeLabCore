@@ -1,0 +1,363 @@
+"""What keeps a headless process from changing anything: a guard inside Python, and the operating system.
+
+Two layers, because neither is enough alone:
+
+- ``install_guard``: a Python audit hook (it can't be removed once set) that refuses every write, rename,
+  delete, date change, writable database, program start and network connection outside the folders the process
+  is given, with a message that says so. It stops mistakes. It isn't a sandbox: code that goes around Python
+  (Qt's ``QFile``, ``ctypes``) isn't seen by it.
+- ``close_in``: the operating system refuses instead, whatever the code does. Linux: Landlock (kernel 6.2 or
+  later), set by the process on itself. macOS: the process is started through ``sandbox-exec`` (``wrapped``).
+  Windows: the process gives up its integrity level (low), which may write nothing but folders marked low, and
+  may start no program.
+
+What the system's layer covers differs, and ``Barrier`` says what holds here:
+
+=========  =============================  ==============================  =======================
+System     Writes outside its folders     Reads outside the readable ones Network
+=========  =============================  ==============================  =======================
+Linux      refused                        refused                         TCP refused (6.7+)
+macOS      refused                        home folders and volumes        refused
+                                          refused
+Windows    refused on local drives; a     not refused                     not refused
+           network drive's server decides
+=========  =============================  ==============================  =======================
+
+Dates and permissions are the exception on Linux: Landlock doesn't cover them, the guard does.
+
+Standard library only, and nothing of HeLab's: it runs before any other import, since on Linux it holds only
+for threads started later.
+"""
+from __future__ import annotations
+
+import ctypes
+from dataclasses import dataclass
+import errno
+import os
+import sys
+from typing import Any, Callable, Iterable, Sequence
+
+
+class BarrierUnavailable(RuntimeError):
+    """The operating system can't close the process in here; says why."""
+
+
+@dataclass(frozen=True)
+class Barrier:
+    """What the operating system refuses a process now.
+
+    Attributes:
+        system: What does it: "Landlock", "sandbox-exec", "low integrity level", or "" for nothing.
+        writes: Whether it refuses writes outside the process's folders.
+        reads: Whether it refuses reads of data and home folders.
+        network: Whether it refuses network connections.
+    """
+    system: str = ""
+    writes: bool = False
+    reads: bool = False
+    network: bool = False
+
+
+# The guard inside Python
+
+_WRITES = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
+# Events whose path arguments must all be in a writable folder.
+_CHANGES = frozenset({"os.remove", "os.rename", "os.rmdir", "os.mkdir", "os.truncate", "os.chmod", "os.chown", "os.lchown",
+                      "os.chflags", "os.lchflags", "os.utime", "os.link", "os.symlink", "os.setxattr", "os.removexattr",
+                      "shutil.rmtree", "shutil.move", "shutil.copyfile", "shutil.copymode", "shutil.copystat",
+                      "shutil.copytree", "shutil.chown", "shutil.make_archive", "shutil.unpack_archive",
+                      "tempfile.mkstemp", "tempfile.mkdtemp"})
+# Of those, the ones whose first path is only read.
+_READS_FIRST = frozenset({"shutil.copyfile", "shutil.copymode", "shutil.copystat", "shutil.copytree", "os.link", "os.symlink"})
+_PROGRAMS = frozenset({"subprocess.Popen", "os.system", "os.exec", "os.posix_spawn", "os.spawn", "os.fork", "os.forkpty",
+                       "os.startfile", "pty.spawn", "_winapi.CreateProcess"})
+_NETWORK = frozenset({"socket.connect", "socket.bind", "socket.sendto", "socket.sendmsg", "socket.getaddrinfo",
+                      "socket.gethostbyname", "socket.gethostbyaddr"})
+
+
+def private_environment(temp: str) -> None:
+    """Before HeLab's own modules are imported: every folder they or a library might make is in ``temp``, HeLab's
+    settings are an empty file there, and Qt draws without a display. Nothing of the person's is used or changed
+    (importing ``helab.utils.constants`` makes the saved folders and moves old ones)."""
+    for name in ("HELAB_DIR_TEMPS_OVERRIDE", "HELAB_DIR_CACHES_OVERRIDE", "HELAB_APP_DIR_OVERRIDE", "HOME", "USERPROFILE",
+                 "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR",
+                 "MPLCONFIGDIR", "NUMBA_CACHE_DIR", "TMPDIR", "TEMP", "TMP"):
+        folder = os.path.join(temp, "own", name.lower())
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+        os.environ[name] = folder
+    os.environ["HELAB_TEST_SETTINGS_FILE"] = os.path.join(temp, "own", "settings.ini")
+    os.environ["HELAB_NO_CONSOLE_FILE"] = "1"
+    os.environ["QT_QPA_PLATFORM"] = "offscreen"
+    sys.dont_write_bytecode = True
+
+
+def install_guard(writable: Iterable[str], refused: Callable[[str], None] = lambda what: None) -> None:
+    """Refuse, from now on and for good, every change Python makes outside ``writable`` (folders), every
+    program start and every network connection, with ``PermissionError``. ``refused`` hears of each (a short
+    text), for tests and for the record."""
+    folders = tuple(os.path.normcase(os.path.realpath(folder)) for folder in writable)
+    devices = {os.path.normcase(os.devnull)}
+
+    def inside(path: Any) -> bool:
+        if isinstance(path, int):
+            return True  # (An open file: it was checked when it was opened.)
+        try:
+            text = os.fsdecode(path)
+        except (TypeError, ValueError):
+            return False
+        if os.path.normcase(text) in devices:
+            return True
+        # (The folder resolved, the last part as it is: a link is judged by where it is, or a new link inside
+        # could stand for a file outside; a file reached through a link is judged by where it leads.)
+        for real in (os.path.realpath(text), os.path.join(os.path.realpath(os.path.dirname(os.path.abspath(text))),
+                                                          os.path.basename(text))):
+            place = os.path.normcase(real)
+            if not any(place == folder or place.startswith(folder.rstrip("\\/") + os.sep) for folder in folders):
+                return False
+        return True
+
+    def stop(what: str) -> None:
+        refused(what)
+        raise PermissionError(errno.EACCES, f"HeLab reads only here: {what}")
+
+    def hook(event: str, arguments: tuple[Any, ...]) -> None:
+        if event == "open":
+            path, mode, flags = arguments
+            wants = isinstance(flags, int) and flags & _WRITES or isinstance(mode, str) and any(c in mode for c in "wax+")
+            if wants and not inside(path):
+                stop(f"write to {_short(path)}")
+        elif event in _CHANGES:
+            paths = [item for item in arguments if isinstance(item, (str, bytes, os.PathLike))]
+            for path in paths[1:] if event in _READS_FIRST else paths:
+                if not inside(path):
+                    stop(f"{event} on {_short(path)}")
+        elif event in _PROGRAMS:
+            stop("start a program")
+        elif event in _NETWORK:
+            stop("use the network")
+        elif event == "sqlite3.connect":
+            database = arguments[0]
+            text = os.fsdecode(database) if isinstance(database, (str, bytes, os.PathLike)) else ""
+            if text in (":memory:", "") or text.startswith("file:") and "?mode=ro" in text:
+                return
+            if text.startswith("file:") or not inside(text):
+                stop("open a database for writing")
+    sys.addaudithook(hook)
+
+
+def _short(path: Any) -> str:
+    """The name of a path, never where it is."""
+    try:
+        return repr(os.path.basename(os.fsdecode(path)))
+    except (TypeError, ValueError):
+        return "a file"
+
+
+# Linux: Landlock (uapi/linux/landlock.h)
+
+_LANDLOCK_CREATE, _LANDLOCK_ADD, _LANDLOCK_RESTRICT = 444, 445, 446  # (The same numbers on every architecture.)
+_FS_EXECUTE, _FS_WRITE, _FS_READ, _FS_READ_DIR = 1 << 0, 1 << 1, 1 << 2, 1 << 3
+_FS_REFER, _FS_TRUNCATE, _FS_IOCTL = 1 << 13, 1 << 14, 1 << 15
+_FS_MAKE = sum(1 << bit for bit in range(4, 13))  # (Remove a folder or file, make each kind of file, a folder, a link.)
+_LANDLOCK_LEAST = 3  # (6.2: before it, ``truncate`` wasn't covered.)
+
+
+class _RulesetAttr(ctypes.Structure):
+    _fields_ = [("fs", ctypes.c_uint64), ("net", ctypes.c_uint64), ("scoped", ctypes.c_uint64)]
+
+
+class _PathAttr(ctypes.Structure):
+    _pack_ = 1
+    _layout_ = "ms"
+    _fields_ = [("access", ctypes.c_uint64), ("parent", ctypes.c_int32)]
+
+
+def _landlock(writable: Sequence[str], readable: Sequence[str] | None) -> Barrier:
+    if sys.platform != "linux":
+        raise BarrierUnavailable("not Linux")
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.syscall.restype = ctypes.c_long
+
+    def call(number: int, *arguments: Any) -> int:
+        result = int(libc.syscall(ctypes.c_long(number), *arguments))
+        if result < 0:
+            code = ctypes.get_errno()
+            raise BarrierUnavailable(f"Landlock: {os.strerror(code)}")
+        return result
+    version = call(_LANDLOCK_CREATE, None, ctypes.c_size_t(0), ctypes.c_uint32(1))
+    if version < _LANDLOCK_LEAST:
+        raise BarrierUnavailable(f"this kernel's Landlock is version {version}; {_LANDLOCK_LEAST} (Linux 6.2) is needed")
+    if len(os.listdir("/proc/self/task")) != 1:
+        raise BarrierUnavailable("it must be set before the process starts another thread")
+    changes = _FS_WRITE | _FS_MAKE | _FS_REFER | _FS_TRUNCATE
+    looks = _FS_EXECUTE | _FS_READ | _FS_READ_DIR
+    handled = changes | (looks if readable is not None else 0) | (_FS_IOCTL if version >= 5 else 0)
+    # (Network from version 4: TCP bind and connect. Scope from 6: no signals or abstract sockets to outside.)
+    attributes = _RulesetAttr(handled, 3 if version >= 4 else 0, 3 if version >= 6 else 0)
+    size = 24 if version >= 6 else 16 if version >= 4 else 8
+    ruleset = call(_LANDLOCK_CREATE, ctypes.byref(attributes), ctypes.c_size_t(size), ctypes.c_uint32(0))
+
+    def allow(path: str, access: int) -> None:
+        try:
+            descriptor = os.open(path, os.O_PATH | os.O_CLOEXEC)
+        except OSError:
+            return  # (Not there: nothing to allow.)
+        try:
+            if not os.path.isdir(path):  # (A file takes only a file's rights.)
+                access &= _FS_EXECUTE | _FS_READ | _FS_WRITE | _FS_TRUNCATE | _FS_IOCTL
+            rule = _PathAttr(access & handled, descriptor)
+            call(_LANDLOCK_ADD, ctypes.c_int(ruleset), ctypes.c_int(1), ctypes.byref(rule), ctypes.c_uint32(0))
+        finally:
+            os.close(descriptor)
+    try:
+        for folder in writable:
+            allow(folder, looks | changes)
+        allow(os.devnull, looks | changes | _FS_IOCTL)
+        for folder in readable or ():
+            allow(folder, looks)
+        if libc.prctl(38, ctypes.c_ulong(1), ctypes.c_ulong(0), ctypes.c_ulong(0), ctypes.c_ulong(0)) != 0:
+            raise BarrierUnavailable("PR_SET_NO_NEW_PRIVS was refused")
+        call(_LANDLOCK_RESTRICT, ctypes.c_int(ruleset), ctypes.c_uint32(0))
+    finally:
+        os.close(ruleset)
+    return Barrier("Landlock", True, readable is not None, version >= 4)
+
+
+# macOS: sandbox-exec
+
+SANDBOX_EXEC = "/usr/bin/sandbox-exec"
+# Set for a process started through ``wrapped``, which then knows it is closed in.
+SANDBOXED_ENV = "HELAB_HEADLESS_SANDBOXED"
+# Where data and people's own files are on a Mac; the rest of the system's files stay readable.
+_MAC_PRIVATE = ("/Users", "/Volumes", "/Network", "/private/tmp", "/private/var/folders")
+
+
+def _quoted(path: str) -> str:
+    return '"' + path.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def sandbox_profile(writable: Sequence[str], readable: Sequence[str] | None) -> str:
+    """The profile ``sandbox-exec`` gets: later rules win. ``readable`` None: reads aren't limited."""
+    def under(paths: Iterable[str]) -> str:
+        return " ".join(f"(subpath {_quoted(os.path.realpath(path))})" for path in paths)
+    rules = ["(version 1)", "(allow default)", "(deny network*)", "(deny process-fork)", "(deny file-write*)"]
+    if readable is not None:
+        rules.append(f"(deny file-read-data {' '.join(f'(subpath {_quoted(path)})' for path in _MAC_PRIVATE)})")
+        rules.append(f"(allow file-read-data {under(readable)})")
+    rules.append(f'(allow file-read* file-write* {under(writable)} (literal "/dev/null") (literal "/dev/dtracehelper"))')
+    return "\n".join(rules)
+
+
+def wrapped(command: Sequence[str], writable: Sequence[str], readable: Sequence[str] | None) -> tuple[list[str], dict[str, str]]:
+    """The command that starts ``command`` closed in, and what to add to its environment. The command itself
+    everywhere but on a Mac (elsewhere the process closes itself in, ``close_in``)."""
+    if sys.platform != "darwin" or not os.path.exists(SANDBOX_EXEC):
+        return list(command), {}
+    return ([SANDBOX_EXEC, "-p", sandbox_profile(writable, readable), *command],
+            {SANDBOXED_ENV: "1"})
+
+
+# Windows: a low integrity level, and a job that allows one process
+
+def _low_integrity(writable: Sequence[str]) -> Barrier:
+    if sys.platform != "win32":
+        raise BarrierUnavailable("not Windows")
+    from ctypes import wintypes
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+
+    def need(ok: Any, what: str) -> None:
+        if not ok:
+            raise BarrierUnavailable(f"{what}: {ctypes.FormatError(ctypes.get_last_error()).strip()}")
+
+    # The writable folders first, marked low (and what is made in them): S:(ML;OICI;NW;;;LW).
+    convert = advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW
+    convert.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p]
+    descriptor = ctypes.c_void_p()
+    need(convert("S:(ML;OICI;NW;;;LW)", 1, ctypes.byref(descriptor), None), "the folder's label")
+    get_sacl = advapi32.GetSecurityDescriptorSacl
+    get_sacl.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.BOOL), ctypes.POINTER(ctypes.c_void_p),
+                         ctypes.POINTER(wintypes.BOOL)]
+    present, defaulted, sacl = wintypes.BOOL(), wintypes.BOOL(), ctypes.c_void_p()
+    need(get_sacl(descriptor, ctypes.byref(present), ctypes.byref(sacl), ctypes.byref(defaulted)), "the folder's label")
+    set_info = advapi32.SetNamedSecurityInfoW
+    set_info.argtypes = [wintypes.LPWSTR, ctypes.c_int, wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+                         ctypes.c_void_p]
+    for folder in writable:
+        code = set_info(ctypes.create_unicode_buffer(folder), 1, 0x10, None, None, None, sacl)
+        if code:
+            raise BarrierUnavailable(f"the folder's label: {ctypes.FormatError(code).strip()}")
+
+    # One process: no program can be started (JOB_OBJECT_LIMIT_ACTIVE_PROCESS).
+    class BasicLimits(ctypes.Structure):
+        _fields_ = [("process_time", ctypes.c_int64), ("job_time", ctypes.c_int64), ("flags", wintypes.DWORD),
+                    ("least", ctypes.c_size_t), ("most", ctypes.c_size_t), ("processes", wintypes.DWORD),
+                    ("affinity", ctypes.c_size_t), ("priority", wintypes.DWORD), ("scheduling", wintypes.DWORD)]
+    kernel32.CreateJobObjectW.restype = wintypes.HANDLE
+    kernel32.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+    kernel32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+    job = kernel32.CreateJobObjectW(None, None)
+    need(job, "the job")
+    limits = BasicLimits(flags=0x8, processes=1)
+    need(kernel32.SetInformationJobObject(job, 2, ctypes.byref(limits), ctypes.sizeof(limits)), "the job")
+    need(kernel32.AssignProcessToJobObject(job, kernel32.GetCurrentProcess()), "the job")
+    # (The handle stays open for the process's life.)
+
+    # The process's own level, last: S-1-16-4096.
+    class Label(ctypes.Structure):
+        _fields_ = [("sid", ctypes.c_void_p), ("attributes", wintypes.DWORD)]
+    sid = ctypes.c_void_p()
+    advapi32.ConvertStringSidToSidW.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_void_p)]
+    need(advapi32.ConvertStringSidToSidW("S-1-16-4096", ctypes.byref(sid)), "the integrity level")
+    token = wintypes.HANDLE()
+    advapi32.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
+    need(advapi32.OpenProcessToken(kernel32.GetCurrentProcess(), 0x0080 | 0x0008, ctypes.byref(token)), "the token")
+    advapi32.GetLengthSid.argtypes = [ctypes.c_void_p]
+    advapi32.SetTokenInformation.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+    label = Label(sid.value, 0x20)
+    need(advapi32.SetTokenInformation(token, 25, ctypes.byref(label), ctypes.sizeof(label) + advapi32.GetLengthSid(sid)),
+         "the integrity level")
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle(token)
+    return Barrier("low integrity level", True, False, False)
+
+
+def close_in(writable: Sequence[str], readable: Sequence[str] | None) -> Barrier:
+    """Have the operating system refuse this process every write outside ``writable`` and, where it can, every
+    read outside ``readable`` and ``writable`` (None: reads aren't limited) and the network, from now on and for
+    good. Call it first, before any other import: on Linux only threads started later are held.
+
+    Raises:
+        BarrierUnavailable: It can't here; nothing changed that matters.
+    """
+    if sys.platform == "linux":
+        return _landlock(writable, readable)
+    if sys.platform == "darwin":
+        if os.environ.get(SANDBOXED_ENV) != "1":
+            raise BarrierUnavailable("the process wasn't started through sandbox-exec")
+        return Barrier("sandbox-exec", True, readable is not None, True)
+    if sys.platform == "win32":
+        return _low_integrity(writable)
+    raise BarrierUnavailable(f"HeLab knows no way on {sys.platform}")
+
+
+def _import_roots() -> list[str]:
+    """Where Python, its packages, HeLab and the system's libraries are: what any process needs to read."""
+    roots = [sys.prefix, sys.base_prefix, sys.exec_prefix, os.path.dirname(os.path.realpath(sys.executable)),
+             os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) + os.sep + "helab",
+             *(entry for entry in sys.path if entry and os.path.isabs(entry) and "site-packages" in entry)]
+    if bundle := getattr(sys, "_MEIPASS", ""):
+        roots.append(str(bundle))
+    if sys.platform == "linux":
+        # (Of /proc, this process's own folder and the computer's facts: never another process's.)
+        roots += ["/usr", "/lib", "/lib64", "/lib32", "/bin", "/sbin", "/etc", "/nix", "/sys/devices/system", "/sys/fs/cgroup",
+                  "/proc/self", "/proc/cpuinfo", "/proc/meminfo", "/proc/stat", "/proc/sys", "/proc/filesystems",
+                  "/dev/urandom", "/dev/random"]
+    return list(dict.fromkeys(os.path.realpath(root) for root in roots if root and os.path.exists(root)))
+
+
+def readable_here(*folders: str) -> list[str]:
+    """What a compute process may read: Python and its packages, the system's libraries, and ``folders``."""
+    return [*_import_roots(), *(os.path.realpath(folder) for folder in folders)]

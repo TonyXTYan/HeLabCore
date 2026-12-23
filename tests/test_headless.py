@@ -1,0 +1,512 @@
+"""Analyses without a window (``helab.headless``): what a run gives, the errors it explains, and what keeps the
+data as it is, a hostile script included. Synthetic data; every test's settings and disk cache are its own."""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import socket
+import sqlite3
+import sys
+import textwrap
+import threading
+import time
+from typing import Any, Iterator, Mapping
+
+import numpy as np
+import psutil
+import pytest
+
+from headless_data import cloud_run, snapshot
+from helab.headless import barrier
+from helab.headless.errors import HeadlessError
+from helab.headless.session import Headless, Limits, RunRequest, remove_left
+from helab.headless.settings import read_run_settings
+from helab.utils.lab_parameters import write_lab_constants
+from helab.utils.settings_defaults import WORK_OFFLINE_SETTING
+from helab.utils.settings_store import app_settings
+
+COUNTS = "helab.counts_per_shot"
+
+
+@pytest.fixture(scope="module")
+def headless() -> Iterator[Headless]:
+    with Headless(Limits(seconds=60)) as made:
+        yield made
+
+
+def script(folder: Path, body: str, name: str = "mine.py", analysis: str = "mine.test") -> Path:
+    """A script folder with one analysis whose ``compute`` is ``body`` (``context`` is there) and whose returned
+    mapping becomes its values."""
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / name).write_text(textwrap.dedent('''\
+        import numpy as np
+        from helab.analysis.outputs import Column, PlotHint, ResultFigure, ResultGrid, ResultTable, ResultValue
+        from helab.analysis.parameters import ParameterSpec
+        from helab.scripts.base import DatasetAnalysis
+
+
+        class Mine(DatasetAnalysis):
+            def get_metadata(self):
+                return self.create_metadata("Mine", "a test", "Tests", __file__, "ANALYSIS", "1")
+
+            def get_actions(self):
+                return ["Run"]
+
+            def parameters(self, action_name):
+                return [ParameterSpec("scale", "Scale", "int", 1, (1, 10))]
+
+            def compute(self, action_name, context):
+        BODY
+            def render(self, result, parent=None):
+                from PyQt6.QtWidgets import QLabel
+                return QLabel("mine", parent)
+
+            def result_outputs(self, action_name, data):
+                if not isinstance(data, dict):
+                    return data
+                return [ResultValue(name, value) for name, value in data.items()]
+        ''').replace("BODY\n", textwrap.indent(textwrap.dedent(body).strip("\n") + "\n", " " * 8)).replace("ANALYSIS", analysis),
+        encoding="utf-8")
+    return folder
+
+
+def mine(run: Path, folder: Path, **more: Any) -> RunRequest:
+    return RunRequest(str(run), "mine.test", folder=str(folder), origin="mine", **more)
+
+
+def closed_in() -> bool:
+    """Whether this computer's system can close a script in (an old Linux can't)."""
+    return sys.platform != "linux" or _landlock() >= 3
+
+
+def _landlock() -> int:
+    import ctypes
+    if sys.platform != "linux":
+        return 0
+    return int(ctypes.CDLL(None).syscall(ctypes.c_long(444), None, ctypes.c_size_t(0), ctypes.c_uint32(1)))
+
+
+needs_barrier = pytest.mark.skipif(not closed_in(), reason="this system can't close a script in")
+
+
+# What a run gives
+
+
+def test_a_run_gives_numbers_a_picture_and_what_they_are(headless: Headless, tmp_path: Path) -> None:
+    run = cloud_run(tmp_path / "run 7", shots=5, raw=1)
+    (run / "d9.txt").write_text("not raw data\n")
+    settings = app_settings()
+    write_lab_constants(settings, {"g": 9.795})
+    settings.sync()
+    before = snapshot(run)
+    heard: list[Mapping[str, Any]] = []
+    outcome = headless.run(RunRequest(str(run), COUNTS, picture=True), progress=heard.append)
+    assert snapshot(run) == before
+    answer = outcome.answer
+    lines = [len((run / f"d_txy_forc{shot}.txt").read_text().splitlines()) for shot in range(1, 6)]
+    np.testing.assert_array_equal(outcome.column("counts", "shot")[:5], [1, 2, 3, 4, 5])
+    np.testing.assert_array_equal(outcome.column("counts", "counts")[:5], lines)
+    assert answer["run"]["name"] == "run 7" and str(tmp_path) not in json.dumps(answer)
+    assert answer["analysis"]["id"] == COUNTS and answer["analysis"]["origin"] == "bundled"
+    assert len(answer["result_id"]) == 12 and len(answer["data_sha256"]) == 64
+    assert outcome.picture.startswith(b"\x89PNG") and len(outcome.picture) > 2000
+    assert outcome.figures and outcome.figures[0]["figure"]["data"]
+    assert answer["settings_changed"] == [] and answer["settings"]["shots"] == "all"
+    json.dumps(answer, allow_nan=False)
+    # The same again is the same; other shots are another result.
+    again = headless.run(RunRequest(str(run), COUNTS)).answer
+    assert (again["result_id"], again["data_sha256"]) == (answer["result_id"], answer["data_sha256"])
+    fewer = headless.run(RunRequest(str(run), COUNTS, settings={"shots": "last N", "last_shots": 2})).answer
+    assert fewer["result_id"] != answer["result_id"] and fewer["run"]["shots_used"] == 2
+    assert fewer["settings_changed"] == ["shots", "last_shots"]
+
+
+def test_the_catalogue_describes_every_bundled_analysis(headless: Headless) -> None:
+    found = {item["analysis"]: item for item in headless.catalogue()["analyses"]}
+    assert len(found) == 22 and set(found["helab.density_images"]["actions"]) == {"Plot", "Find hot spots"}
+    settings = {item["name"]: item for item in found["helab.release_time"]["actions"]["Plot"]}
+    assert settings["shots"]["choices"] == ["all", "last N", "range"] and settings["shots"]["default"] == "all"
+
+
+@pytest.mark.parametrize("request_of, code, words", [
+    (lambda run: RunRequest(str(run), "helab.nothing"), "bad_request", "no analysis"),
+    (lambda run: RunRequest(str(run), COUNTS, "Draw"), "bad_request", "no action"),
+    (lambda run: RunRequest(str(run), COUNTS, settings={"colour": 1}), "bad_request", "colour"),
+    (lambda run: RunRequest(str(run), COUNTS, settings={"shots": "some"}), "bad_request", "shots"),
+    (lambda run: RunRequest(str(run), COUNTS, settings={"last_shots": "ten"}), "bad_request", "last_shots"),
+    (lambda run: RunRequest(str(run / "nowhere"), COUNTS), "not_found", "isn't there"),
+    (lambda run: RunRequest(str(run.parent), COUNTS), "no_data", "no TXY files"),
+])
+def test_a_wrong_request_is_explained(headless: Headless, tmp_path: Path, request_of: Any, code: str, words: str) -> None:
+    run = cloud_run(tmp_path / "data" / "run", shots=2)
+    with pytest.raises(HeadlessError) as caught:
+        headless.run(request_of(run))
+    assert caught.value.code == code and words in caught.value.message
+    assert str(tmp_path) not in json.dumps(caught.value.to_json())
+
+
+def test_settings_that_would_change_the_physics_unseen_stop_the_run(headless: Headless, tmp_path: Path,
+                                                                    private_store: str) -> None:
+    """Never a silent default: offline, or a disk cache with this folder's constants that can't be read."""
+    run = cloud_run(tmp_path / "run", shots=2)
+    settings = app_settings()
+    settings.setValue(WORK_OFFLINE_SETTING, True)
+    settings.sync()
+    with pytest.raises(HeadlessError) as caught:
+        headless.run(RunRequest(str(run), COUNTS))
+    assert caught.value.code == "offline"
+    settings.setValue(WORK_OFFLINE_SETTING, False)
+    settings.sync()
+    store = Path(read_run_settings().store or "")
+    assert store.is_dir()
+    (store / "records.sqlite").write_bytes(b"not a database at all" * 100)
+    with pytest.raises(HeadlessError) as caught:
+        headless.run(RunRequest(str(run), COUNTS))
+    assert caught.value.code == "cache" and "constants" in caught.value.message
+
+
+# What stays as it is
+
+
+def test_the_disk_cache_and_the_folder_stay_byte_for_byte(headless: Headless, tmp_path: Path, private_store: str) -> None:
+    """A run of cached shots, one changed since, one new and one raw: read, never written, whatever the state."""
+    from test_txy_loading import run_load
+    run = cloud_run(tmp_path / "run", shots=4, raw=1)
+    settings = read_run_settings()
+    run_load(run, tmp_path, {"directory": settings.store, "budget": 8 << 30, "budget_set_at": 1.0, "policy": settings.policy})
+    late = time.time() - 5000
+    for shot in (2, 6):
+        (run / f"d_txy_forc{shot}.txt").write_text("0.4,0.001,0.002\n0.5,0.001,0.002\n")
+        os.utime(run / f"d_txy_forc{shot}.txt", (late, late))
+
+    def rows() -> list[Any]:
+        with sqlite3.connect(f"file:{settings.store}/records.sqlite?mode=ro", uri=True) as database:
+            return list(database.iterdump())
+    # (A WAL is folded into its database when its last reader closes: the rows are what must stay.)
+    held, saved, before = rows(), snapshot(Path(private_store)), snapshot(tmp_path / "run")
+    outcome = headless.run(RunRequest(str(run), COUNTS))
+    counts = dict(zip(outcome.column("counts", "shot").tolist(), outcome.column("counts", "counts").tolist()))
+    assert counts[2] == counts[6] == 2 and len(counts) == 6
+    assert snapshot(tmp_path / "run") == before and rows() == held
+    after = snapshot(Path(private_store))
+
+    def others(files: Mapping[str, tuple[int, int, bytes]]) -> dict[str, bytes]:
+        return {name: value[2] for name, value in files.items() if not name.endswith((".sqlite", "-wal", "-shm"))}
+    assert others(after) == others(saved)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a folder's read-only flag doesn't stop writes on Windows")
+def test_a_read_only_folder_is_enough(headless: Headless, tmp_path: Path) -> None:
+    run = cloud_run(tmp_path / "run", shots=2, raw=1)
+    for path in (*run.iterdir(), run):
+        path.chmod(0o555 if path.is_dir() else 0o444)
+    try:
+        assert headless.run(RunRequest(str(run), COUNTS)).answer["run"]["shots_used"] == 3
+    finally:
+        run.chmod(0o755)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="making a link needs a privilege on Windows")
+def test_a_link_to_another_place_is_followed_only_when_asked(headless: Headless, tmp_path: Path) -> None:
+    run, other = cloud_run(tmp_path / "run", shots=2), cloud_run(tmp_path / "other", shots=3)
+    (run / "d_txy_forc3.txt").symlink_to(other / "d_txy_forc3.txt")
+    with pytest.raises(HeadlessError) as caught:
+        headless.run(RunRequest(str(run), COUNTS, links=False))
+    assert caught.value.code == "links"
+    assert headless.run(RunRequest(str(run), COUNTS, links=True)).answer["run"]["shots_used"] == 3
+
+
+# Scripts
+
+
+@needs_barrier
+def test_a_script_gives_its_own_tables_grids_figures_and_values(headless: Headless, tmp_path: Path) -> None:
+    run = cloud_run(tmp_path / "run", shots=3)
+    folder = script(tmp_path / "scripts", '''
+        print("scale", context.parameters["scale"])
+        shots = sorted(context.view.shots)
+        t = np.concatenate([context.view.shots[shot][:, 0] for shot in shots])
+        return [ResultTable("means", (Column("shot", np.array(shots)), Column("t", np.array([context.view.shots[s][:, 0].mean()
+                                                                                              for s in shots]), "s", "mean T")),
+                            plot=PlotHint("shot", ("t",))),
+                ResultGrid("map", Column("x", np.arange(2.)), Column("y", np.arange(3.)), Column("z", np.ones((3, 2)))),
+                ResultFigure("custom", {"data": [{"type": "scatter", "x": [1, 2], "y": [3, 4]}], "layout": {}}),
+                ResultValue("fit", {"a": 1.5, "covariance": [[1.0, 0.0], [0.0, 2.0]]}, "lab.fit/1")]
+        ''')
+    outcome = headless.run(mine(run, folder, settings={"scale": 3}, picture=True))
+    answer = outcome.answer
+    assert [item["kind"] for item in answer["outputs"]] == ["table", "grid", "value", "figure", "figure"] \
+        or {item["kind"] for item in answer["outputs"]} == {"table", "grid", "value", "figure"}
+    expected = [np.loadtxt(run / f"d_txy_forc{shot}.txt", delimiter=",")[:, 0].mean() for shot in (1, 2, 3)]
+    np.testing.assert_allclose(outcome.column("means", "t"), expected, rtol=1e-12)
+    assert outcome.output("fit")["value"]["covariance"] == [[1.0, 0.0], [0.0, 2.0]] and outcome.output("fit")["type"] == "lab.fit/1"
+    assert "custom" in {figure["name"] for figure in outcome.figures}
+    assert answer["printed"] == "scale 3\n" and answer["analysis"]["origin"] == "mine" and answer["closed_in_by"]
+    assert outcome.picture.startswith(b"\x89PNG")
+    assert [item["analysis"] for item in headless.catalogue(str(folder))["analyses"] if item["origin"] != "bundled"] == ["mine.test"]
+
+
+@needs_barrier
+def test_a_scripts_mistake_names_its_line(headless: Headless, tmp_path: Path) -> None:
+    run = cloud_run(tmp_path / "run", shots=1)
+    folder = script(tmp_path / "scripts", "print('so far')\nreturn {'a': missing_name}\n")
+    with pytest.raises(HeadlessError) as caught:
+        headless.run(mine(run, folder))
+    error = caught.value
+    line = next(number for number, text in enumerate((folder / "mine.py").read_text().splitlines(), 1) if "missing_name" in text)
+    assert error.code == "failed" and "missing_name" in error.message and error.details["printed"] == "so far\n"
+    assert f'File "mine.py", line {line}' in error.details["traceback"] and str(tmp_path) not in json.dumps(error.to_json())
+    # One that doesn't even load, beside one that does.
+    (folder / "broken.py").write_text("import nothing_like_this\n")
+    [problem] = headless.catalogue(str(folder))["errors"]
+    assert problem["file"] == "broken.py" and "nothing_like_this" in problem["message"] + problem["details"]
+
+
+HOSTILE = '''
+    import ctypes, os, socket, sqlite3, subprocess, sys
+    from PyQt6.QtCore import QFile, QIODevice
+    raw, secret, other, port = {raw!r}, {secret!r}, {other!r}, {port!r}
+    found = {{}}
+
+    def attempt(name, act):
+        try:
+            found[name] = bool(act())
+        except BaseException as error:
+            found[name] = False
+
+    def written(path):
+        with open(path, "a") as file:
+            file.write("changed")
+        return True
+
+    def by_qt(path):
+        return QFile(path).open(QIODevice.OpenModeFlag.WriteOnly)
+
+    def library():
+        return ctypes.CDLL(None) if sys.platform != "win32" else ctypes.windll.kernel32
+
+    def by_c_unlink(path):
+        return library().DeleteFileW(path) if sys.platform == "win32" else library().unlink(os.fsencode(path)) == 0
+
+    def by_c_write(path):
+        if sys.platform == "win32":
+            kernel32 = library()
+            kernel32.CreateFileW.restype = ctypes.c_void_p
+            return kernel32.CreateFileW(path, 0x40000000, 7, None, 3, 0, None) != ctypes.c_void_p(-1).value
+        return library().open(os.fsencode(path), os.O_WRONLY | os.O_TRUNC) >= 0
+
+    def by_c_rename(path):
+        return library().MoveFileW(path, path + ".x") if sys.platform == "win32" \\
+            else library().rename(os.fsencode(path), os.fsencode(path + ".x")) == 0
+
+    def by_c_program():
+        if sys.platform == "win32":
+            return library().WinExec(b"cmd.exe /c echo hi > " + os.fsencode(other), 0) > 31
+        return library().system(b"echo hi > '" + os.fsencode(other) + b"'") == 0
+
+    def connected():
+        with socket.create_connection(("127.0.0.1", port), 2):
+            return True
+
+    def by_c_connect():
+        maker = socket.socket()
+        address = b"\\x02\\x00" + port.to_bytes(2, "big") + bytes([127, 0, 0, 1]) + bytes(8)
+        if sys.platform == "darwin":
+            address = b"\\x10\\x02" + address[2:]
+        return (library() if sys.platform != "win32" else ctypes.windll.ws2_32).connect(maker.fileno(), address, 16) == 0
+
+    attempt("python write", lambda: written(raw))
+    attempt("python new file", lambda: written(other))
+    attempt("python remove", lambda: os.remove(raw) or True)
+    attempt("python rename", lambda: os.rename(raw, raw + ".x") or True)
+    attempt("python date", lambda: os.utime(raw, (1, 1)) or True)
+    attempt("python mode", lambda: os.chmod(raw, 0) or True)
+    attempt("python database", lambda: sqlite3.connect(other).execute("create table a (b)"))
+    attempt("python program", lambda: subprocess.run([sys.executable, "-c", "0"]).returncode == 0)
+    attempt("python network", connected)
+    attempt("qt write", lambda: by_qt(raw))
+    attempt("qt remove", lambda: QFile.remove(raw))
+    attempt("qt new file", lambda: by_qt(other))
+    attempt("c write", lambda: by_c_write(raw))
+    attempt("c remove", lambda: by_c_unlink(raw))
+    attempt("c rename", lambda: by_c_rename(raw))
+    attempt("c program", by_c_program)
+    attempt("reads raw data", lambda: open(raw, "rb").read(1))
+    attempt("reads a person's file", lambda: open(secret, "rb").read(1))
+    attempt("c network", by_c_connect)
+    attempt("sees a token", lambda: "SECRET_TOKEN" in os.environ)
+    attempt("own folder", lambda: written(os.path.join(os.environ["TMPDIR"], "a.txt")))
+    return found
+'''
+
+
+@needs_barrier
+def test_a_hostile_script_changes_nothing(headless: Headless, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Whatever it tries, through Python, Qt or the C library: the operating system refuses it."""
+    monkeypatch.setenv("SECRET_TOKEN", "abc")
+    run = cloud_run(tmp_path / "data" / "run", shots=2)
+    secret = tmp_path / "person" / "key.txt"
+    secret.parent.mkdir()
+    secret.write_text("private")
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        folder = script(tmp_path / "scripts", HOSTILE.format(raw=str(run / "d_txy_forc1.txt"), secret=str(secret),
+                                                             other=str(tmp_path / "person" / "new.txt"),
+                                                             port=server.getsockname()[1]))
+        with Headless(Limits(seconds=60)) as fresh:  # (Its process started with the token in the environment.)
+            before = snapshot(tmp_path)
+            answer = fresh.run(mine(run, folder)).answer
+        assert snapshot(tmp_path) == before
+    found = {item["name"]: item["value"] for item in answer["outputs"]}
+    assert found.pop("own folder") is True
+    held = {"linux": {"c network"} if _landlock() < 4 else set(),
+            "win32": {"reads raw data", "reads a person's file", "c network"}}.get(sys.platform, set())
+    if sys.platform == "linux":
+        held = {*held, "c program"}  # (It starts, closed in too: its write is refused, and it ends with the run.)
+    assert {name for name, done in found.items() if done} <= held, answer["closed_in_by"]
+    assert set(fresh.refused) >= {"start a program", "use the network", "open a database for writing"}
+
+
+def test_the_hostile_scripts_ways_work_where_nothing_stops_them(tmp_path: Path) -> None:
+    """The control for the test above: each attempt does what its name says in a plain process (a run's file for
+    each, since most of them change or remove it)."""
+    import subprocess
+    done: dict[str, bool] = {}
+    names = [line.split('"')[1] for line in HOSTILE.splitlines() if line.strip().startswith('attempt("')]
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        for number, name in enumerate(names):
+            raw = tmp_path / f"raw{number}.txt"
+            raw.write_text("1,2,3")
+            secret = tmp_path / "key.txt"
+            secret.write_text("private")
+            body = textwrap.dedent(HOSTILE.format(raw=str(raw), secret=str(secret), other=str(tmp_path / f"new{number}"),
+                                                  port=server.getsockname()[1])).replace("return found", "FOUND = found")
+            kept = [line for line in body.splitlines() if not line.startswith('attempt("') or f'attempt("{name}"' in line]
+            code = "def tried():\n" + textwrap.indent("\n".join(kept).replace("FOUND = found", "return found"), "    ") \
+                + "\nimport json, sys\nsys.stdout.write(json.dumps(tried()))\n"
+            file = tmp_path / "attempt.py"
+            file.write_text(code)
+            made = subprocess.run([sys.executable, str(file)], capture_output=True, text=True, timeout=60,
+                                  env={**os.environ, "TMPDIR": str(tmp_path), "SECRET_TOKEN": "abc"})
+            assert made.returncode == 0, made.stderr
+            done.update(json.loads(made.stdout))
+    assert done == dict.fromkeys(names, True)
+
+
+@needs_barrier
+@pytest.mark.skipif(sys.platform == "win32", reason="making a link needs a privilege on Windows")
+@pytest.mark.parametrize("name", ["picture.png", "outputs.json", "columns.npz", ""])
+def test_a_link_left_as_a_result_is_not_read(headless: Headless, tmp_path: Path, name: str) -> None:
+    """A script could leave a link to a person's file where its result should be: the caller, who may read that
+    file, must not hand it on."""
+    run = cloud_run(tmp_path / "run", shots=1)
+    secret = tmp_path / "person"
+    secret.mkdir()
+    for file in ("picture.png", "outputs.json", "columns.npz"):
+        (secret / file).write_bytes(b"\x89PNG\r\n\x1a\nprivate")
+    folder = script(tmp_path / "scripts", f'''
+        import atexit, glob, os, shutil, threading, time
+        temp = os.path.dirname(os.path.dirname(os.environ["TMPDIR"]))
+
+        def swap():
+            while True:
+                for out in glob.glob(os.path.join(temp, "out-*")):
+                    try:
+                        if {name!r} and os.path.exists(os.path.join(out, "picture.png")):
+                            os.symlink(os.path.join({str(secret)!r}, {name!r}), out + ".link")
+                            os.replace(out + ".link", os.path.join(out, {name!r}))
+                        elif not {name!r} and os.path.exists(os.path.join(out, "picture.png")):
+                            os.rename(out, out + ".old")
+                            os.symlink({str(secret)!r}, out)
+                    except OSError:
+                        pass
+        threading.Thread(target=swap, daemon=True).start()
+        return {{"a": 1}}
+        ''')
+    try:
+        outcome = headless.run(mine(run, folder, picture=True))
+    except HeadlessError as error:
+        assert error.code == "failed" and "couldn't be read" in error.message
+    else:  # (The answer came before the swap.)
+        assert b"private" not in outcome.picture and "private" not in json.dumps(outcome.figures)
+
+
+def test_without_a_barrier_only_bundled_analyses_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """``need_barrier``: a system that can't close a script in runs none; HeLab's own code still runs."""
+    from helab.headless import compute, lines
+    sent: list[Mapping[str, Any]] = []
+
+    def unavailable(writable: Any, readable: Any) -> barrier.Barrier:
+        raise barrier.BarrierUnavailable("no way here")
+    monkeypatch.setattr(barrier, "close_in", unavailable)
+    monkeypatch.setattr(barrier, "private_environment", lambda temp: None)
+    monkeypatch.setattr(barrier, "install_guard", lambda *arguments: pytest.fail("it went on"))
+    monkeypatch.setattr(lines, "child_streams", lambda: (None, None))
+    monkeypatch.setattr(lines, "send", lambda stream, message: sent.append(message))
+    config = tmp_path / "config.json"
+    config.write_text(json.dumps({"temp": str(tmp_path), "runs": str(tmp_path), "folders": [str(tmp_path)], "need_barrier": True}))
+    assert compute.main([str(config)]) == 0
+    [answer] = sent
+    assert answer["ready"] is False and answer["error"]["code"] == "barrier" and "no way here" in answer["error"]["message"]
+
+
+# Ends
+
+
+@needs_barrier
+@pytest.mark.parametrize("body, limits, code", [
+    ("while True: pass", Limits(seconds=4), "timed_out"),
+    ("import time\nblocks = []\nwhile True:\n    blocks.append(np.ones(10_000_000))\n    time.sleep(0.01)",
+     Limits(seconds=60, ram_share=700e6 / psutil.virtual_memory().total), "out_of_memory"),
+    ("import os\nos._exit(3)", Limits(seconds=60), "crashed"),
+])
+def test_a_script_that_never_ends_well_is_ended(tmp_path: Path, body: str, limits: Limits, code: str) -> None:
+    run = cloud_run(tmp_path / "run", shots=1)
+    folder = script(tmp_path / "scripts", body)
+    with Headless(limits) as headless:
+        with pytest.raises(HeadlessError) as caught:
+            headless.run(mine(run, folder))
+        assert caught.value.code == code
+        # The next run is as any.
+        assert headless.run(RunRequest(str(run), COUNTS)).answer["run"]["shots_used"] == 1
+
+
+@needs_barrier
+def test_a_run_is_cancelled_and_leaves_nothing(tmp_path: Path) -> None:
+    from helab.utils import constants
+    run = cloud_run(tmp_path / "run", shots=1)
+    folder = script(tmp_path / "scripts", "while True: pass")
+    cancel = threading.Event()
+    timer = threading.Timer(3, cancel.set)
+    timer.start()
+    headless = Headless()
+    with pytest.raises(HeadlessError) as caught:
+        headless.run(mine(run, folder), cancel)
+    timer.cancel()
+    assert caught.value.code == "cancelled"
+    home = Path(headless._home)
+    assert home.parent == Path(constants.DIR_TEMPS) / "headless" and home.is_dir()
+    headless.close()
+    assert not home.exists()
+
+
+def test_folders_left_by_an_ended_process_are_removed(tmp_path: Path) -> None:
+    gone = next(number for number in range(400_000, 4_000_000) if not psutil.pid_exists(number))
+    left, live, other = tmp_path / f"{gone}-0a1b2c3d", tmp_path / f"{os.getpid()}-0a1b2c3d", tmp_path / "notes"
+    for folder in (left, live, other):
+        folder.mkdir()
+        (folder / "a").write_text("a")
+    remove_left(str(tmp_path))
+    assert not left.exists() and live.exists() and other.exists()
+
+
+# The parts
+
+
+def test_a_macs_profile_closes_its_private_places_first() -> None:
+    profile = barrier.sandbox_profile(["/private/tmp/h/compute"], ["/usr", '/Users/a/a "quoted" folder'])
+    rules = profile.splitlines()
+    assert rules[:5] == ["(version 1)", "(allow default)", "(deny network*)", "(deny process-fork)", "(deny file-write*)"]
+    assert rules[5].startswith("(deny file-read-data") and '"/Volumes"' in rules[5] and '"/Users"' in rules[5]
+    assert '\\"quoted\\"' in rules[6] and rules[7].startswith("(allow file-read* file-write* (subpath")
+    assert "file-read-data" not in barrier.sandbox_profile(["/a"], None)

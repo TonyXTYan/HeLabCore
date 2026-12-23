@@ -12,6 +12,7 @@ import threading
 import time
 import uuid
 import weakref
+from collections import OrderedDict
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -627,9 +628,12 @@ def cloud_revision(shots: list[int]) -> Dataset:
 
 
 def test_a_following_correlations_plot_counts_only_new_shots_and_skips_its_bootstrap(
-        window: Window, runner: AnalysisRunner, qtbot: QtBot) -> None:
+        window: Window, runner: AnalysisRunner, qtbot: QtBot, monkeypatch: pytest.MonkeyPatch) -> None:
     """The Correlations plot's Live rerun counts only the new shot and skips the bootstrap; closing
     the plot drops its pair counts."""
+    # (Each test's panel counts its plots from 1, so a Correlations plot "1" closed by an earlier test of this
+    # worker would count as this one, closed: nothing would be kept for it.)
+    monkeypatch.setattr(correlations_plot, "_CLOSED", OrderedDict())
     held = correlations_plot.held_states()
     window.view = window.plots.live_feed.publish(cloud_revision([1, 2, 3]))
     instance = plot(window, qtbot, correlations_plot.Correlations())

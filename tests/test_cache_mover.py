@@ -156,7 +156,8 @@ def test_a_move_is_refused_while_another_helab_or_a_move_helper_runs(tmp_path: P
         assert other_instances(app) == [4242]
         lock, reason = lock_for_move(app, "move")
         # (Only helab convert can be the other now: one HeLab app per computer, Q39.1; Tony's wording, Q43.4.)
-        assert lock is None and reason == "A HeLab converter (helab convert) is running (1). Stop it before moving the cache."
+        assert lock is None and reason == ("A HeLab converter (helab convert) or an analysis without a window is "
+                                              "running (1). Stop it before moving the cache.")
     finally:
         other.kill()
         other.wait()

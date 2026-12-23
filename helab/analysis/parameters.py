@@ -10,6 +10,7 @@ source line leaves it out otherwise. ``group`` names the tree section it sits in
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import math
 from typing import Any, Callable, Literal, Mapping, Sequence
 
 from helab.analysis.display_units import number_text
@@ -138,6 +139,59 @@ def effective(specs: Sequence[ParameterSpec], values: Mapping[str, Any] | None =
     """Every declared parameter, from ``values`` where given, else its default; unknown keys dropped."""
     values = values or {}
     return {spec.name: spec.coerce(values.get(spec.name, spec.default)) for spec in specs}
+
+
+class SettingError(ValueError):
+    """A setting that can't be used as given: an unknown name, a wrong type or an unknown choice.
+
+    Attributes:
+        name: The setting.
+    """
+
+    def __init__(self, name: str, message: str) -> None:
+        super().__init__(message)
+        self.name = name
+
+
+def checked(specs: Sequence[ParameterSpec], values: Mapping[str, Any]) -> tuple[dict[str, Any], tuple[str, ...]]:
+    """``effective`` for values nobody saw in a settings page: what it would silently change is refused or said.
+
+    Args:
+        specs: The action's parameters.
+        values: The values given, by name.
+
+    Returns:
+        Every declared parameter as the run uses it, and a sentence for each number moved to its limit.
+
+    Raises:
+        SettingError: An undeclared name, a wrong type (the text "false" for a switch), a number that is no
+            number, or a choice that isn't one.
+    """
+    known = {spec.name: spec for spec in specs}
+    notes = []
+    for name, value in values.items():
+        spec = known.get(name)
+        if spec is None:
+            raise SettingError(name, f"There is no setting {name!r}. Settings: {', '.join(known) or 'none'}")
+        if spec.kind == "bool":
+            right, wanted = isinstance(value, bool), "true or false"
+        elif spec.kind == "int":
+            right = isinstance(value, (int, float)) and not isinstance(value, bool) and float(value).is_integer()
+            wanted = "a whole number"
+        elif spec.kind == "float":
+            right = isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+            wanted = "a number"
+        elif spec.kind == "choice":
+            right, wanted = value in spec.choices, f"one of {', '.join(map(repr, spec.choices))}"
+        else:
+            right, wanted = isinstance(value, str), "text"
+        if not right:
+            raise SettingError(name, f"{name} is {value!r}: give {wanted}")
+        used = spec.coerce(value)
+        if spec.kind in ("int", "float") and used != value:
+            low, high = spec.limits or (used, used)
+            notes.append(f"{name} was {value:g}, outside {low:g} to {high:g}: {used:g} was used")
+    return effective(specs, values), tuple(notes)
 
 
 def describe(specs: Sequence[ParameterSpec], values: Mapping[str, Any], every: bool = False) -> str:

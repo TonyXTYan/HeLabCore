@@ -30,9 +30,11 @@ from helab.analysis.follow import FOLLOW, Follow, LivePolicy, changes, live_spec
 from helab.analysis.live_feed import LiveFeed
 from helab.analysis.parameter_tree import build_tree, commit_pending_text, parameter_of, settings_widget, tree_values
 from helab.analysis import result_cache
+from helab.analysis.outputs import digest
 from helab.analysis.parameters import describe
 from helab.analysis.presets import PlotCheck, SavedPlot, ScriptPreset, ScriptRef, TxyChoice, check_plot, is_waiting
 from helab.analysis.results import DISK_CACHED, RAM_ONLY, AnalysisContext, AnalysisResult
+from helab.analysis.result_outputs import outputs_of
 from helab.analysis.runner import AnalysisRunner, get_analysis_runner
 from helab.convert.profile import DetectorProfile, file_tag
 from helab.scripts.base import DatasetAnalysis, ScriptMetadata
@@ -251,6 +253,8 @@ class AnalysisInstance(LinkedAnalysisInstance):
         self.status_label = identify(ElidedLabel(), "plot_status")
         self.input_label = identify(ElidedLabel(), "plot_input")
         self.plot_info = PlotInfo(self.input_label)  # Closed; open or closed lasts as long as the plot (memory only).
+        self.plot_info.toggle.toggled.connect(self._info_opened)
+        self._identity = ("", "")  # (The result, by its job, and its line in Plot info: ``_identity_line``.)
         self.feed: Optional[LiveFeed] = workspace.live_feed if workspace is not None else None
         self._follow_timer = QTimer(self)
         self._follow_timer.setSingleShot(True)
@@ -1631,6 +1635,32 @@ class AnalysisInstance(LinkedAnalysisInstance):
 
     # Plot info (LR-4)
 
+    @pyqtSlot(bool)
+    def _info_opened(self, opened: bool) -> None:
+        """The section opened: its line that takes a moment to work out is added now."""
+        if opened:
+            self._show_info()
+
+    def _identity_line(self) -> str:
+        """What names the shown result and its numbers, to compare with a headless run's (an AI agent's, say):
+        its result ID (``result_cache.result_id``) and the SHA-256 of its numbers (``outputs.digest``). Worked
+        out only while the section is open, once per result: it reads every number the plot shows."""
+        result = self.shown
+        if (not self.plot_info.is_open() or result is None or result.state != "completed" or result.data is None
+                or result.outdated):
+            return ""
+        if self._identity[0] != result.job_id:
+            view = self._shown_view or self.view
+            text = f"Result ID: {result_cache.result_id(result, view.provenance.txy_reader)}"
+            try:
+                outputs = outputs_of(self.script, result.analysis.analysis_id, self.action, result.data)
+                if outputs:
+                    text += f" · numbers SHA-256 {digest(outputs)[:16]}"
+            except Exception:  # (A user script's hook: logged, as every hook's.)
+                logging.exception("The outputs of %s couldn't be read", self.name)
+            self._identity = (result.job_id, text)
+        return self._identity[1]
+
     def _show_info(self) -> None:
         """The Plot info section's lines (LR-4): the input in full, the dock's source line as shown
         (``plotSourceText``, ``PlotWorkspace``), the shots, analysis and saved-result mark (``plotSourceDetail``),
@@ -1647,7 +1677,7 @@ class AnalysisInstance(LinkedAnalysisInstance):
         # the folder in full (before a result, the path is given here).
         lines = [text("plotSourceText"), text("plotSourceDetail"), text("plotSourceSettings"),
                  view.txy_text() if not self.waiting() else "",  # ("TXY: External", "TXY: 3 HeLab (m19v1)…")
-                 *(record.splitlines()[1:] if record else (f"Input: {self.path}",))]
+                 *(record.splitlines()[1:] if record else (f"Input: {self.path}",)), self._identity_line()]
         self.plot_info.set_lines(lines)
         self.plot_info.set_summary_tip(f"{self.input_label.text()}\n{self.path}")
 

@@ -13,7 +13,8 @@ The `.spec` file produces `HeLab.app` on macOS (bundle ID `au.edu.anu.he-bec-lab
 `helab/main.py` dispatches in this order, each before anything that starts GUI services, caches
 or Dash: `multiprocessing.freeze_support()` (frozen only, so the converter's worker pool can spawn,
 A12.1), the I/O helper (`--helab-io-helper`), the script folder probe (`--helab-script-probe FOLDER RESPONSE`,
-`helab.scripts.probe`, Q49.3 (b); [plots-and-scripts](plots-and-scripts.md#script-system)), the headless
+`helab.scripts.probe`, Q49.3 (b); [plots-and-scripts](plots-and-scripts.md#script-system)), a headless run's two
+processes (`--helab-headless reader|compute CONFIG`, [headless](headless.md)), the headless
 converter (`convert`, [converter](converter.md)), `helab cache` (read only), `--help`/`-h`, `--version`, then
 the GUI. Neither helper entry takes `running.lock`, since `main()` isn't reached. `--help` (A56.7, Quick Fixes 10,
 `5a4d863`) prints a short usage (the app with `--geometry`, `--version`, `--help`, `convert` and `cache`, each

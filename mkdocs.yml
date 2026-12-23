@@ -125,6 +125,7 @@ nav:
           - reference/api/script.md
           - reference/api/dataset-view.md
           - reference/api/results.md
+          - reference/api/outputs.md
           - reference/api/parameters.md
           - reference/api/selection.md
           - reference/api/fits.md

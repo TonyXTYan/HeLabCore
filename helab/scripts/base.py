@@ -21,6 +21,7 @@ from helab.analysis.physics import ResolvedConstants
 from helab.analysis.follow import LivePolicy
 from helab.analysis.identity import AnalysisIdentity, file_name
 from helab.analysis.dataset_view import DatasetView
+from helab.analysis.outputs import Output
 from helab.analysis.parameters import ParameterSpec, describe
 from helab.analysis.results import AnalysisContext, AnalysisResult
 from helab.analysis.selection import SHOTS, select_shots
@@ -255,6 +256,22 @@ class DatasetAnalysis(HelabAnalysisScript):
         that a reuse must match too (e.g. a range kept from an earlier run of the plot): it goes
         into ``AnalysisResult.reuse_key``. Default: nothing."""
         return {}
+
+    def result_outputs(self, action_name: str, data: Any) -> Sequence[Output]:
+        """What a completed run found, for readers other than its plot: a headless run, an AI agent.
+
+        Give tables whose columns name their units (``ResultTable``), images on a grid (``ResultGrid``),
+        interactive figures (``ResultFigure``) or values of the script's own kind (``ResultValue``), from
+        ``helab.analysis.outputs``, all in SI units. Runs after ``compute``, in its thread, without Qt.
+
+        Args:
+            action_name: The action that ran.
+            data: What ``compute`` returned; don't change it.
+
+        Returns:
+            The outputs, each with its own name. Default: none (the plot is then the only result).
+        """
+        return ()
 
     def plot_closed(self, action_name: str, owner: str, path: str) -> None:
         """A plot of this analysis closed (GUI thread): drop what the script kept for it, under

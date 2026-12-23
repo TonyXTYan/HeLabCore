@@ -81,6 +81,22 @@ def digest(key: Mapping[str, Any]) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def result_id(result: AnalysisResult, txy_reader: int | None = None) -> str:
+    """12 hex digits that name what a completed run computed: the analysis and its file, the settings in use, the
+    shots with their files' sizes and dates, the constants and the environment. The window (Plot info) and a
+    headless run of the same thing show the same one.
+
+    It is ``lookup_key`` but for two things: the first load's signature isn't in it (a plot that followed Live
+    keeps it, so the same shots would get another ID; the shots themselves are), and what the run started from
+    beyond its settings is (``found["reuse"]``: a box kept from the plot's earlier run gives another ID than a
+    fresh run). ``txy_reader``: the reader that made the data, when it isn't this HeLab's."""
+    key = result.reuse_key()
+    key.pop("root_key", None)
+    key.pop("signature", None)
+    made = environment() if txy_reader is None else {**environment(), "txy_reader": str(txy_reader)}
+    return digest({**key, "environment": made})[:12]
+
+
 def outdated_reasons(saved: Mapping[str, Any], wanted: Mapping[str, Any]) -> tuple[str, ...]:
     """What differs between a saved result's lookup key and the one a run asks for, in words."""
     reasons = []

@@ -20,6 +20,7 @@ history too: read them as labels, like the item IDs.
 | [plots-and-scripts.md](plots-and-scripts.md) | scripts and `DatasetAnalysis`, parameters, presets and reopening, results, Transfer fractions, the Settings panel and floating plots, plotting libraries, the Dash server |
 | [dld-analyses.md](dld-analyses.md) | the DLD Front Panel Port: constants, shared numerics, units, hooks, saved results, masks, the plots; the legacy MATLAB references (the converter, the front panel, Momentum_Bells_test) |
 | [converter.md](converter.md) | the TXY converter (`helab/convert/`): raw parsing as `textscan` does, detector profiles (schema, hash), the reference port and its MATLAB quirks, backends, TXY writing; in HeLab: the helper operation and its events, settle and damaged rules, where files go, provenance, tags in names, TXY sources, profiles in the app, `helab convert`; the sample harness and proved reference faults |
+| [headless.md](headless.md) | analyses without a window (`helab/headless/`): the reader and compute processes, the window's numbers, outputs with units, what the operating system refuses |
 | [settings.md](settings.md) | QSettings, `app_settings()`, `settings_defaults.py`, lab parameters, the converter and Live launch rows |
 | [testing.md](testing.md) | test isolation, seams and fixtures, reruns, Windows pytest notes |
 | [release-and-ci.md](release-and-ci.md) | versioning, build info, release flow, CI matrices |

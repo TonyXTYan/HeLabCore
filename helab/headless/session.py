@@ -1,0 +1,507 @@
+"""Headless runs from the calling side (``Headless``): it starts the reader and the compute process, hands a run
+from one to the other, watches time and RAM, and ends them.
+
+    with Headless() as headless:
+        outcome = headless.run(RunRequest("/data/run 42", "helab.release_time"))
+        print(outcome.answer["result_id"], outcome.column("release", "t_r"))
+
+One run at a time: call it from one thread, or hold your own lock. ``cancel`` may be set from any thread. A
+stuck read or a script that never returns ends with its process, never with the caller.
+
+While its processes live it is registered as a running HeLab (``cache_locks``), so the cache folder isn't moved
+under them; they stop after ``Limits.idle`` seconds without work, and at ``close``.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import json
+import logging
+import os
+import queue
+import secrets
+import shutil
+import stat
+import subprocess
+import sys
+import threading
+import time
+from types import TracebackType
+from typing import Any, BinaryIO, Callable, IO, Mapping, Sequence, TYPE_CHECKING
+import zipfile
+
+from helab.headless import barrier, lines
+from helab.headless.errors import HeadlessError
+from helab.headless.settings import RunSettings, read_run_settings
+
+if TYPE_CHECKING:
+    import numpy.typing as npt
+
+LOG = logging.getLogger("helab.headless")
+FOLDER = "headless"  # (In HeLab's temp folder: one folder of a session's own in it, ``<pid>-<8 hex>``.)
+FROZEN_ARGUMENT = "--helab-headless"
+MAX_OUTPUT_BYTES = 256 * 2 ** 20
+MAX_LINE = 16 * 2 ** 20
+MAX_LEFT_BYTES = 4 * 2 ** 30  # (What a script may write in its folder: a full disk would stop an acquisition.)
+# What the compute process gets of the caller's environment: nothing of the person's, no keys or tokens.
+KEPT_ENVIRONMENT = ("PATH", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT", "NUMBER_OF_PROCESSORS",
+                    "PROCESSOR_ARCHITECTURE", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "PYTHONUTF8", "PYTHONIOENCODING",
+                    "LD_LIBRARY_PATH", "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")
+
+
+@dataclass(frozen=True)
+class Limits:
+    """How far a run may go.
+
+    Attributes:
+        seconds: The longest a run may take, loading included.
+        quiet: The longest a load may go without progress.
+        start: The longest a process may take to start.
+        ram_share: The share of the computer's RAM a process may use before it is ended; 0 for HeLab's own stop for
+            analyses (Settings › Cache › RAM limits).
+        idle: How long the processes wait for the next run.
+        printed: How many characters of a script's ``print`` are kept.
+    """
+    seconds: float = 600.0
+    quiet: float = 120.0
+    start: float = 60.0
+    ram_share: float = 0.0
+    idle: float = 300.0
+    printed: int = 2000
+
+
+@dataclass(frozen=True)
+class RunRequest:
+    """One run.
+
+    Attributes:
+        path: The run's folder.
+        analysis: The analysis's ID.
+        action: Its action ("" for its only one).
+        settings: The settings to change from their defaults, by name.
+        picture: Whether to draw the plot as a PNG too.
+        folder: The script folder the analysis is in ("" for a bundled one). Its code runs in a compute process of
+            its own, and only where the operating system can close that in.
+        origin: What the answer calls that folder ("yours", "agent").
+        links: Whether shot files that are links are followed.
+    """
+    path: str
+    analysis: str
+    action: str = ""
+    settings: Mapping[str, Any] = field(default_factory=dict)
+    picture: bool = False
+    folder: str = ""
+    origin: str = "script folder"
+    links: bool = True
+
+
+@dataclass(frozen=True)
+class Outcome:
+    """A completed run.
+
+    Attributes:
+        answer: What was run and what came out, as plain values (``helab.headless.compute``'s ``answer_of``).
+        arrays: The numbers of its tables and grids at full precision, by the ``array`` names in ``answer``.
+        figures: Its interactive figures: name, meaning and Plotly figure.
+        picture: The plot as PNG bytes (b"" without one).
+    """
+    answer: Mapping[str, Any]
+    arrays: Mapping[str, npt.NDArray[Any]]
+    figures: Sequence[Mapping[str, Any]] = ()
+    picture: bytes = b""
+
+    def output(self, name: str) -> Mapping[str, Any]:
+        """The description of the output called ``name`` (``KeyError`` if there is none)."""
+        for item in self.answer["outputs"]:
+            if item["name"] == name and item["kind"] != "figure":
+                found: Mapping[str, Any] = item
+                return found
+        raise KeyError(name)
+
+    def column(self, table: str, name: str) -> npt.NDArray[Any]:
+        """A table's column (``KeyError`` if there is none)."""
+        for item in self.output(table)["columns"]:
+            if item["name"] == name:
+                return self.arrays[item["array"]]
+        raise KeyError(name)
+
+
+class Child:
+    """One of the two processes."""
+
+    def __init__(self, kind: str, config: Mapping[str, Any], temp: str, runs: str, limits: Limits, settings: RunSettings) -> None:
+        from helab.utils.ram_limits import RamLimits
+        self.kind, self.limits, self.temp = kind, limits, temp
+        self.share = limits.ram_share or RamLimits.checked(settings.ram_limits).analysis_stop / 100
+        self.most = int(self.share * settings.total_ram) if settings.total_ram else 0
+        self.number = 0
+        self.refused: list[str] = []
+        self.barrier = ""
+        path = os.path.join(temp, f"config-{secrets.token_hex(4)}.json")
+        with open(path, "x", encoding="utf-8") as file:
+            json.dump({**config, "temp": temp, "runs": runs}, file)
+        frozen = bool(getattr(sys, "frozen", False))
+        command = [sys.executable, *([FROZEN_ARGUMENT, kind] if frozen else ["-P", "-m", f"helab.headless.{kind}"]), path]
+        compute = kind == "compute"
+        readable = barrier.readable_here(runs, *config.get("folders", ())) if compute else None
+        command, extra = barrier.wrapped(command, [temp, *config.get("sqlite", ())], readable)
+        environment = ({name: os.environ[name] for name in KEPT_ENVIRONMENT if name in os.environ} if compute
+                       else dict(os.environ))
+        self.errors = open(os.path.join(temp, "errors.txt"), "w+b")
+        self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.errors, cwd=temp,
+                                        env={**environment, **extra}, start_new_session=os.name == "posix",
+                                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        # (Few: a process that floods the stream waits, and is ended when its time is up.)
+        self.answers: queue.Queue[dict[str, Any] | None] = queue.Queue(16)
+        self.listener = threading.Thread(target=self._listen, args=(self.process.stdout,), name=f"Headless{kind}", daemon=True)
+        self.listener.start()
+        try:
+            ready = self._wait(None, limits.start, limits.start, None)
+            if not ready.get("ready"):
+                raise HeadlessError.from_json(ready["error"])
+        except BaseException:
+            self.end()
+            raise
+        self.barrier = str(ready.get("barrier", ""))
+        if ready.get("why"):
+            LOG.info("headless %s: not closed in by the system: %s", kind, ready["why"])
+
+    def _listen(self, stream: IO[bytes] | None) -> None:
+        assert stream is not None
+        try:
+            while line := stream.readline(MAX_LINE):
+                self.answers.put(json.loads(line))
+        except (OSError, ValueError):  # (Closed, or not the protocol: the process is ended by who waits.)
+            pass
+        self.answers.put(None)
+
+    def alive(self) -> bool:
+        """Whether the process runs."""
+        return self.process.poll() is None
+
+    def request(self, message: Mapping[str, Any], seconds: float, quiet: float, cancel: threading.Event | None,
+                progress: Callable[[Mapping[str, Any]], None] | None = None) -> dict[str, Any]:
+        """Its answer to ``message``. A process that is cancelled, too slow, too big or gone is ended first."""
+        self.number += 1
+        stream: BinaryIO | IO[bytes] | None = self.process.stdin
+        assert stream is not None
+        try:
+            lines.send(stream, {**message, "id": self.number})  # type: ignore[arg-type]
+        except OSError:
+            pass  # (It ended: ``_wait`` says why.)
+        try:
+            answer = self._wait(self.number, seconds, quiet, cancel, progress)
+        except HeadlessError:
+            self.end()
+            raise
+        self.refused = [str(item) for item in answer.get("refused", ())]
+        if "error" in answer:
+            raise HeadlessError.from_json(answer["error"])
+        done: dict[str, Any] = answer["done"]
+        return done
+
+    def _wait(self, number: int | None, seconds: float, quiet: float, cancel: threading.Event | None,
+              progress: Callable[[Mapping[str, Any]], None] | None = None) -> dict[str, Any]:
+        started = heard = measured = time.monotonic()
+        while True:
+            try:
+                answer = self.answers.get(timeout=0.1)
+            except queue.Empty:
+                now = time.monotonic()
+                if cancel is not None and cancel.is_set():
+                    raise HeadlessError("cancelled", "The run was cancelled.") from None
+                if now - started > seconds:
+                    raise HeadlessError("timed_out", f"The run was stopped after {seconds:,.0f} s.") from None
+                if now - heard > quiet:
+                    raise HeadlessError("timed_out", f"Nothing was heard for {quiet:,.0f} s, so the run was stopped. Is its "
+                                                     "drive connected?") from None
+                if self.most and self._ram() > self.most:
+                    raise HeadlessError("out_of_memory", f"The run was stopped: it used over {self.share:.0%} of this "
+                                                         "computer's RAM.") from None
+                if self.kind == "compute" and now - measured > 1:
+                    measured = now
+                    if _size(self.temp) > MAX_LEFT_BYTES:
+                        raise HeadlessError("too_large", f"The run was stopped: it wrote over {MAX_LEFT_BYTES // 2 ** 30} GiB."
+                                            ) from None
+                continue
+            if answer is None:
+                raise HeadlessError("crashed", "The process ended by itself.", {"ended": self.last_words()})
+            heard = time.monotonic()
+            if number is not None and answer.get("id") != number:
+                continue
+            if "progress" in answer:
+                if progress is not None:
+                    progress(answer["progress"])
+                continue
+            return answer
+
+    def _ram(self) -> int:
+        import psutil
+        try:
+            return int(psutil.Process(self.process.pid).memory_info().rss)
+        except psutil.Error:
+            return 0
+
+    def last_words(self) -> str:
+        """The end of what it wrote to standard error, for the log."""
+        try:
+            self.errors.flush()
+            self.errors.seek(0, os.SEEK_END)
+            self.errors.seek(max(0, self.errors.tell() - 4000))
+            return self.errors.read().decode("utf-8", "replace")
+        except (OSError, ValueError):
+            return ""
+
+    def end(self) -> None:
+        """End the process (it holds nothing that needs tidying) and wait until it is gone."""
+        if self.process.poll() is None:
+            if sys.platform != "win32":
+                import signal
+                try:
+                    os.killpg(self.process.pid, signal.SIGKILL)  # (With whatever it started, where that isn't refused.)
+                except OSError:
+                    self.process.kill()
+            else:
+                self.process.kill()
+        self.process.wait()
+        deadline = time.monotonic() + 2.0
+        while self.listener.is_alive() and time.monotonic() < deadline:  # (It may wait for room to put a last line.)
+            try:
+                self.answers.get(timeout=0.02)
+            except queue.Empty:
+                pass
+        for stream in (self.process.stdin, self.errors):
+            try:
+                if stream is not None:
+                    stream.close()
+            except OSError:
+                pass
+
+
+class Headless:
+    """Runs analyses without a window (see the module)."""
+
+    def __init__(self, limits: Limits = Limits(), settings: Callable[[], RunSettings] = read_run_settings) -> None:
+        self.limits = limits
+        self._settings = settings
+        self._reader: Child | None = None
+        self._reads: tuple[str, ...] = ()
+        self._compute: Child | None = None
+        self._home = ""
+        self._instance: Any = None
+        self._count = 0
+        self._lock = threading.RLock()
+        self._timer: threading.Timer | None = None
+        self.refused: list[str] = []
+
+    def __enter__(self) -> Headless:
+        return self
+
+    def __exit__(self, kind: type[BaseException] | None, error: BaseException | None, trace: TracebackType | None) -> None:
+        self.close()
+
+    def run(self, request: RunRequest, cancel: threading.Event | None = None,
+            progress: Callable[[Mapping[str, Any]], None] | None = None) -> Outcome:
+        """Load the run, compute, and give what came out. ``progress`` hears ``{"read", "files"}`` while it loads.
+
+        Raises:
+            HeadlessError: Why it couldn't; ``code`` says what kind.
+        """
+        with self._lock:
+            started = time.monotonic()
+            settings = self._settings()
+            self._open(settings)
+            self._count += 1
+            copied, out = os.path.join(self._home, "runs", str(self._count)), os.path.join(self._home, "compute", f"out-{self._count}")
+            try:
+                reader = self._reading(settings)
+                reader.request({"load": os.path.abspath(request.path), "out": copied, "settings": settings.to_json(),
+                                "links": request.links}, self.limits.seconds, self.limits.quiet, cancel, progress)
+                compute = self._computing(settings, request.folder)
+                left = max(1.0, self.limits.seconds - (time.monotonic() - started))
+                answer = compute.request({"run": copied, "out": out, "analysis": request.analysis, "action": request.action,
+                                          "settings": dict(request.settings), "picture": request.picture,
+                                          "print": self.limits.printed}, left, left, cancel)
+                self.refused = [*reader.refused, *compute.refused]
+                if request.folder:
+                    compute.end()  # (First, so nothing a script left running changes the files while they are read.)
+                    answer["analysis"] = {**answer["analysis"], "origin": request.origin}  # (Said here, not by the script.)
+                answer["closed_in_by"] = compute.barrier
+                return _outcome(answer, out)
+            except HeadlessError as error:
+                if error.code == "crashed":
+                    LOG.warning("headless run ended by itself: %s", error.details.pop("ended", ""))
+                if request.folder and "origin" in error.details:
+                    error.details["origin"] = request.origin
+                raise
+            finally:
+                if request.folder:
+                    self._end_compute()
+                for folder in (copied, out):
+                    shutil.rmtree(folder, ignore_errors=True)
+                self._rest()
+
+    def catalogue(self, folder: str = "") -> dict[str, Any]:
+        """The analyses and their settings: the bundled ones, and with ``folder`` that script folder's too:
+        ``{"analyses": […], "errors": […]}``. Loading a folder runs its files' own code, closed in."""
+        with self._lock:
+            settings = self._settings()
+            self._open(settings)
+            try:
+                return self._computing(settings, folder).request({"catalogue": True}, self.limits.start, self.limits.start, None)
+            finally:
+                if folder:
+                    self._end_compute()
+                self._rest()
+
+    def close(self) -> None:
+        """End both processes and remove their folder."""
+        with self._lock:
+            if self._timer is not None:
+                self._timer.cancel()
+                self._timer = None
+            for child in (self._reader, self._compute):
+                if child is not None:
+                    child.end()
+            self._reader = self._compute = None
+            if self._home:
+                shutil.rmtree(self._home, ignore_errors=True)
+                self._home = ""
+            if self._instance is not None:
+                self._instance.unlock()
+                self._instance = None
+
+    # The processes
+
+    def _open(self, settings: RunSettings) -> None:
+        """Register as a running HeLab and make the session's own folder, unless that is done."""
+        if self._timer is not None:
+            self._timer.cancel()
+            self._timer = None
+        if self._instance is not None:
+            return
+        from helab.utils.cache_locks import startup, update_in_progress
+        from helab.utils.constants import app_folder
+        deadline = time.monotonic() + 30.0
+
+        def wait() -> None:
+            if time.monotonic() > deadline:
+                raise HeadlessError("cache", "HeLab is moving its disk cache. Try again when it has finished.")
+            time.sleep(0.2)
+        _, instance = startup(app_folder(), lambda token: "", wait)
+        # (Registered first, the updater's lock second: ``cache_locks.update_in_progress``.)
+        if update_in_progress(app_folder()):
+            instance.unlock()
+            raise HeadlessError("updating", "HeLab is being updated. Try again when it has finished.")
+        self._instance = instance
+        base = os.path.join(settings.temps, FOLDER)
+        remove_left(base)
+        self._home = os.path.join(base, f"{os.getpid()}-{secrets.token_hex(4)}")
+        for name in ("runs", "reader", "compute"):
+            os.makedirs(os.path.join(self._home, name), mode=0o700)
+
+    def _reading(self, settings: RunSettings) -> Child:
+        from helab.io_ops.convert import FOLDER_NAME
+        # (SQLite may make its ``-shm`` beside a database it reads: the store's, and the converted TXY's index.)
+        bases = [os.path.dirname(settings.store)] if settings.store else []
+        places = tuple(folder for folder in (settings.store, *(os.path.join(base, FOLDER_NAME) for base in (*bases, settings.temps)))
+                       if folder and os.path.isdir(folder))
+        if self._reader is not None and (not self._reader.alive() or self._reads != places):
+            self._reader.end()
+            self._reader = None
+        if self._reader is None:
+            # (Its folder is the copies' too: the compute process may read them there, never change them.)
+            self._reader = Child("reader", {"sqlite": list(places)}, os.path.join(self._home, "runs"),
+                                 os.path.join(self._home, "runs"), self.limits, settings)
+            self._reads = places
+        return self._reader
+
+    def _computing(self, settings: RunSettings, folder: str) -> Child:
+        if folder or self._compute is not None and not self._compute.alive():
+            self._end_compute()
+        if self._compute is None:
+            self._compute = Child("compute", {"folders": [os.path.abspath(folder)] if folder else [], "need_barrier": bool(folder)},
+                                  os.path.join(self._home, "compute"), os.path.join(self._home, "runs"), self.limits,
+                                  settings)
+        return self._compute
+
+    def _end_compute(self) -> None:
+        """The compute process, and all a script may have left in its folder."""
+        if self._compute is not None:
+            self._compute.end()
+            self._compute = None
+        own = os.path.join(self._home, "compute")
+        shutil.rmtree(own, ignore_errors=True)
+        os.makedirs(own, mode=0o700, exist_ok=True)
+
+    def _rest(self) -> None:
+        self._timer = threading.Timer(self.limits.idle, self.close)
+        self._timer.daemon = True
+        self._timer.start()
+
+
+def _outcome(answer: dict[str, Any], out: str) -> Outcome:
+    """What the compute process left in ``out``. Its files are data, whoever wrote them: read without pickle,
+    only up to ``MAX_OUTPUT_BYTES``, and never through a link, which could stand for any file of the person's."""
+    import numpy as np
+
+    from helab.headless.compute import COLUMNS_FILE, OUTPUTS_FILE, PICTURE_FILE
+
+    def small(name: str, size: int) -> None:
+        if size > MAX_OUTPUT_BYTES:
+            raise HeadlessError("too_large", f"The result's {name} are over {MAX_OUTPUT_BYTES // 2 ** 20} MiB.")
+    columns, figures = os.path.join(out, COLUMNS_FILE), os.path.join(out, OUTPUTS_FILE)
+
+    def plain(path: str) -> None:
+        if not stat.S_ISREG(os.lstat(path).st_mode):
+            raise ValueError("not a file")
+    try:
+        if not stat.S_ISDIR(os.lstat(out).st_mode):
+            raise ValueError("not a folder")
+        plain(columns)
+        plain(figures)
+        with zipfile.ZipFile(columns) as archive:
+            small("tables", sum(entry.file_size for entry in archive.infolist()))
+        with np.load(columns, allow_pickle=False) as arrays:
+            found = {name: arrays[name] for name in arrays.files}
+        small("figures", os.path.getsize(figures))
+        with open(figures, encoding="utf-8") as file:
+            drawn = json.load(file)["figures"]
+        picture = b""
+        if answer.pop("picture", ""):
+            path = os.path.join(out, PICTURE_FILE)
+            plain(path)
+            small("pictures", os.path.getsize(path))
+            with open(path, "rb") as image:
+                picture = image.read()
+            if not picture.startswith(b"\x89PNG\r\n\x1a\n"):
+                raise ValueError("not a picture")
+    except (OSError, ValueError, KeyError, TypeError, MemoryError, RecursionError, zipfile.BadZipFile) as error:
+        raise HeadlessError("failed", "The result's numbers couldn't be read.") from error
+    return Outcome(answer, found, tuple(drawn), picture)
+
+
+def _size(folder: str) -> int:
+    """The bytes in the files below ``folder``."""
+    total = 0
+    for place, _, names in os.walk(folder):
+        for name in names:
+            try:
+                total += os.lstat(os.path.join(place, name)).st_size
+            except OSError:
+                pass
+    return total
+
+
+def remove_left(base: str) -> None:
+    """Remove the folders of sessions whose process has ended without tidying (their names hold its PID)."""
+    import psutil
+    try:
+        names = os.listdir(base)
+    except OSError:
+        return
+    for name in names:
+        number, dash, token = name.partition("-")
+        if dash and number.isdigit() and len(token) == 8 and int(number) != os.getpid() and not psutil.pid_exists(int(number)):
+            shutil.rmtree(os.path.join(base, name), ignore_errors=True)
+
+

@@ -108,7 +108,7 @@ Each rule names the area file with the detail.
 - The GUI process never touches source folders or the disk cache store. Source-folder and store
   work runs in isolated `helab/io_helper.py` processes (operation modules in `helab/io_ops/`),
   started by `IOService` (`helab/utils/io_service.py`), or in the headless `helab convert`
-  process. The GUI has no worker pools besides the one analysis worker thread (`AnalysisRunner`,
+  process, or in a headless run's reader ([headless](.ai/architecture/headless.md)). The GUI has no worker pools besides the one analysis worker thread (`AnalysisRunner`,
   no source I/O) and the short startup log tidy.
 - HeLab writes nothing into source folders except the user's `.helab-root` markers and, where
   the user turns it on per folder or asks for it on the command line (Q12.4: a typed command overrides the folder's setting), converted
@@ -137,7 +137,7 @@ Each rule names the area file with the detail.
   called as `module.name` from other modules, never imported by value (list in the area file).
 - Helper events are the typed contract in `helab/io_ops/events.py` (standard library only);
   add a kind there, and `tests/test_helper_events.py` checks both sides.
-- The frozen helper entry points in `helab/main.py` (`--helab-io-helper`, then `--helab-script-probe`;
+- The frozen helper entry points in `helab/main.py` (`--helab-io-helper`, `--helab-script-probe`, then `--helab-headless`;
   after `freeze_support()`, before the `convert` dispatch) run before imports that start GUI services,
   caches or Dash; neither imports them.
 - One HeLab app per computer: `main()` takes `running.lock` in the app folder
@@ -149,8 +149,8 @@ Each rule names the area file with the detail.
 
 **The disk cache** ([cache-store](.ai/architecture/cache-store.md),
 [data-roots](.ai/architecture/data-roots.md)):
-- Only helpers, `helab convert` (a headless process without the GUI) and, read only, `helab cache`
-  open the store (`DIR_CACHES/store-v4`, `CacheStore`; store-v3 only through `LegacyStore`, read only, and
+- Only helpers, `helab convert` (a headless process without the GUI) and, read only, `helab cache` and
+  a headless run's reader open the store (`DIR_CACHES/store-v4`, `CacheStore`; store-v3 only through `LegacyStore`, read only, and
   only under the hidden `store_v4=false` fallback as the live store); the GUI sends
   `store_options()` with each request. A read answers found / missing / error, and an error is
   never "nothing saved".
@@ -182,7 +182,9 @@ Each rule names the area file with the detail.
     (the TXY's temporaries, and those old builds gave their JSON records and `folder.json`). The
     index's `-wal`/`-shm` are SQLite's; an index set aside (`index-{damaged,newer}-<UTC>-<8 hex>.sqlite`)
     is never removed by housekeeping (Settings › Cache's Clear removes damaged ones, never a newer
-    HeLab's).
+    HeLab's);
+  - a headless session removes its own temporary folder, `<temp>/headless/<pid>-<8 hex>`, and those of sessions whose
+    process is gone.
 
   Any other removal is the user's choice, asked first, and sends `removed` (Q3.3).
 - Read the cache folder with `cache_dir()`, never `DIR_CACHES`: it can move while HeLab runs.
@@ -224,6 +226,12 @@ store-v3, planned for one release (Q50.14) and still present in v0.0.10a1.
 - The script-facing API's public names have Google-style docstrings: ruff's D1 checks the modules
   `ruff.toml` lists (`ruff check`, CI's Docs job), and a module the manual's API reference renders is
   added there. Docstrings are public text: no person's name, internal ID or `.ai/`/`roadmaps/` path.
+
+**Headless runs** ([headless](.ai/architecture/headless.md)): `helab/headless/` gives the window's numbers
+(`tests/test_headless_parity.py`) and changes nothing: scripts run in the compute process only, on a copy, closed in by
+the operating system; a setting or constant that can't be read stops the run, never a default in its place.
+What the window and a headless run both need is one shared function, never two. A new bundled analysis describes its
+outputs with SI units in `helab/analysis/bundled_outputs.py`, not in its file (saved results are keyed by its SHA-256).
 
 **The converter** ([converter](.ai/architecture/converter.md)): `helab/convert/` is Qt-free (its
 modules are listed by hand in `PURE`; a new one is added there). Every converter backend gives
@@ -269,6 +277,7 @@ that needs Python uses `weakref.finalize` (`tests/test_destroyed_connections.py`
 | `helab/views/` | main window, `FolderExplorer` and `explorer_live.py` (Live, auto-convert), `explorer_convert.py` (conversions from Folder details and Convert this folder…, the converter's share and Q38.1 questions), `txy_list.py` (the TXY list editor), `live_launch.py` (one launch folder), `ActivityWindow.py` (Window › Activity: every task, its history and actions; model `helab/utils/activity.py`), `FolderInfoWindow.py` (File › Folder info…: one folder's cache, results, flags and choices; model `helab/utils/folder_info.py`), Folder details, Settings tabs (`ConverterTab.py`: TXY converter), dialogs | [app-runtime-and-ui](.ai/architecture/app-runtime-and-ui.md), [live](.ai/architecture/live.md), [converter](.ai/architecture/converter.md) |
 | `helab/views/plots/` | `PlotWorkspace`, docks, settings panel, presets, arrangements, cached results, each plot's TXY row (`txy_source.py`) | [plots-and-scripts](.ai/architecture/plots-and-scripts.md) |
 | `helab/analysis/` | analysis core, mostly Qt-free (`QT` in `tests/test_headless_imports.py` lists the rest): `DatasetView`, runner, parameters, selection, fits and other numerics, presets, result cache | [plots-and-scripts](.ai/architecture/plots-and-scripts.md), [dld-analyses](.ai/architecture/dld-analyses.md) |
+| `helab/headless/` | analyses without a window: the session, the reader and compute processes, the barrier | [headless](.ai/architecture/headless.md) |
 | `helab/convert/`, `native/` | the TXY converter (Qt-free): `raw`, `profile`, `reconstruct` and `backends/` (numpy the default; cython ships; reference; rust, numba, mlx for developers only, A9.1), `txy`, `fastio`, `split`, `pipeline`, `provenance` (the converted-TXY index), `raw_layer` and `txy_layer` (caching v2: raw pulses; TXY segments, `.hlb` kind `txy`), `user_profiles`, built-in profiles as JSON; harness `samples`, `check`, `timing` (their `dev/txy/` driver scripts are not in this repository); compiled backends' sources in `native/`; TXY sources' four modes `helab/utils/txy_sources.py` | [converter](.ai/architecture/converter.md) |
 | `helab/scripts/standard/`, `standard_v2/`, `helab/scripts/dld/` | Basic Plots v1 (pinned) and v2; the DLD Front Panel Port | [plots-and-scripts](.ai/architecture/plots-and-scripts.md), [dld-analyses](.ai/architecture/dld-analyses.md) |
 | `helab/utils/settings_store.py`, `settings_defaults.py`, `lab_parameters.py` | settings | [settings](.ai/architecture/settings.md) |
