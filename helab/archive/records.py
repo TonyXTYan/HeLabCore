@@ -80,12 +80,26 @@ def _path(app_dir: str, task: str, suffix: str = ".json") -> str:
 
 def _write(path: str, text: str) -> None:
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    temporary = path + ".tmp"
-    with open(temporary, "w", encoding="utf-8", newline="\n") as stream:
-        stream.write(text)
-        stream.flush()
-        os.fsync(stream.fileno())
-    os.replace(temporary, path)
+    temporary = f"{path}.{uuid.uuid4().hex}.tmp"  # (Its own: the app and a helper may write one record at once.)
+    try:
+        with open(temporary, "w", encoding="utf-8", newline="\n") as stream:
+            stream.write(text)
+            stream.flush()
+            os.fsync(stream.fileno())
+        for left in range(20, -1, -1):
+            try:
+                os.replace(temporary, path)
+                break
+            except PermissionError:  # (Windows, while somebody reads the record: a moment later it goes.)
+                if os.name != "nt" or not left:
+                    raise
+                time.sleep(0.05)
+    except BaseException:
+        try:
+            os.remove(temporary)
+        except OSError:
+            pass
+        raise
     if os.name != "nt":  # (Windows can't open a folder to sync it; the rename lasts there.)
         try:
             descriptor = os.open(os.path.dirname(path), os.O_RDONLY)
@@ -162,6 +176,12 @@ def forget(app_dir: str, task: str) -> None:
             os.remove(_path(app_dir, task, suffix))
         except FileNotFoundError:
             pass
+    try:
+        for name in os.listdir(folder(app_dir)):  # (What a helper killed as it wrote one left.)
+            if name.startswith(f"{task}.") and name.endswith(".tmp"):
+                os.remove(os.path.join(folder(app_dir), name))
+    except OSError:
+        pass
 
 
 def save_manifest(app_dir: str, task: str, manifest: Manifest) -> None:
