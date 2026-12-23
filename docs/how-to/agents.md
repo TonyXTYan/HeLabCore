@@ -60,7 +60,7 @@ SHA-256 beside it then says whether the numbers are the same too.
 ## Plots you can open
 
 Asked for an *interactive* plot, the agent has HeLab save a page with zoom and values on hover. Settings › **Plugins** ›
-**Open results folder** shows them; the newest 200 are kept. They need no internet.
+**Open results folder** shows them; HeLab deletes none, and stops adding at 500 until you remove some. They need no internet.
 
 ## Scripts agents write
 

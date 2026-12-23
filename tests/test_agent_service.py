@@ -140,20 +140,22 @@ def test_a_picture_and_a_page(service: Service, place: tuple[Path, str]) -> None
     assert "https://" not in text.split("</head>")[0]
 
 
-def test_a_page_holds_text_as_text_and_only_the_newest_stay(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(pages, "KEPT", 3)
+def test_a_page_holds_text_as_text_and_none_is_ever_deleted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(pages, "MOST_PAGES", 3)
     evil = "</script><script>alert(1)</script>"
     answer = {"analysis": {"id": "a", "title": evil, "version": "1", "file_sha256": "0" * 64, "origin": "agent"}, "run": {"name": evil, "shots": "1"},
               "action": "Run", "settings": {"x": evil}, "constants": [], "result_id": "0123456789ab", "data_sha256": "1" * 64, "notes": [evil]}
     figure = {"name": "f", "meaning": evil, "figure": {"data": [{"type": "scatter", "name": evil}], "layout": {}}}
     (tmp_path / "mine.html").write_text("kept")
-    names = [pages.save_page(tmp_path, answer, [figure]) for _ in range(5)]
+    names = [pages.save_page(tmp_path, answer, [figure]) for _ in range(3)]
     text = (tmp_path / names[-1]).read_text(encoding="utf-8")
     assert evil not in text and "wrote: not one of HeLab" in text.replace("an AI agent wrote", "wrote")
     data = re.search(r'id="figures">(.*?)</script>', text, re.DOTALL)
     assert data is not None and json.loads(data[1])[0]["data"][0]["name"] == evil
-    kept = sorted(item.name for item in tmp_path.glob("*.html"))
-    assert len(kept) == 4 and "mine.html" in kept and names[-1] in kept
+    before = {item.name: item.read_bytes() for item in tmp_path.iterdir()}
+    with pytest.raises(pages.PagesFull, match="3 pages already"):
+        pages.save_page(tmp_path, answer, [figure])
+    assert {item.name: item.read_bytes() for item in tmp_path.iterdir()} == before and {"mine.html", *names} <= set(before)
 
 
 @needs_whole
@@ -400,6 +402,10 @@ class Key(DatasetAnalysis):
 """
     service.save_script("key", key, "")
     told: list[Any] = [service.list_analyses("").value]
+    listed = next(item["analysis"] for item in told[0]["analyses"] if item["analysis"].startswith("scripts-"))
+    missing = refused(lambda: service.run_analysis(run, listed.split(":")[0] + ":no.such", "", {}, "numbers"))
+    assert missing.code == "bad_request" and "bad.py" in json.dumps(missing.details["errors"])
+    told.append({"message": missing.message, **missing.details})
     error = refused(lambda: service.run_analysis(run, f"{script_folder_id(str(mine))}:quick.mine.atoms", "", {}, "numbers"))
     told += [error.to_json(), service.run_analysis(run, "agent:spy", "", {}, "numbers").value]
     found = service.run_analysis(run, "agent:key", "", {}, "numbers").value

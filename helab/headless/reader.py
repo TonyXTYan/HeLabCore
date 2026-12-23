@@ -167,12 +167,13 @@ def main(argv: list[str]) -> int:
         held, why = barrier.Barrier(), str(error)
     refused: list[str] = []
     barrier.install_guard([config["temp"], config["runs"]], refused.append)
+    asked = lines.messages(requests)
     # (Loaded before the first run, not in its time. A checkout's ``build_info`` asks git, which is refused here.)
     from helab.headless import browse as _browse, folder as _folder  # noqa: F401
     from helab.io_ops import loading as _loading  # noqa: F401
     from helab.utils import constants as _constants  # noqa: F401
     lines.send(answers, {"ready": True, "barrier": held.system, "why": why})
-    for request in lines.messages(requests):
+    for request in asked:
         number = request["id"]
         refused.clear()
         try:

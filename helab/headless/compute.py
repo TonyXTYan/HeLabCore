@@ -446,9 +446,10 @@ def main(argv: list[str]) -> int:
         return 0
     refused: list[str] = []
     barrier.install_guard([temp], refused.append)
+    asked = lines.messages(requests)  # (Before a script's own import runs, which may never end.)
     analyses = Analyses(folders)
     lines.send(answers, {"ready": True, "barrier": held.system, "why": why, "reads": held.reads, "network": held.network})
-    for request in lines.messages(requests):
+    for request in asked:
         number = request["id"]
         refused.clear()
         try:

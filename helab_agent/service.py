@@ -20,7 +20,7 @@ from helab.headless.access import Access, AllowedFolder, read_access
 from helab.headless.errors import HeadlessError
 from helab.headless.session import Headless, Outcome, RunRequest
 from helab_agent.jobs import Job, Jobs, Work
-from helab_agent.pages import save_page
+from helab_agent.pages import PagesFull, save_page
 from helab_agent.replies import cut, output_page, overview
 from helab_agent.scripts import EXAMPLE, AgentScripts, ScriptProblem, Version
 
@@ -207,7 +207,10 @@ class Service:
                              origin == "agent")
 
         def work(cancel: threading.Event, progress: Callable[[Mapping[str, Any]], None]) -> Made:
-            outcome = self.headless.run(request, cancel, progress)
+            try:
+                outcome = self.headless.run(request, cancel, progress)
+            except HeadlessError as error:
+                raise unquoted(error) if origin == "yours" else error
             answer = {**scrub(outcome.answer, self._places()), "notes": list(scrub(outcome.answer["notes"], self._places()))}
             page = ""
             if show == "interactive":
@@ -215,6 +218,8 @@ class Service:
                     page = save_page(self.pages, answer, outcome.figures) if outcome.figures else ""
                     if not page:
                         answer["notes"].append("No interactive page: this analysis has no figure. Ask for a picture")
+                except PagesFull as error:
+                    answer["notes"].append(f"No interactive page: {error}")
                 except OSError as error:  # (The numbers are there all the same.)
                     answer["notes"].append(f"No interactive page: it couldn't be saved ({error.strerror or type(error).__name__})")
             return Made(Outcome(answer, outcome.arrays, (), outcome.picture), analysis, page)
@@ -299,11 +304,7 @@ class Service:
             return Reply({"state": job.state, "job": job.id, **({"progress": dict(job.progress)} if job.progress else {}),
                           "hint": "get_result with this job waits for it; cancel_run stops it."})
         if job.error is not None:
-            error = job.error
-            if error.details.get("origin") == "yours":  # (A traceback quotes the lines it went through.)
-                details = {name: without_source(value) if name == "traceback" else value for name, value in error.details.items()}
-                error = HeadlessError(error.code, error.message, details)
-            raise error
+            raise job.error
         result = job.result
         if not isinstance(result, Made):
             return Reply({"state": "completed", **result})
@@ -326,6 +327,17 @@ def _short(item: Mapping[str, Any], name: str) -> dict[str, Any]:
 
 def _brief(item: Mapping[str, Any], private: bool = False) -> dict[str, Any]:
     return {name: cut(without_source(str(value)) if private and name == "details" else str(value), 1_500) for name, value in item.items()}
+
+
+def unquoted(error: HeadlessError) -> HeadlessError:
+    """An error of the person's own script without its lines: the tracebacks quote them, that of the run and those of the
+    files of the folder that didn't load."""
+    details = dict(error.details)
+    if "traceback" in details:
+        details["traceback"] = without_source(str(details["traceback"]))
+    if "errors" in details:
+        details["errors"] = [_brief(item, private=True) for item in details["errors"][:5]]
+    return HeadlessError(error.code, error.message, details)
 
 
 def without_source(text: str) -> str:

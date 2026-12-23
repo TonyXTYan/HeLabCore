@@ -1,6 +1,7 @@
 """Interactive pages: a run's figures as a page a person opens in a browser, with zoom and values on hover.
 
-Kept in the plugin's own folder (``results/``), the newest ``KEPT``. Plotly's JavaScript comes from the plotly package
+Kept in the plugin's own folder (``results/``) until the person removes them: HeLab deletes none, and makes no more once
+there are ``MOST_PAGES``. Plotly's JavaScript comes from the plotly package
 HeLab already has and is copied there once, so a page needs no network, and its policy lets it load nothing from
 elsewhere."""
 from __future__ import annotations
@@ -15,7 +16,7 @@ import secrets
 import shutil
 from typing import Any
 
-KEPT = 200
+MOST_PAGES = 500
 PAGE = re.compile(r"\d{8}-\d{6}-[0-9a-f]{12}(-\d+)?\.html")
 POLICY = "default-src 'none'; script-src 'self' 'unsafe-inline' file:; style-src 'unsafe-inline'; img-src data: blob:"
 TEMPLATE = """<!doctype html>
@@ -41,6 +42,10 @@ JSON.parse(document.getElementById("figures").textContent).forEach(function (fig
 """
 
 
+class PagesFull(Exception):
+    """The results folder holds as many pages as it may."""
+
+
 def _plotly(folder: Path) -> str:
     """The name of Plotly's JavaScript in ``folder``, copied there unless it is."""
     import importlib.util
@@ -57,8 +62,11 @@ def _plotly(folder: Path) -> str:
 
 
 def save_page(folder: Path, answer: Mapping[str, Any], figures: Sequence[Mapping[str, Any]], now: datetime | None = None) -> str:
-    """Write the page of a finished run's ``figures`` and give its file's name."""
+    """Write the page of a finished run's ``figures`` and give its file's name. ``PagesFull`` at ``MOST_PAGES``."""
     folder.mkdir(parents=True, exist_ok=True)
+    if sum(1 for item in folder.iterdir() if PAGE.fullmatch(item.name)) >= MOST_PAGES:
+        raise PagesFull(f"the results folder holds {MOST_PAGES} pages already. The person can delete those they don't need: "
+                        "Settings › Plugins › Open results folder")
     script = _plotly(folder)
     analysis, run = answer["analysis"], answer["run"]
 
@@ -85,7 +93,4 @@ def save_page(folder: Path, answer: Mapping[str, Any], figures: Sequence[Mapping
     while (folder / name).exists():
         name, number = f"{base}-{number}.html", number + 1
     (folder / name).write_text(page, encoding="utf-8", errors="replace")
-    others = [item for item in folder.iterdir() if PAGE.fullmatch(item.name) and item.name != name]
-    for old in sorted(others, key=lambda item: (item.name[:15], item.stat().st_mtime_ns))[:max(0, len(others) - KEPT + 1)]:
-        old.unlink(missing_ok=True)
     return name

@@ -165,12 +165,14 @@ def test_the_command_answers_on_its_standard_streams(tmp_path: Path, mode: str) 
     talk(stdio_client(StdioServerParameters(command=command[0], args=command[1:], env=environment, cwd=str(ROOT))), mode, story)
 
 
+@pytest.mark.parametrize("where", ["runs", "loads"])
 @pytest.mark.parametrize("how", ["closed", "killed"])
-def test_nothing_outlives_the_client(tmp_path: Path, how: str) -> None:
-    """The client closes the streams, or the server is killed, during a script that never returns."""
+def test_nothing_outlives_the_client(tmp_path: Path, how: str, where: str) -> None:
+    """The client closes the streams, or the server is killed, during a script that never returns, or never loads."""
     import psutil
     root, uuid = drive(tmp_path / "drive")
-    scripts, forever = mine(tmp_path / "scripts", SCRIPT.replace("    return", "    while True: pass\n    return"))
+    scripts, forever = mine(tmp_path / "scripts", "while True: pass\n" + SCRIPT if where == "loads" else
+                            SCRIPT.replace("    return", "    while True: pass\n    return"))
     run = f"{allow_only(root / 'open', uuid, scripts=(scripts,))}/run a"
     command, environment = server_command(tmp_path / "site", "serve")
     server = subprocess.Popen(command, env=environment, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE)

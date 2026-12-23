@@ -49,8 +49,8 @@ def send(stream: BinaryIO, message: Mapping[str, Any]) -> None:
 def messages(stream: BinaryIO) -> Iterator[dict[str, Any]]:
     """The messages that arrive, in a child process. When the other side closes the stream, or ends in any way, the
     process ends at once, whatever it is doing, and what it started with it: a script that never returns must not outlive
-    the program that would stop it."""
-    arrived: queue.Queue[dict[str, Any]] = queue.Queue()
+    the program that would stop it. Listening starts with this call, so make it before anything loads a script."""
+    arrived: queue.Queue[dict[str, Any] | None] = queue.Queue()
 
     def listen() -> None:
         try:
@@ -60,8 +60,7 @@ def messages(stream: BinaryIO) -> Iterator[dict[str, Any]]:
         finally:
             end_now()
     threading.Thread(target=listen, name="HeadlessCaller", daemon=True).start()
-    while True:
-        yield arrived.get()
+    return iter(arrived.get, None)
 
 
 def end_now() -> None:

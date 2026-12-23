@@ -352,7 +352,7 @@ ones. JSON has no NaN or infinity: they become `null` and are counted.
   as plain data: no Plotly import in `helab.analysis`, no code in it. Bundled analyses get one from their
   tables; a script may return its own.
 - **Where a person sees it.** The server saves a self-contained page in HeLab's own folder
-  (`agent-results/`), newest 200 kept, and Settings › Plugins opens the folder. Plotly's JavaScript is
+  (`agent-results/`), none deleted by HeLab (it stops adding at 500), and Settings › Plugins opens the folder. Plotly's JavaScript is
   already installed with HeLab and is saved there once, so a page is small and needs no internet.
 - **Inside the chat, later.** The protocol's
   [Apps extension](https://modelcontextprotocol.io/extensions/apps/overview.md) shows an HTML page in the
