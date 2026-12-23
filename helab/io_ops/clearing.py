@@ -26,7 +26,7 @@ from helab.io_ops import helab_txy, stores
 from helab.io_ops.admin import cache_admin, refuse_unverified
 from helab.io_ops.events import AdminResultFields, HelperEvent, UnfoundRun
 from helab.io_ops.infra import Emit, Pause, emit
-from helab.io_ops.looking import FRESH, NOT_CONNECTED, Found, Looker, dataset_files, run_of, shown_path, totals
+from helab.io_ops.looking import FRESH, Looker, dataset_files, run_of, shown_path, totals
 from helab.io_ops.stores import (_deadline, _raw_removed_event, _removed_event, _store_fields, _txy_removed_event,
                                  _usage)
 
@@ -103,21 +103,26 @@ def _clear_data(store: CacheStore, looker: Looker, action: str, paths: list[str]
         scope = Scope(keys=tuple(dict.fromkeys(store._path_key(path) for path in paths)))
     else:
         scope = Scope()
+    # A folder's Don't cache asked for this: nothing goes once the user chose otherwise.
+    chosen_at = float(params["chosen_at"]) if params.get("chosen_at") is not None else None
+    if not store.still_chosen(scope.keys or (), chosen_at):
+        return {"raw": 0, "txy": 0, "datasets": 0, "bytes": 0, **_kept(())}
     folders = store.cached_folders(kinds, scope)
     if not params.get("answered"):
         runs: list[UnfoundRun] = []
         for key in folders:
             Pause.checkpoint(send)
-            found, held = looker.look(key), store.held(key, kinds)
+            looker.look(key)
+            held = store.held(key, kinds)
             if held is not None and held.split(looker.there[key])[1] is not None:
-                runs.append(run_of(store, key, found, held, looker.there[key]))
+                runs.append(run_of(store, looker, held))
         listed = {run["key"] for run in runs}
         if _asks(runs, params, send, folders=len(folders) - len(listed),
                  size=sum(size for key, size in folders.items() if key not in listed)):
             return None
     keep = {str(key): str(why) for key, why in dict(params.get("keep") or {}).items()}
     ticked = {str(token) for token in params.get("delete") or ()}
-    batches = Batches(store, looker, send)
+    batches = Batches(store, looker, send, chosen_at=chosen_at)
     for key in folders:
         if key in keep:
             batches.kept.append(keep[key])
@@ -125,9 +130,9 @@ def _clear_data(store: CacheStore, looker: Looker, action: str, paths: list[str]
         Pause.checkpoint(send)
         looker.fresh(key)
         if (held := store.held(key, kinds)) is not None:
-            batches.take(held, named=held.token(looker.there[key]) in ticked)
+            batches.take(held, named=looker.token(held) in ticked)
     batches.flush()
-    removal = store.end_clear(kinds, scope)
+    removal = store.end_clear(kinds, scope, chosen_at)
     if removal.kinds:
         send(_removed_event(removal))
     if scope.everything and removal.paths is None:
@@ -146,7 +151,8 @@ class Batches:
     ``kept``: why each run stayed (``UnfoundRun.why``)."""
 
     def __init__(self, store: CacheStore, looker: Looker, send: Emit, *, whole: bool = True,
-                 unused_since: float | None = None) -> None:
+                 unused_since: float | None = None, chosen_at: float | None = None) -> None:
+        self.chosen_at = chosen_at  # (``CacheStore.remove_held``'s.)
         self.store, self.looker, self.send, self.whole, self.unused_since = store, looker, send, whole, unused_since
         self.kept: list[str] = []
         self.raw = self.txy = self.datasets = self.bytes = 0
@@ -165,21 +171,21 @@ class Batches:
     def flush(self) -> None:
         going: list[tuple[Held, bool]] = []
         for held, named in self._waiting:
-            before = self.looker.there[held.key]
-            found = self.looker.fresh(held.key)  # (Looked at again after a pause.)
-            if named and held.token(self.looker.there[held.key]) == held.token(before):
+            before = self.looker.token(held)
+            self.looker.fresh(held.key)  # (Looked at again after a pause.)
+            if named and self.looker.token(held) == before:
                 going.append((held, True))
                 continue
             goes, stays = held.split(self.looker.there[held.key])
             if stays is not None:
-                self.kept.append(run_of(self.store, held.key, found, stays)["why"])
+                self.kept.append(run_of(self.store, self.looker, stays)["why"])
             if goes is not None and (stays is None or not self.whole):
                 going.append((goes, False))
         self._waiting = []
         if not going:
             return
         from helab.utils.cache_store import PURGE_KINDS
-        removal = self.store.remove_held(going, self.unused_since)
+        removal = self.store.remove_held(going, self.unused_since, self.chosen_at)
         self.removed.append(removal)
         self.raw += removal.raw_rows
         self.txy += len(removal.txy_seen)
@@ -291,6 +297,7 @@ def _converted_run(store: CacheStore, looker: Looker, folder: str) -> tuple[int,
     if found.state == "away":
         return size, run
     unknown = 0
+    lost: list[str] = []
     for file, parsed in texts.items():
         shot = parsed[1] if parsed is not None else helab_txy.old_shot(file)
         record = records.get(parsed) if parsed is not None else None
@@ -298,12 +305,18 @@ def _converted_run(store: CacheStore, looker: Looker, folder: str) -> tuple[int,
         run["missing"] += now is None
         run["changed"] += now is not None and record is not None and now != (record.raw_size, record.raw_mtime_ns)
         unknown += now is not None and record is None
+        if now is None or record is not None and now != (record.raw_size, record.raw_mtime_ns):
+            lost.append(f"{file} {'missing' if now is None else 'changed'}")
     if not run["missing"] and not run["changed"]:
         return size, {**run, "detail": NO_RAW_RECORD} if unknown else None
     run["why"] = "gone" if found.state == "gone" else "missing" if run["missing"] else "changed"
     # (A tick isn't for more raw files gone than the list said.)
-    run["token"] = f"{run['token']}-{run['missing']}-{run['changed']}"
+    run["token"] = _with_lost(run["token"], sorted(lost))
     return size, run
+
+
+def _with_lost(token: str, lost: list[str]) -> str:
+    return hashlib.sha256("\0".join((token, *lost)).encode()).hexdigest()[:32]
 
 
 def converted_folders(store: Any, path: str, cache_directory: str, temps: str) -> list[str]:
@@ -369,9 +382,10 @@ def _legacy_runs(store: CacheStore, looker: Looker, send: Emit) -> list[UnfoundR
             continue
         why: Literal["gone", "missing", "changed", "away"] = (
             found.state if found.state != "there" else "missing" if missing else "changed")
+        token = _with_lost(token, ["away"] if why == "away" else [f"missing {missing}", f"changed {changed}"])
         runs.append({**unread, "token": token, "key": str(key), "path": shown_path(store, str(key)), "why": why,
-                     "detail": found.detail, "missing": 0 if why == "away" else missing,
-                     "changed": 0 if why == "away" else changed, "txy_shots": len(row["fingerprint"]),
+                     "detail": found.detail, "missing": 0 if why == "away" else len(missing),
+                     "changed": 0 if why == "away" else len(changed), "txy_shots": len(row["fingerprint"]),
                      "bytes": int(size), "seen_at": float(last_used)})
     return runs
 
@@ -450,7 +464,7 @@ def _plan_runs(store: CacheStore, room: dict[str, Any], looker: Looker) -> list[
         if store._source_path(key) in named and (held := store.held(key, PURGE_KINDS)):
             rest = held.split(looker.there.get(key, ()))[1]
             if rest is not None:
-                runs.append(run_of(store, key, looker.found.get(key) or Found("away", NOT_CONNECTED), rest))
+                runs.append(run_of(store, looker, rest))
     return runs
 
 

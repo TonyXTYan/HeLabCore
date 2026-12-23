@@ -172,6 +172,70 @@ def test_a_run_that_changed_since_the_list_was_shown_is_kept(tmp_path: Path) -> 
     assert kept["kept_gone"] == 1 and archive.held() == {"run": (1, 2)}
 
 
+@pytest.mark.parametrize("held", ["TXY layer", "dataset", "converted TXY"])
+def test_a_tick_isnt_for_more_or_other_files_gone_of_one_thing_cached(tmp_path: Path, held: str) -> None:
+    """A TXY layer, a dataset or a folder of converted TXY goes whole: the list said one of its files was gone, and by the
+    answer it is another, or both."""
+    archive = Archive(tmp_path, "run")
+    folder, action = archive.folders["run"], {"TXY layer": "clear_txy", "dataset": "clear_legacy"}.get(
+        held, "clear_converted_txy")
+    names = ["d1.txt", "d2.txt"] if held == "converted TXY" else ["d_txy_forc1.txt", "d_txy_forc2.txt"]
+    if held == "dataset":
+        load_in(archive, {"directory": os.path.join(os.path.dirname(archive.options["directory"]), "store-v3")})
+    elif held == "converted TXY":
+        convert(archive, "run")
+    for first, then in ((names[:1], names[1:]), (names[:1], names)):
+        for name in first:
+            os.rename(folder / name, tmp_path / name)
+        [run] = question(clear(archive, action))["runs"]
+        assert run["missing"] == 1
+        for name in names:
+            if name in then and name not in first:
+                os.rename(folder / name, tmp_path / name)
+            elif name in first and name not in then:
+                os.rename(tmp_path / name, folder / name)
+        events = clear(archive, action, answered=1, delete=[run["token"]])
+        assert "removed" not in kinds(events) or held != "dataset"
+        assert question(events) if held == "dataset" else result(events)["kept_gone"] == 1
+        for name in names:
+            if (tmp_path / name).exists():
+                os.rename(tmp_path / name, folder / name)
+    assert archive.held() == {"run": (1, 2)}
+
+
+@pytest.mark.parametrize("newer", ["before", "list open", "as it goes"])
+def test_a_clear_for_dont_cache_ends_once_the_user_chose_otherwise(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, newer: str) -> None:
+    from helab.io_ops.clearing import Batches
+    archive = Archive(tmp_path, "run")
+    path = str(archive.folders["run"])
+
+    def choose(no_cache: bool, set_at: float) -> None:
+        with opened(archive.options, archive.drive) as store:
+            store.set_prefs(path, no_cache, False, set_at)
+    choose(True, 10.0)
+    params: dict[str, Any] = {"paths": [path], "chosen_at": 10.0}
+    flush = Batches.flush
+    if newer == "before":
+        choose(False, 20.0)
+    elif newer == "list open":
+        (archive.folders["run"] / "d1.txt").unlink()
+        [run] = question(clear(archive, "clear_folder", **params))["runs"]
+        params.update(answered=1, delete=[run["token"]])
+        choose(False, 20.0)
+    else:
+        def late(batches: Batches) -> None:
+            choose(True, 20.0)  # (Chosen again, this time keeping what is cached.)
+            flush(batches)
+        monkeypatch.setattr(Batches, "flush", late)
+    events = clear(archive, "clear_folder", **params)
+    assert result(events)["bytes"] == 0 and "removed" not in kinds(events) and archive.held() == {"run": (1, 2)}
+    monkeypatch.setattr(Batches, "flush", flush)
+    choose(True, 30.0)
+    clear(archive, "clear_folder", **{**params, "chosen_at": 30.0})
+    assert archive.held() == {"run": (0, 0)}
+
+
 def test_a_run_archived_while_the_list_was_open_is_kept(tmp_path: Path) -> None:
     archive = Archive(tmp_path, "archived", "there")
     archive_away(archive, "archived")

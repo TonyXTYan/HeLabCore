@@ -574,10 +574,11 @@ class Held:
     def seen_at(self) -> float | None:
         return max((item.seen_at for item in self.items if item.seen_at > 0), default=None)
 
-    def token(self, there: Collection[str] = ()) -> str:
-        """Names exactly this data, and which of it a look found the files of (``there``): a yes to deleting it holds for
-        nothing cached since, nor once more of its files are gone."""
-        names = sorted(f"{item.id}{'' if item.id in there else ' (not found)'}" for item in self.items)
+    def token(self, lost: Mapping[str, str] | None = None) -> str:
+        """Names exactly this data and, by ID, which of its files a look didn't find as they were read (``lost``;
+        ``Looker.token``): a yes to deleting it holds for nothing cached since, nor once more of its files are gone."""
+        lost = lost or {}
+        names = sorted(f"{item.id} {lost.get(item.id, '')}" for item in self.items)
         return hashlib.sha256("\0".join((self.key, *names)).encode()).hexdigest()[:32]
 
     def split(self, there: Collection[str]) -> tuple[Held | None, Held | None]:
@@ -4299,19 +4300,35 @@ class CacheStore:
             raise StoreError(f"Disk cache could not be read: {exc}") from exc
         return Held(key, tuple(items)) if items else None
 
-    def remove_held(self, items: Iterable[tuple[Held, bool]], unused_since: float | None = None) -> Removal:
+    def _still_chosen(self, key: str, chosen_at: float | None) -> bool:
+        """Whether a folder's Don't cache is still the choice made at ``chosen_at`` (None: not asked for by one)."""
+        return chosen_at is None or self._conn.execute(
+            "SELECT 1 FROM folder_prefs WHERE path = ? AND no_cache = 1 AND set_at = ?", (key, chosen_at)).fetchone() is not None
+
+    def still_chosen(self, keys: Iterable[str], chosen_at: float | None) -> bool:
+        """Whether the Don't cache that asked to remove these folders' cached data (as stored) still stands."""
+        try:
+            with self.transaction(write=False):
+                return all(self._still_chosen(key, chosen_at) for key in keys)
+        except sqlite3.Error as exc:
+            raise StoreError(f"Disk cache could not be read: {exc}") from exc
+
+    def remove_held(self, items: Iterable[tuple[Held, bool]], unused_since: float | None = None,
+                    chosen_at: float | None = None) -> Removal:
         """A Clear's or a purge's one removal of cached data, in one transaction: exactly the items of each folder named,
         those still in the store as they were read (``HeldItem.id``). With each, whether the user chose it by name; one
         not chosen, whose files a look found, stays if a listing marked it an only copy since, or it was used since
-        ``unused_since``. Each folder's epochs are bumped, so a save already running can't bring it back."""
+        ``unused_since``. ``chosen_at``: nothing of a folder whose Don't cache isn't that choice any more. Each folder's epochs are bumped, so a save already running can't bring it back."""
         now = time.time()
-        chosen = [(held.key, item, named) for held, named in items for item in held.items]
+        asked = list(items)
         used = "" if unused_since is None else f" AND last_used < {float(unused_since)!r}"
 
         def of(kind: str, named: bool) -> list[tuple[str, HeldItem]]:
             return [(key, item) for key, item, ticked in chosen if item.kind == kind and ticked == named]
         try:
             with self.transaction():
+                chosen = [(held.key, item, named) for held, named in asked if self._still_chosen(held.key, chosen_at)
+                          for item in held.items]
                 waiting = {str(pending_id): str(path) for pending_id, path in self._conn.execute(
                     "SELECT pending_id, path FROM pending_saves WHERE pending_id IN (SELECT value FROM json_each(?))",
                     (_dumps([item.name for _, item, _ in chosen if item.kind == "waiting"]),))}
@@ -4353,20 +4370,22 @@ class CacheStore:
             raw_bytes=raw_bytes, txy_seen=tuple((self._source_path(key), layer) for key, layer in pairs),
             txy_bytes=txy_bytes)
 
-    def end_clear(self, kinds: Iterable[str], scope: Scope) -> Removal:
+    def end_clear(self, kinds: Iterable[str], scope: Scope, chosen_at: float | None = None) -> Removal:
         """The end of a Clear (the user asked) of ``scope``'s cached data of ``kinds`` (datasets, ``raw``, ``txy``), after
         ``remove_held`` took what goes; the data still here stays, as it may be the only copy. In one transaction: folder
         records of ``kinds`` (summaries, histories, subtrees, listings) go, but not those of a folder that keeps data, and
         a save already running can't bring anything back: the whole store's generations, the root's epoch or each named
         folder's epochs are bumped (a waiting save that stays is still good). ``roots``, folder flags, constants, presets
         and saved results stay. ``paths`` None: nothing of any folder is left."""
-        asked = set(kinds)
+        asked = set(kinds)  # (``chosen_at``: as ``remove_held``'s.)
         if unknown := asked - set(KINDS) - set(PURGE_KINDS):
             raise ValueError(f"Unknown cache kinds: {sorted(unknown)}")
         tables = self._data_tables(asked)
         where, args = scope.where()
         try:
             with self.transaction():
+                if not all(self._still_chosen(key, chosen_at) for key in scope.keys or ()):
+                    return Removal((), ())
                 if scope.everything:
                     # (Each kind's generation; record kinds' too, which also stops a folder's first save in flight.)
                     self._conn.executemany("UPDATE meta SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT) "

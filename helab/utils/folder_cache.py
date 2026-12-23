@@ -559,8 +559,8 @@ class FolderCache(QObject):
         self._clear_asks: dict[str, dict[str, Any]] = {}
         # What the Clears just ended kept, while ``cacheAdminDone`` tells of them (``clear_kept``).
         self._clear_kept: dict[str, tuple[int, int]] = {}
-        # Folders whose cached data goes once their Don't cache is saved, by the save's job.
-        self._pref_clears: dict[str, str] = {}
+        # Folders whose cached data goes once their Don't cache is saved, and when that was chosen, by the save's job.
+        self._pref_clears: dict[str, tuple[str, float]] = {}
         # Saved analysis results' reads and saves in flight (R2), by their owner: the folder and when it
         # was asked (monotonic), so an answer a removal made stale since is never taken as current.
         # Kept after its helper ends (the newest ``MAX_RESULT_OPS``): an event delivered late is still checked.
@@ -1725,7 +1725,7 @@ class FolderCache(QObject):
             return False
         self._pref_writes[job] = (path, set_at, owner)
         if remove_cached and no_cache:
-            self._pref_clears[job] = path
+            self._pref_clears[job] = path, set_at
         return True
 
     def _prefs_not_saved(self, path: str, set_at: float, message: str, owner: str) -> None:
@@ -4326,10 +4326,13 @@ class FolderCache(QObject):
                 self._budget_owner = ""
                 if kind != "done":
                     self._budget_timer.start(int(self.SWEEP_RETRY * 1000))  # Not recorded: again.
-            clears = self._pref_clears.pop(producer.owner, "")
-            if clears and kind == "done" and not self.quitting:
-                # Don't cache is saved, so no load saves it again: now its cached data goes, as a Clear.
-                self.cache_admin("clear_folder", paths=[clears], verified_volumes=self.verified_volumes())
+            clears, chosen_at = self._pref_clears.pop(producer.owner, ("", 0.0))
+            if clears and kind == "done" and not self.quitting \
+                    and float((self.prefs.get(clears) or {}).get("set_at", 0.0)) == chosen_at:
+                # Don't cache is saved, so no load saves it again: now its cached data goes, as a Clear, while that is
+                # still the choice (the store checks it again as each part goes).
+                self.cache_admin("clear_folder", paths=[clears], chosen_at=chosen_at,
+                                 verified_volumes=self.verified_volumes())
             self.cacheAdminDone.emit(producer.owner, action,
                                      "" if kind == "done" else str(event.get("message") or "Cancelled"))
             self._clear_kept.pop(producer.owner, None)

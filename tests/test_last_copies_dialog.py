@@ -256,3 +256,20 @@ def test_make_room_names_the_runs_and_never_deletes_them_on_return(
     finally:
         dialogs.detach()
         service.shutdown()
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_dont_cache_removes_only_while_it_is_still_the_choice(
+        qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, changed: bool) -> None:
+    service, cache = frozen_cache(monkeypatch)
+    try:
+        path = str(tmp_path)
+        assert cache.set_folder_prefs(path, no_cache=True, no_auto_load=False, remove_cached=True)
+        saving, chosen_at = admin_request(service, "prefs"), cache.prefs[path]["set_at"]
+        if changed:
+            assert cache.set_folder_prefs(path, no_cache=False, no_auto_load=False)
+        finish(service, saving)
+        clears = [request.payload["params"] for request in service.pending if request.operation == "cache_clear"]
+        assert [(params["paths"], params["chosen_at"]) for params in clears] == ([] if changed else [([path], chosen_at)])
+    finally:
+        service.shutdown()
