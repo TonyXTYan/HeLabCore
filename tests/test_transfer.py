@@ -544,3 +544,169 @@ def test_time_is_not_a_copys_authority(job: Job) -> None:
     job.before = contents(job.source)
     job.run()
     job.check_copied()
+
+
+@pytest.mark.parametrize("ahead", [30.0, 3600.0])
+def test_a_file_dated_in_the_future_is_never_read(job: Job, monkeypatch: pytest.MonkeyPatch, ahead: float) -> None:
+    """An acquisition computer whose clock is ahead: HeLab can't tell whether its newest file is still being written."""
+    monkeypatch.setattr(fingerprints, "SETTLE_SECONDS", 5.0)
+    for file in job.source.rglob("*.txt"):
+        os.utime(file, ns=(RAW_NS, RAW_NS))
+    then = time.time() + ahead
+    os.utime(job.source / "d6.txt", (then, then))
+    monkeypatch.setattr(transfer, "_copy_file", lambda *args: pytest.fail("read"))
+    with pytest.raises(TransferError, match="d6.txt is dated .* ahead of this computer's clock"):
+        job.run()
+    transfer.check(str(job.source), str(job.target), job.send)
+    assert "ahead of this computer's clock" in job.events[-1]["problem"] and os.listdir(job.drive) == []
+
+
+@pytest.mark.parametrize("point", ["making", "marked"])
+def test_a_stop_while_the_unfinished_copys_folder_is_made_leaves_nothing_in_the_way(job: Job, point: str) -> None:
+    with pytest.raises(Crash):
+        job.run(crash_at(point))
+    assert os.listdir(job.drive) == [transfer.mark_name(job.record.id)] and not job.staging.exists()
+    other = records.new("copy", str(job.source), str(job.target))  # (Another copy to the same place isn't held up.)
+    shutil.rmtree(transfer.run(other, job.app, job.send).target)
+    job.run()
+    job.check_copied()
+
+
+def test_discard_removes_a_folder_that_never_got_its_mark(job: Job) -> None:
+    with pytest.raises(Crash):
+        job.run(crash_at("making"))
+    transfer.discard(job.saved(), job.app, job.send)
+    assert os.listdir(job.drive) == []
+
+
+def test_a_full_disk_while_the_mark_is_made_can_be_resumed(job: Job, monkeypatch: pytest.MonkeyPatch) -> None:
+    real = diskio.rename_new
+
+    def full(old: str, new: str) -> None:
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC), new)
+    monkeypatch.setattr(diskio, "rename_new", full)
+    with pytest.raises(TransferError):
+        job.run()
+    monkeypatch.setattr(diskio, "rename_new", real)
+    job.run()
+    job.check_copied()
+
+
+@pytest.mark.parametrize("file_first", [True, False])
+def test_a_file_that_became_a_folder_or_a_folder_a_file_is_resumed(job: Job, file_first: bool) -> None:
+    thing = job.source / "extra"
+    if file_first:
+        thing.write_text("a file")
+    else:
+        thing.mkdir()
+        (thing / "inside.txt").write_text("in a folder")
+    with pytest.raises(Crash):
+        job.run(crash_at("copied"))
+    if file_first:
+        thing.unlink()
+        thing.mkdir()
+        (thing / "inside.txt").write_text("in a folder")
+    else:
+        shutil.rmtree(thing)
+        thing.write_text("a file")
+    job.before, job.source_names = contents(job.source), everything(job.source)
+    job.run()
+    job.check_copied()
+
+
+def test_resume_counts_the_space_of_the_file_it_copies_again(job: Job, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A disk just large enough for the run, stopped with most of its last file written."""
+    with pytest.raises(Crash):
+        job.run(crash_at("file", after=len(job.before) - 1))
+    [last] = [name for name in job.before if not (job.staging / name).exists()]
+    (job.staging / last).write_bytes(b"x" * ((job.source / last).stat().st_size - 10))
+    room = sum((job.source / name).stat().st_size for name in job.before)
+
+    def usage(path: str) -> Any:
+        return type("Usage", (), {"free": room - sum(file.stat().st_size for file in job.staging.rglob("*.txt"))})()
+    monkeypatch.setattr(shutil, "disk_usage", usage)
+    job.run()
+    job.check_copied()
+
+
+@pytest.mark.skipif(sys.platform in ("win32", "darwin"), reason="needs a file system that tells capitals apart")
+def test_empty_folders_the_destination_takes_for_the_same_are_noticed(job: Job, monkeypatch: pytest.MonkeyPatch) -> None:
+    (job.source / "Calibration").mkdir()
+    (job.source / "calibration").mkdir()
+    real = os.makedirs
+
+    def one_case(path: Any, *args: Any, **kwargs: Any) -> None:
+        real(str(path).replace("calibration", "Calibration"), *args, **kwargs)
+    monkeypatch.setattr(os, "makedirs", one_case)
+    with pytest.raises(TransferError, match="can't hold calibration/ beside"):
+        job.run()
+    assert not job.target.exists()
+
+
+@pytest.mark.parametrize("content", [None, "mine"])
+def test_a_folder_made_there_at_the_last_moment_is_never_replaced(job: Job, monkeypatch: pytest.MonkeyPatch,
+                                                                  content: str | None) -> None:
+    """After HeLab looked and before it renamed: macOS and Linux would put the copy in place of an empty folder."""
+    real = diskio.rename_new
+
+    def late(old: str, new: str) -> None:
+        if new == str(job.target):
+            job.target.mkdir()
+            if content:
+                (job.target / "keep.txt").write_text(content)
+        real(old, new)
+    monkeypatch.setattr(diskio, "rename_new", late)
+    with pytest.raises(TransferError, match="made there meanwhile"):
+        job.run()
+    assert everything(job.target) == (["keep.txt"] if content else []) and job.staging.is_dir()
+    shutil.rmtree(job.target)
+    monkeypatch.setattr(diskio, "rename_new", real)
+    job.run()
+    job.check_copied()
+
+
+@pytest.mark.parametrize("plain", [False, True])
+def test_a_rename_never_replaces(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, plain: bool) -> None:
+    if plain:  # (A disk or an OS that has no such rename.)
+        import ctypes
+        monkeypatch.setattr(ctypes, "CDLL", lambda *args, **kwargs: object())
+    old, new = tmp_path / "old", tmp_path / "new"
+    old.mkdir()
+    new.mkdir()
+    with pytest.raises(FileExistsError):
+        diskio.rename_new(str(old), str(new))
+    assert old.is_dir() and new.is_dir()
+    new.rmdir()
+    diskio.rename_new(str(old), str(new))
+    assert new.is_dir() and not old.exists()
+    file, taken = tmp_path / "file", tmp_path / "taken"
+    file.write_text("1")
+    taken.write_text("2")
+    with pytest.raises(OSError):
+        diskio.rename_new(str(file), str(taken))
+    assert (file.read_text(), taken.read_text()) == ("1", "2")
+
+
+def test_check_again_says_a_changed_date_and_an_added_shot_apart_from_the_contents(job: Job) -> None:
+    job.run()
+    raw = job.target / "d2.txt"
+    os.utime(raw, ns=(RAW_NS + 10**10, RAW_NS + 10**10))
+    record = transfer.recheck(job.saved(), job.app, job.send)
+    assert not record.error and "1 file changed its date since (d2.txt)" in record.drift and "shot's time" in record.drift
+    os.utime(raw, ns=(RAW_NS + 2000, RAW_NS + 2000))
+    (job.target / ".DS_Store").write_bytes(b"finder")  # (System files are no part of a run.)
+    assert transfer.recheck(job.saved(), job.app, job.send).drift == ""
+    shutil.copy2(job.target / "d1.txt", job.target / "d7.txt")
+    record = transfer.recheck(job.saved(), job.app, job.send)
+    assert not record.error and record.drift == "1 file was added since (d7.txt)"
+    assert records.load(job.app, record.id).drift == record.drift
+    job.check_source()
+
+
+def test_a_coarse_drives_dates_are_no_drift(job: Job, monkeypatch: pytest.MonkeyPatch) -> None:
+    real = os.utime
+    monkeypatch.setattr(os, "utime", lambda path, *args, ns=(0, 0), **kwargs: real(
+        path, ns=(ns[0], ns[1] // 2_000_000_000 * 2_000_000_000)))
+    assert not job.run().dates_exact and transfer.recheck(job.saved(), job.app, job.send).drift == ""
+    real(job.target / "d3.txt", ns=(RAW_NS + 10**10, RAW_NS + 10**10))
+    assert "d3.txt" in transfer.recheck(job.saved(), job.app, job.send).drift

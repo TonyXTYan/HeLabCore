@@ -22,7 +22,8 @@ Steps in the record: `started` → `copied` → `verified` → `placed` (or `dis
 
 1. The record is saved before anything else. The source is listed (`list_run`): links, junctions and anything but files and
    folders refuse it; a file changed within the settle time refuses it.
-2. `.<name>.helab-moving` is made with an exclusive `mkdir` beside the target, then the mark `.helab-move-<id>` in it. The mark
+2. `.<name>.helab-moving` appears beside the target with its mark `.helab-move-<id>` already in it: both are made in a folder named as the
+   mark, which only this task uses, then renamed (`_make_staging`; `_drop_making` clears what a stop left). The mark
    is a journal: one JSON line per finished file (name, size, source date, SHA-256, date kept there). A line cut short is
    ignored, so that file is copied again.
 3. Each file: exclusive create, hashed as read, `fstat` before and after (and never read past its listed size: a growing file would
@@ -30,7 +31,8 @@ Steps in the record: `started` → `copied` → `verified` → `placed` (or `dis
 4. All files are read back with `DiskFile` and hashed. A mismatch takes the file's line back, so Resume copies it again. The names
    there are compared with the source's (a drive that ignores capitals would keep one of two).
 5. The source is listed again and must be the same (`Listing.contents`). The index is saved, then `verified`.
-6. Folder dates, then one rename to the target, which must not exist. `placed`, then the mark is removed. A crash between the rename and the
+6. Folder dates, then one rename to the target that refuses a taken name in the same step (`diskio.rename_new`; a plain rename on macOS and
+   Linux replaces an empty folder made there since). `placed`, then the mark is removed. A crash between the rename and the
    record is recognised by the mark inside the target (`owned(target)`).
 
 **Every stop is a kill.** Cancel, quitting, a timeout (300 s without progress) and Work Offline all kill the helper. Nothing relies on
@@ -39,6 +41,10 @@ task's own mark (`owned`: a real folder, never a link), at Resume (`_tidy`, a fi
 
 **Dates.** A raw file's mtime is its shot's time and part of the cache's fingerprints. A drive that changes one by up to 2 s is
 accepted and recorded (`dates_exact` false: cached data won't match the copy); more is refused.
+
+**Check again** (`recheck`): files whose contents differ are the record's `error`. Changed dates and added files are its `drift`, said apart,
+since the copied bytes are whole but the folder would load with other shot times or shots. A copy with drift in its dates isn't
+the run any more: nothing that relies on a copy may go by the contents alone.
 
 **Errors** are `TransferError` in plain words, saved in the record (`error`) and sent as `transfer_state`, then `error`.
 

@@ -370,3 +370,17 @@ def test_a_folder_copy_has_a_lane_of_its_own_and_gives_way(qtbot: QtBot, monkeyp
     service.set_offline(True)
     assert not service.submit("copy3", 0, "/run4", "archive_copy")
     service.shutdown()
+
+
+def test_a_dialogs_looks_are_bounded_until_their_helpers_exit(qtbot: QtBot, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A drive that doesn't answer: each edit of the dialog cancels a look and asks for another."""
+    service = lanes_service(monkeypatch, set())
+    for edit in range(6):
+        service.submit(f"look{edit}", 0, "/run", "archive_check", {"target": f"/there/{edit}"})
+        if edit < 5:
+            service.cancel(f"look{edit}")
+    assert len([r for r in (*service.active, *service.retired) if r.operation == "archive_check"]) == service.AT_ONCE_CAP
+    assert [r.owner for r in service.pending] == ["look5"]
+    exit_helper(service, service.retired[0])
+    assert [r.owner for r in service.active] == ["look5"] and not service.pending
+    service.shutdown()

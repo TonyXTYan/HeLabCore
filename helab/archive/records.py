@@ -46,6 +46,8 @@ class Record:
     # Whether every file was read back past the OS's file cache (``diskio``), and every date kept exactly.
     from_disk: bool = False
     dates_exact: bool = True
+    # What a later check found different besides the files' contents, which it read whole: dates changed and files added.
+    drift: str = ""
     skipped: int = 0  # System files (``manifest.SYSTEM_FILES``) left out.
     error: str = ""  # Why it last stopped.
     version: int = VERSION
