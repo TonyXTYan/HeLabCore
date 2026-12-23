@@ -4,6 +4,7 @@ from __future__ import annotations
 import itertools
 import os
 from pathlib import Path
+import sys
 import time
 from typing import Any
 
@@ -11,7 +12,8 @@ import numpy as np
 import pytest
 from pytestqt.qtbot import QtBot
 from PyQt6.QtCore import QCoreApplication, QSettings
-from PyQt6.QtWidgets import QDialog, QMessageBox, QWidget
+from PyQt6.QtGui import QFont
+from PyQt6.QtWidgets import QApplication, QDialog, QMessageBox, QWidget
 
 from helab.io_ops.admin import cache_admin
 from helab.utils.cache_store import CacheStore, DatasetRecord, _record_bytes, trim_estimate
@@ -1060,6 +1062,25 @@ def test_a_trim_records_its_budget_only_if_it_runs(tmp_path: Path, monkeypatch: 
     with CacheStore(root) as store:
         assert store.record_budget(GB, set_at - 30) == 5000 and store.usage() > 5000 > 0
         assert not store.read_dataset_row("/a").value
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="its own fonts are this wide: the next test")
+def test_a_wide_font_doesnt_widen_the_tab_past_the_window(qtbot: QtBot, tmp_path: Path) -> None:
+    """As Windows' fonts in CI, about twice as wide as here: a row too long for them passed on the other systems."""
+    font = QApplication.font()
+    wide = QFont(font)
+    wide.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 6.0)
+    QApplication.setFont(wide)
+    try:
+        tab = CacheTab(None, QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat))
+        qtbot.addWidget(tab)
+        tab.resize(800, 300)
+        tab.show()
+        qtbot.waitExposed(tab)
+        content, viewport = tab.scroll_area.widget(), tab.scroll_area.viewport()
+        assert content is not None and viewport is not None and content.width() <= viewport.width()
+    finally:
+        QApplication.setFont(font)
 
 
 def test_a_short_window_scrolls_the_tab_instead_of_squeezing_its_rows(qtbot: QtBot, tmp_path: Path) -> None:

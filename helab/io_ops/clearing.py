@@ -35,7 +35,8 @@ if TYPE_CHECKING:
 
 # The Clears of the store's cached data: ``clear`` (kinds), one kind's, a data root's, and one folder's.
 DATA_CLEARS = ("clear", "clear_raw", "clear_txy", "clear_root", "clear_folder")
-CLEARS = (*DATA_CLEARS, "clear_converted_txy", "clear_legacy", "trim", "adopt")
+# (``look`` removes nothing: it only lists the runs whose files aren't found, "Find moved runs…".)
+CLEARS = (*DATA_CLEARS, "look", "clear_converted_txy", "clear_legacy", "trim", "adopt")
 # The runs one question lists; any more are kept, and counted.
 MAX_RUNS = 1000
 TRIES = 5  # How often what an exact plan or an older cache names is looked at again, when that took too long.
@@ -118,6 +119,11 @@ def _clear_data(store: CacheStore, looker: Looker, action: str, paths: list[str]
             if held is not None and held.split(looker.there[key])[1] is not None:
                 runs.append(run_of(store, looker, held))
         listed = {run["key"] for run in runs}
+        if action == "look":
+            runs.sort(key=lambda run: str(run["path"]))
+            send({"kind": "clear_question", "runs": runs, "more": {}, "folders": 0, "bytes": 0, "whole": False,
+                  "look": True})
+            return None
         if _asks(runs, params, send, folders=len(folders) - len(listed),
                  size=sum(size for key, size in folders.items() if key not in listed)):
             return None
@@ -126,7 +132,8 @@ def _clear_data(store: CacheStore, looker: Looker, action: str, paths: list[str]
     batches = Batches(store, looker, send, chosen_at=chosen_at, ticked=ticked)
     for key in folders:
         if key in keep:
-            batches.kept.append(keep[key])
+            if keep[key] != "moved":  # (Pointed at this folder while the list was open.)
+                batches.kept.append(keep[key])
             continue
         Pause.checkpoint(send)
         if (held := store.held(key, kinds)) is not None:

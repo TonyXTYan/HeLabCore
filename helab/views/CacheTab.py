@@ -456,6 +456,16 @@ class CacheTab(QWidget):
         self.clear_all_button.clicked.connect(lambda: self.clear(list(KINDS)))
         footer.addWidget(self.clear_all_button)
         layout.addLayout(footer)
+        # Runs moved off their folder: a row of its own, and short (its tooltip explains), as Windows' fonts are wide.
+        moved = self._row()
+        moved.addWidget(QLabel("Moved runs"), 1)
+        self.find_button = QPushButton("Find moved runs…")
+        self.find_button.setToolTip("List the runs whose files HeLab can't find where it read them, to point their cached "
+                                    "data to the folder you moved them to. It looks in every folder it holds data of, and "
+                                    "removes nothing.")
+        self.find_button.clicked.connect(self.find_moved)
+        moved.addWidget(self.find_button)
+        layout.addLayout(moved)
 
         # The user's choices (S10): not part of Clear all, never removed to make room.
         prefs = self._row()
@@ -665,6 +675,7 @@ class CacheTab(QWidget):
         identify(self.raw_button, "cache_clear_raw", "Clear raw pulses…")
         identify(self.txy_button, "cache_clear_txy", "Clear TXY data…")
         identify(self.policy_combo, "cache_policy", "Cache policy")
+        identify(self.find_button, "cache_find_moved", "Find moved runs…")
         identify(self.legacy_choice_button, "cache_legacy_choice", "Keep using or ignore the older cache")
         identify(self.legacy_clear_button, "cache_clear_legacy", "Clear the older cache…")
         identify(self.kept_button, "cache_show_kept", "Show what is kept without records in the file manager")
@@ -958,6 +969,12 @@ class CacheTab(QWidget):
         if self.confirm("Clear TXY data?", text, "Clear"):
             self._run("Clear TXY data", "clear_txy")
 
+    def find_moved(self) -> None:
+        """The runs whose files aren't where HeLab read them, in the list a Clear shows (``ClearQuestions``), to point at
+        their new folders."""
+        if not self.busy and not self._refused():
+            self._run("Find moved runs", "look")
+
     def toggle_legacy(self) -> None:
         """Keep using the older store-v3, or ignore it (store-v4)."""
         legacy = (self.inventory or {}).get("legacy") or {}
@@ -1127,7 +1144,7 @@ class CacheTab(QWidget):
     def _update(self) -> None:
         inventory = self.inventory
         writable = inventory is not None and not inventory.get("read_only") and not self.busy
-        for button in (*self.kind_buttons.values(), self.clear_all_button):
+        for button in (*self.kind_buttons.values(), self.clear_all_button, self.find_button):
             button.setEnabled(writable)
         self.prefs_button.setEnabled(False)
         self.converted_button.setEnabled(False)

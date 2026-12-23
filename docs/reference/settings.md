@@ -116,7 +116,8 @@ duplicates and deletes them) have their own rows, and Clear all keeps them. An o
 cache, if one is in the cache folder, has a row of its own, where you can ignore it or clear it.
 Clears of cached data, raw pulses, TXY data and converted TXY, and a lower budget, look for the files
 first and [list the runs they can't find](../explanation/cache.md#runs-whose-files-helab-cant-find), so they don't
-run while **File › Work Offline** is on.
+run while **File › Work Offline** is on. **Find moved runs…** shows that list with nothing to clear, to
+[point a moved run's cache at its new folder](../explanation/cache.md#when-you-move-a-run-folder).
 
 ### Remove old entries
 

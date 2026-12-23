@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import time
 from typing import Any, Callable, Iterator
 
 from PyQt6.QtCore import Qt
@@ -258,10 +259,14 @@ def test_make_room_names_the_runs_and_never_deletes_them_on_return(
         service.shutdown()
 
 
-@pytest.mark.parametrize("changed", [False, True])
+@pytest.mark.parametrize(("changed", "one_time"), [(False, False), (True, False), (True, True)])
 def test_dont_cache_removes_only_while_it_is_still_the_choice(
-        qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, changed: bool) -> None:
+        qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, changed: bool, one_time: bool) -> None:
+    """``one_time``: both choices within one tick of the clock (about 16 ms on Windows before Python 3.13)."""
     service, cache = frozen_cache(monkeypatch)
+    if one_time:
+        now = time.time()
+        monkeypatch.setattr(time, "time", lambda: now)
     try:
         path = str(tmp_path)
         assert cache.set_folder_prefs(path, no_cache=True, no_auto_load=False, remove_cached=True)
