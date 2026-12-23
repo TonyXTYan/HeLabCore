@@ -41,7 +41,7 @@ HANDLERS = ("list_folder", "folder_icons", "scan", "save_scan_history", "save_su
             "verify_known_roots",
             "verify_volumes", "trace_check", "create_root", "reassign_root", "remove_root", "save_marker_copy",
             "saved_list_folder", "newest_root_folder", "convert_folder", "raw_fill", "cache_purge",
-            "cache_clear")
+            "cache_clear", "cache_repoint")
 
 
 @pytest.fixture(autouse=True)
@@ -190,6 +190,8 @@ ROUTES: list[tuple[dict[str, Any], str, tuple[Any, ...], dict[str, Any]]] = [
      {"include_failures": False, "temps": ""}),
     ({"operation": "cache_clear", "cache": CACHE, "action": "clear_raw", "params": {"paths": [PATH]}, "temps": "/t"},
      "cache_clear", (CACHE, "clear_raw"), {"paths": [PATH], "temps": "/t"}),
+    ({"operation": "cache_repoint", "cache": CACHE, "old": "root://u/run", "new": PATH, "only": None, "original": True,
+      "temps": "/t"}, "cache_repoint", (CACHE, "root://u/run", PATH), {"only": None, "original": True, "temps": "/t"}),
     ({"operation": "invalidate", "path": PATH, "cache": CACHE}, "cache_clear", (CACHE, "clear_folder"),
      {"path": PATH, "temps": ""}),
     ({"operation": "roots_verify", "cache": CACHE, "volume_ids": [["/v", "dev", "id"]]}, "verify_known_roots",

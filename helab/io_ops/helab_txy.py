@@ -850,6 +850,30 @@ def converted_source(root: str, name: str) -> tuple[str, str, dict[tuple[str, in
     return "", "", {}
 
 
+def move_converted(before: str, after: str, key: str, source: str,
+                   raw_times: Mapping[tuple[int, int], int]) -> bool:
+    """Make one of HeLab's folders of converted TXY the folder of another source folder (``after``; its ``key`` and
+    ``source`` path), whose raw files are the same ones ((shot, time then) → time now): renamed with its records in the index, both or
+    neither. False: left as it was (``after`` is there already, or the index or folder can't be written)."""
+    import contextlib
+    import sqlite3
+    from helab.convert.provenance import IndexUnavailable, SCHEMA, index_schema, open_index
+    from helab.io_ops.convert import journal_for
+    root = os.path.dirname(before)
+    if os.path.lexists(after) or os.path.dirname(after) != root or index_schema(root) != SCHEMA:
+        return False
+    try:
+        index = open_index(root, write=True, journal=journal_for(os.path.dirname(root)))
+    except IndexUnavailable:
+        return False
+    with contextlib.closing(index):
+        try:
+            return index.move_folder(os.path.basename(before), os.path.basename(after), key, source, raw_times,
+                                     lambda: os.rename(before, after), lambda: os.rename(after, before))
+        except (OSError, sqlite3.Error, IndexUnavailable):
+            return False
+
+
 def old_shot(name: str) -> int:
     """The shot of a TXY name of the builds before tags (``d_txy_helab_<N>.txt``), or -1."""
     found = re.search(r"_([0-9]+)\.(?:txt|txy)$", name)

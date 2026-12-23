@@ -37,6 +37,7 @@ class Found:
     detail: str = ""
     raw: Prints = field(default_factory=dict)
     matlab: Prints = field(default_factory=dict)
+    names: dict[tuple[str, int], str] = field(default_factory=dict)  # ("raw" or "matlab", shot) → its file's name.
     # HeLab's TXY of each shot, beside the raw files and in HeLab's own folders (any profile).
     helab: dict[int, set[tuple[int, int]]] = field(default_factory=dict)
 
@@ -147,10 +148,12 @@ class Looker:
                 print_ = (info.st_size, info.st_mtime_ns)
                 if kind is file_kinds.RAW:
                     found.raw[shot] = print_
+                    found.names["raw", shot] = entry.name
                 elif kind is file_kinds.HELAB_TXY:
                     found.helab.setdefault(shot, set()).add(print_)
                 elif kind.loaded:
                     found.matlab[shot] = print_
+                    found.names["matlab", shot] = entry.name
         return found
 
     @staticmethod

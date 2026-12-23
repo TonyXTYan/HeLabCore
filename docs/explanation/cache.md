@@ -124,6 +124,38 @@ A cache left by an older HeLab can only be cleared as a whole, so its list has n
 folder records and of cached analysis don't look: they hold no data of a run. Looking reads the data
 folders, so Clears of cached data don't run while **File › Work Offline** is on.
 
+If you only moved a run, don't delete it: **Point to new folder…** in the list keeps its cache
+([below](#when-you-move-a-run-folder)).
+
+### When you move a run folder
+
+The cache knows a run by its folder. If you rename a run folder or move it to an archive drive, what
+HeLab cached of it stays under the old folder. You can point it at the new one:
+
+- in the list of runs whose files HeLab can't find: select the run and press **Point to new
+  folder…**. For several runs, select them and pick the folder that holds them now;
+- **Settings › Cache › Find moved runs…** shows that list without clearing anything;
+- right-click a folder › **Point its cached data to a new folder…**. Runs in its subfolders go along.
+
+HeLab first compares the files in the folder you pick with the ones it read. The cached data moves
+only if **every** file is there and is the same one: same size and time, with a few read in full to be
+sure (where the cache still holds what was in them). If a file's time differs (some copies lose it), HeLab reads the whole file and compares its
+contents. Extra files don't matter. If anything differs, nothing changes, and HeLab names the files.
+
+The run's cached raw pulses, TXY data, converted TXY and cached analysis move, with its folder flags,
+constants, cache policy and TXY choice. If both folders have one of these, the newer choice stays, and
+what the new folder already has cached stays, joined by the shots only the old one had. Cached analysis is found again if the files kept their
+times; if they didn't, HeLab shows it as outdated.
+
+Flags and constants of a folder of runs, such as a day, move with it when you point the whole folder at
+its new place and nothing of it is left in the old one. Otherwise they stay, since they apply to the
+runs still there. HeLab then says which folder constants no longer apply to the runs that moved: set
+them on the new folder if their analyses need them.
+
+The new folder must be in a [data root](../how-to/data-root.md). If the files are still in the old
+folder too, HeLab asks before it moves the cache. An older HeLab's cache (store-v3, kept in use) stays
+where it is. This reads both folders, so it doesn't run while **File › Work Offline** is on.
+
 ### Where to clear
 
 - **Settings › Cache** clears by kind (**Cached data**, **Folder summaries**, **Scan failures**,
