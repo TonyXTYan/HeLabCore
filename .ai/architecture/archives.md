@@ -80,6 +80,7 @@ the files itself, moves each run in one transaction or not at all, and never tou
 - The cache's job isn't in the transfer lane: `Job.owner` names it, and `repointed` then `cacheAdminDone` end it.
 - With the original still there, settings of folders that hold no cached data themselves (a day of runs) stay on the original's; `constants_above` names
   them in the note, since a run's analysis would otherwise change its constants unsaid.
+- Settings set differently in both folders stay in both (`repointed.settings_left`), and the note says so (`RepointDialogs.left_text`).
 - `transfer_checked.root` (a `.helab-root` in the destination or above it) lets the dialog say beforehand that nothing is cached there.
 - Not for a zip: `run.zip` is a folder with a cache of its own, and nothing re-keys to it yet.
 

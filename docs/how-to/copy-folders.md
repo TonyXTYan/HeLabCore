@@ -56,6 +56,8 @@ Good to know:
 - The destination has to be in a [data root](data-root.md), or HeLab caches nothing there. The dialog says so before you start.
 - Constants set on a folder **above** the run stay on that folder. If the run's analyses used them, Window › Copies says which folder they
   are on, so that you can set them on the new one.
+- If the new folder already has flags, constants or choices of its own that differ from the original's, each folder keeps its own, and
+  Window › Copies says which.
 - A file's date is compared too. On a drive that rounds dates (FAT, exFAT), HeLab reads whole files to compare them, which takes longer.
 - If you load the original again, HeLab reads its files again.
 

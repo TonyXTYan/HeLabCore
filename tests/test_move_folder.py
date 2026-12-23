@@ -96,6 +96,25 @@ def test_the_cached_data_follows_the_checked_copy_and_the_original_stays(
     assert moving.copies.refusal(record.id, "cache") == "It has moved already"
 
 
+def test_settings_the_copys_folder_has_already_stay_and_are_said(moving: Moving, qtbot: QtBot) -> None:
+    """Set on both folders and different: each keeps its own, and the user is told."""
+    with opened(moving.archive.options, moving.archive.drive) as store:
+        store.set_constants(str(moving.run), {"trap_axial": 40.0}, 5.0)
+    assert moving.copies.start(str(moving.run), str(moving.target)) == ""
+    moving.wait(qtbot)
+    with opened(moving.archive.options, moving.target) as store:
+        store.set_constants(str(moving.target), {"trap_axial": 45.0}, 6.0)
+    assert moving.copies.follow(moving.record().id) == ""
+    moving.wait(qtbot)
+    record = moving.record()
+    assert record.cache_at and "now belongs to the copy" in record.cache_note
+    assert "run_7 keeps its own folder constants: the old folder's differ, and stay with the old folder." in record.cache_note
+    with opened(moving.archive.options, moving.target) as store:
+        found = {path: (read.value or {})["values"] for path, read in store.read_constants(
+            [str(moving.run), str(moving.target)]).items()}
+    assert found == {str(moving.run): {"trap_axial": 40.0}, str(moving.target): {"trap_axial": 45.0}}
+
+
 def test_nothing_of_the_cache_moves_before_the_copy_is_whole(moving: Moving, qtbot: QtBot,
                                                              told: list[tuple[str, str]]) -> None:  # noqa: F811
     moving.target.mkdir()  # (Its name is taken.)

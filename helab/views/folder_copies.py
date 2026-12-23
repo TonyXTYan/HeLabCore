@@ -37,7 +37,7 @@ from helab.utils.folder_cache import OFFLINE_TOOLTIP, FolderCache
 from helab.utils.number_format import byte_size
 from helab.utils.settings_defaults import COPIES_NEEDED_SETTING, DELETABLE_SUFFIX_SETTING, read_setting, setting
 from helab.utils.settings_store import app_settings
-from helab.views.RepointDialogs import constants_text, refusal_text
+from helab.views.RepointDialogs import constants_text, left_text, refusal_text
 
 if TYPE_CHECKING:
     from helab.utils.io_service import IORequest
@@ -65,9 +65,9 @@ def name_of(path: str) -> str:
 STAYED = "Its cached data stayed with the original"
 
 
-def cache_text(runs: Sequence[Mapping[str, Any]]) -> str:
+def cache_text(runs: Sequence[Mapping[str, Any]], left: Sequence[Sequence[str]] = ()) -> str:
     """What became of the cached data of a copy's original: ``runs`` as ``repointed`` has them, without those HeLab
-    cached nothing of."""
+    cached nothing of; ``left`` its ``settings_left``, which both folders keep as they had them."""
     refused = [run for run in runs if run["outcome"] != "moved"]
     if not runs:
         return "HeLab had no cached data of it."
@@ -76,7 +76,8 @@ def cache_text(runs: Sequence[Mapping[str, Any]]) -> str:
             f"{STAYED}. {first}." if len(refused) == len(runs) == 1 else
             f"The cached data of {len(runs) - len(refused):,} of {len(runs):,} runs now belongs to the copy; the rest "
             f"stayed with the original, such as {first}.")
-    return " ".join(filter(None, (text, constants_text([run for run in runs if run["outcome"] == "moved"]))))
+    return " ".join(filter(None, (text, constants_text([run for run in runs if run["outcome"] == "moved"]),
+                                  left_text(left))))
 
 
 def copies_needed() -> int:
@@ -411,7 +412,7 @@ class FolderCopies(QObject):
         if not task or not isinstance(event, Mapping):
             return
         runs = [run for run in event["runs"] if run["reason"] != "nothing"]
-        self._note(task, cache_text(runs), time.time() if runs and all(run["outcome"] == "moved" for run in runs) else 0.0)
+        self._note(task, cache_text(runs, event["settings_left"]), time.time() if runs and all(run["outcome"] == "moved" for run in runs) else 0.0)
 
     def _note(self, task: str, note: str, at: float = 0.0) -> None:
         record = self.records[task]
