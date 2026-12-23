@@ -37,5 +37,5 @@ HeLab never opens anything outside the zip, whatever the names in it say. A file
 isn't shown. If it is a shot's file, HeLab refuses the zip and names it. It does the same for a shot that the zip holds only as a link to a file
 elsewhere.
 
-If somebody took files out of a zip that HeLab packed, it opens with what is left, without a word: **Check again** in Window › Copies compares
+If somebody took files out of a zip that HeLab packed, it opens with what is left and nothing says so. **Check again** in Window › Copies compares
 the zip with its index.
