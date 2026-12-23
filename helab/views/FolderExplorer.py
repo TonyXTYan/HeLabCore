@@ -42,6 +42,7 @@ from helab.views.explorer_convert import ExplorerConverter
 from helab.views.explorer_live import ARM_AUTO_CONVERT, LiveController, LiveSession, live_brief
 from helab.views.RepointDialogs import ACTION as REPOINT_ACTION, TOOLTIP as REPOINT_TOOLTIP, Repointing
 from helab.views import tooltips
+from helab.views.folder_copies import folder_copies
 from helab.views.explorer_text import large_text, large_tooltip, middle, plural, refused_tooltip
 
 # Where a load's data came from, as the cache summary and Folder details name it.
@@ -201,6 +202,7 @@ class FolderExplorer(QWidget):
     reviewRootRequested = pyqtSignal(str)  # A pending location: Same folder or a copy?
     # Live turned on or off, or stopped by an error (the toolbar's Live action follows).
     liveChanged = pyqtSignal()
+    copyRequested = pyqtSignal(str)  # Right-click › Copy to…: the folder.
     folderInfoRequested = pyqtSignal(str)  # Right-click › Folder info… (Q64.1): the folder.
     DWELL_MS = 3000
     # Finish and Cancel modes: while loads are busy (running, queued or stopping, or one started
@@ -2449,6 +2451,13 @@ class FolderExplorer(QWidget):
             convert.setToolTip(f"Not now: {why}" if why else
                                "Convert this folder's raw files (d<N>.txt) to HeLab's TXY with a profile you pick, to "
                                "HeLab's cache, its temp folder or beside them; this folder only, not its subfolders")
+        copy = menu.addAction("Copy to…", lambda: self.copyRequested.emit(path))
+        if copy:
+            why = folder_copies(self.model.cache).in_use(path)
+            copy.setEnabled(not why)
+            copy.setToolTip(f"Not now: {why}" if why else
+                            "Copy this folder and its subfolders to another drive or folder, every file read back and "
+                            "compared; the original is only read")
         if os.path.basename(str(folder_cache.store_options().get("directory") or "")) == STORE_V4_DIRNAME:
             # Caching v2 stage 2 (store-v4): this folder's own TXY source and what its saves keep (Q45.1, Q45.2).
             for label, slot, tip in (

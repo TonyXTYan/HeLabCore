@@ -27,6 +27,7 @@ from helab.utils.settings_defaults import ACTIVITY_SIZE_SETTING, read_setting
 from helab.utils.settings_store import app_settings
 from helab.utils.time_format import clock
 from helab.views.ElidedLabel import ElidedLabel
+from helab.views.folder_copies import FolderCopies
 from helab.views.gaps import CELL_PADDING_STYLE, COLUMN_GAP, LABEL_GAP, ROW_SPACING
 
 if TYPE_CHECKING:
@@ -97,6 +98,10 @@ class ActivitySources:
         from helab.views.CacheMover import CacheMover
         mover = self.cache.cache_mover
         return mover if isinstance(mover, CacheMover) else None
+
+    def copies(self) -> Optional[FolderCopies]:
+        found = self.cache.folder_copies
+        return found if isinstance(found, FolderCopies) else None
 
     # Owners
 
@@ -173,6 +178,8 @@ class ActivitySources:
                     actions.add("cancel")
         elif group == "loads" and found and not request.completed:
             actions.add("cancel")
+        elif request.operation == "archive_copy":
+            actions.add("cancel")
         progress: Optional[Progress] = None
         elapsed = left = stalled = None
         file = ""
@@ -182,6 +189,9 @@ class ActivitySources:
                 elapsed, left = job.clock.elapsed(), job.clock.remaining()
                 stalled = job.clock.stalled_for() or None
         notes: list[str] = []
+        if request.operation == "archive_copy" and (copies := self.copies()) is not None:
+            progress, file, told = copies.about(request.owner)
+            notes.extend(told)
         if job is not None and len(found) > 1:
             notes.append("Shared by: " + ", ".join(dict.fromkeys(owner.tab for owner in found)))
         if job is not None and request.operation == "load":
@@ -635,6 +645,9 @@ class ActivityActions:
             return True
         if request.operation == "cache_move":
             return self._cancel_move()
+        if request.operation == "archive_copy":
+            copies = self.sources.copies()
+            return copies is not None and copies.cancel(copies.task_of(request.owner))
         asked = False
         for name in self.sources.subscribers(request):
             found = self.sources.owner(name)
@@ -716,6 +729,8 @@ class ActivityActions:
         if route.kind == "probe":
             return ""
         if route.kind == "io":
+            if route.operation == "archive_copy":
+                return "Window › Copies resumes it"
             explorer = self._tab_of(owners)
             if explorer is None:
                 return "Its owner tries again by itself, or its tab is closed"

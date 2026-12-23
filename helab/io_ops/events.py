@@ -1344,6 +1344,46 @@ class BesideRefusedEvent(TypedDict):
     message: str
 
 
+# Copying run folders (``io_ops.transfer``)
+
+TransferPhase = Literal["copy", "verify"]
+
+
+class TransferCheckedEvent(TypedDict):
+    """What copying ``source`` to ``target`` would be: its files, bytes and subfolders, the system files that stay
+    behind (``skipped``), the newest file and its age in seconds (negative: dated ahead of this computer's clock),
+    the free space there (None: not known), and why it can't be done (``problem``, "" when it can)."""
+    kind: Literal["transfer_checked"]
+    source: str
+    target: str
+    problem: str
+    free: int | None
+    files: int
+    bytes: int
+    folders: int
+    skipped: int
+    newest: str
+    newest_age: float | None
+
+
+class TransferProgressEvent(TypedDict):
+    """How far a copy is: files and bytes copied, then read back from the destination (``verify``)."""
+    kind: Literal["transfer_progress"]
+    id: str
+    phase: TransferPhase
+    files: int
+    total_files: int
+    bytes: int
+    total_bytes: int
+    name: str
+
+
+class TransferStateEvent(TypedDict):
+    """A copy's record (``helab.archive.records.Record``) as just written to the app folder."""
+    kind: Literal["transfer_state"]
+    record: dict[str, Any]
+
+
 HelperEvent = Union[
     DoneEvent, ErrorEvent, PausedEvent, ResumedEvent, HeartbeatEvent, DrivesEvent, ResolvedEvent,
     CacheWarningEvent, CacheSkippedEvent,
@@ -1365,7 +1405,7 @@ HelperEvent = Union[
     ResultFoundEvent, ResultMissingEvent, ResultSavedEvent, ResultNotSavedEvent, ResultPendingEvent,
     ConvertPrefsEvent, ConvertPlanEvent, ShotConvertedEvent, ShotWaitingEvent, ShotUnconvertibleEvent, ShotKeptEvent,
     ConvertProgressEvent, ConvertSummaryEvent, PartialRemovedEvent, RawOverwrittenEvent, RawFillDoneEvent,
-    BesideRefusedEvent,
+    BesideRefusedEvent, TransferCheckedEvent, TransferProgressEvent, TransferStateEvent,
 ]
 
 # Every kind a helper sends.
@@ -1387,5 +1427,5 @@ KINDS = frozenset({
     "result_pending",
     "convert_prefs", "convert_plan", "shot_converted", "shot_waiting", "shot_unconvertible", "shot_kept",
     "convert_progress", "convert_summary", "partial_removed", "beside_refused",
-    "raw_overwritten", "raw_fill_done",
+    "raw_overwritten", "raw_fill_done", "transfer_checked", "transfer_progress", "transfer_state",
 })

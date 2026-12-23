@@ -25,7 +25,7 @@ from helab.utils.time_format import clock
 if TYPE_CHECKING:
     from helab.analysis.runner_core import RunInfo
 
-Group = Literal["loads", "saves", "live", "convert", "upkeep", "analysis", "scripts", "other"]
+Group = Literal["loads", "saves", "live", "convert", "upkeep", "analysis", "scripts", "copies", "other"]
 State = Literal["running", "queued", "paused", "stopping", "settling", "stalled", "waiting", "failed"]
 Action = Literal["cancel", "retry", "show", "stop_live", "log", "answer"]
 Outcome = Literal["ok", "failed", "cancelled"]
@@ -33,6 +33,7 @@ Outcome = Literal["ok", "failed", "cancelled"]
 # The Now list's groups, in order, with their headings (Q62.2).
 GROUPS: tuple[tuple[Group, str], ...] = (
     ("loads", "Loads and scans"), ("saves", "Saves"), ("live", "Live"), ("convert", "Conversions"),
+    ("copies", "Copies"),
     ("upkeep", "Cache upkeep"), ("analysis", "Analysis"), ("scripts", "Scripts"), ("other", "Other"))
 GROUP_TITLES: dict[str, str] = dict(GROUPS)
 
@@ -52,6 +53,7 @@ SAVE_OPERATIONS = frozenset({"result_save", "scan_history", "subtree_save", "mar
                              "root_reassign", "root_remove"})
 UPKEEP_OPERATIONS = frozenset({"raw_fill", "cache_admin", "cache_purge", "cache_clear", "cache_repoint", "cache_move", "invalidate", "volumes_verify",
                                "roots_verify", "trace_check"})
+COPY_OPERATIONS = frozenset({"archive_check", "archive_copy"})
 ANALYSIS_OPERATIONS = frozenset({"result_find"})
 # ``cache_admin`` actions that write what the user keeps (flags, constants, presets, choices, last uses):
 # a save, not upkeep.
@@ -62,7 +64,7 @@ ADMIN_SAVES = frozenset({"folder_prefs", "convert_prefs", "folder_constants", "p
 # conversion's passes too: Live's auto-convert runs one with each check, and the Live session or the GUI
 # conversion is the entry (AW-2). Failures and cancellations of anything are always kept.
 NOT_KEPT_WHEN_OK = frozenset({"list", "resolve", "saved_list", "details", "cached", "icons", "subtree_save",
-                              "volumes_verify", "roots_verify", "drives", "trace_check", "convert"})
+                              "volumes_verify", "roots_verify", "drives", "trace_check", "convert", "archive_check"})
 
 
 @dataclass(frozen=True)
@@ -320,7 +322,8 @@ def group_of(operation: str, payload: Mapping[str, Any], *, finishing: bool = Fa
     if operation == "cache_admin":
         return "saves" if admin in ADMIN_SAVES else "upkeep"
     for group, operations in (("loads", LOAD_OPERATIONS), ("saves", SAVE_OPERATIONS),
-                              ("upkeep", UPKEEP_OPERATIONS), ("analysis", ANALYSIS_OPERATIONS)):
+                              ("upkeep", UPKEEP_OPERATIONS), ("analysis", ANALYSIS_OPERATIONS),
+                              ("copies", COPY_OPERATIONS)):
         if operation in operations:
             return group  # type: ignore[return-value]
     return "other"
@@ -380,7 +383,8 @@ class About:
     writing: bool = True  # A finished load: whether it is writing the disk cache now.
 
 
-LANES = {"foreground": "current tab", "background": "background", "local": "local disk cache"}
+LANES = {"foreground": "current tab", "background": "background", "local": "local disk cache",
+         "transfer": "copies (one at a time, paused while other folder work runs)"}
 
 
 def request_state(where: str, request: RequestLike, now: float, *, why_paused: str = "", why_held: str = "",

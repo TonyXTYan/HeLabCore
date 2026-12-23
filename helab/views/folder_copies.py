@@ -1,0 +1,298 @@
+"""Copying run folders in the app: which copies there are, starting, stopping and resuming them
+(``roadmaps/archives.md`` §3; the copying itself is ``helab.io_ops.transfer``, in a helper process).
+
+One ``FolderCopies`` for the app, kept with the cache (``folder_copies``). It holds every copy's record
+(``helab.archive.records``) and the running one's progress, in memory; the window and dialog
+(``helab.views.CopiesWindow``) only show it. **Cancel** kills the helper, which is always safe: the unfinished copy
+stays beside its destination under a name of HeLab's own until the user resumes or discards it.
+
+**The Live block** (Tony, 2026-12-21: refused, not warned). ``in_use`` says why a folder can't be copied now: Live
+or a conversion works on it, on a folder inside it or on one that holds it, in any tab. ``copying`` is the other
+way round: Live and conversions don't start in a folder being copied. HeLab can't see another computer writing
+there, so the helper also lists the folder again at the end, and the dialog warns about a recent change.
+"""
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+import logging
+import os
+from typing import TYPE_CHECKING, Any, Callable, Sequence
+from uuid import uuid4
+
+from PyQt6.QtCore import QObject, pyqtSignal
+
+from helab.archive import records
+from helab.archive.records import Record
+from helab.utils import events
+from helab.utils.activity import Progress
+from helab.utils.constants import app_folder
+from helab.utils.folder_cache import OFFLINE_TOOLTIP, FolderCache
+from helab.utils.number_format import byte_size
+
+if TYPE_CHECKING:
+    from helab.utils.io_service import IORequest
+    from helab.views.FolderExplorer import FolderExplorer
+
+Tabs = Callable[[], Sequence[tuple[str, "FolderExplorer"]]]
+# What each action is called while it is queued or runs.
+DOING = {"run": "Copying", "discard": "Discarding the unfinished copy", "recheck": "Checking again"}
+# A file may be fsynced, or its last block read, for longer than a listing goes without progress.
+TIMEOUT = 300.0
+LAST_CHECK = " Before: "  # Between why a check couldn't run and what the one before it found.
+
+
+def name_of(path: str) -> str:
+    return os.path.basename(path.rstrip("/\\")) or path
+
+
+def related(one: str, other: str) -> bool:
+    """Whether two folders are the same or one holds the other, by their paths' text (no disk is asked)."""
+    first, second = (os.path.normcase(os.path.abspath(path)).rstrip(os.sep) + os.sep for path in (one, other))
+    return first.startswith(second) or second.startswith(first)
+
+
+@dataclass
+class Job:
+    """An action queued or running on a copy, and its helper's last progress."""
+    action: str
+    request: IORequest | None = None
+    progress: dict[str, Any] | None = None
+    started: bool = False
+
+
+class FolderCopies(QObject):
+    changed = pyqtSignal()  # A record or a job changed (progress several times a second).
+    placed = pyqtSignal(str)  # A copy took its name: its path.
+    checked = pyqtSignal(str, dict)  # ``check``'s answer: its token and what was found.
+
+    def __init__(self, cache: FolderCache, app_dir: str | None = None) -> None:
+        super().__init__(cache)
+        self.cache = cache
+        self.service = cache.service
+        self.app_dir = app_dir or app_folder()
+        self.tabs: Tabs = lambda: ()  # Set by the main window.
+        self.records: dict[str, Record] = {record.id: record for record in records.load_all(self.app_dir)}
+        self.jobs: dict[str, Job] = {}
+        self._generations: dict[str, int] = {}
+        self.owner = f"copies-{uuid4().hex}"
+        self.service.resultReady.connect(self._event)
+
+    def detach(self) -> None:
+        self.service.resultReady.disconnect(self._event)
+
+    def ordered(self) -> list[Record]:
+        """Newest first."""
+        return sorted(self.records.values(), key=lambda record: record.created_at, reverse=True)
+
+    def unfinished(self) -> list[Record]:
+        return [record for record in self.ordered() if record.unfinished and record.id not in self.jobs]
+
+    # What may run
+
+    def in_use(self, path: str) -> str:
+        """Why ``path`` can't be copied now ("" when it can), from memory."""
+        if self.service.offline:
+            return OFFLINE_TOOLTIP
+        for tab, explorer in self.tabs():
+            live = explorer.live_control.live
+            if live is not None and related(live.path, path):
+                return f"Live is on for {name_of(live.path)} in tab “{tab}”: turn it off first"
+        for request in (*self.service.active, *self.service.pending, *self.service.retired):
+            if request.operation == "convert" and related(request.path, path):
+                return f"{name_of(request.path)} is being converted: wait until it ends"
+        for _, explorer in self.tabs():
+            for folder, conversion in explorer.converter.conversions.items():
+                if not conversion.finished and not conversion.error and related(folder, path):
+                    return f"{name_of(folder)} is being converted: wait until it ends"
+        return ""
+
+    def copying(self, path: str) -> str:
+        """Why Live and conversions can't start in ``path`` now: a copy of it is queued or runs ("" if none)."""
+        for task, job in self.jobs.items():
+            record = self.records[task]
+            if job.action == "run" and related(record.source, path):
+                return f"{name_of(record.source)} is being copied: wait, or cancel it in Window › Copies"
+        return ""
+
+    # What the user asks for
+
+    def check(self, source: str, target: str) -> str:
+        """Ask what a copy of ``source`` to ``target`` would be; ``checked`` answers with the returned token."""
+        token = uuid4().hex
+        if not self.service.submit(f"{self.owner}:check:{token}", 0, source, "archive_check", {"target": target},
+                                   priority=True):
+            token = ""
+        return token
+
+    def cancel_check(self, token: str) -> None:
+        if token:
+            self.service.cancel(f"{self.owner}:check:{token}")
+
+    def start(self, source: str, target: str) -> str:
+        """Copy ``source`` to the new folder ``target``; why it wasn't started ("" when it was)."""
+        if why := self.in_use(source):
+            return why
+        if any(record.unfinished and os.path.normcase(record.target) == os.path.normcase(target)
+               for record in self.records.values()):
+            return "An unfinished copy already has that destination (Window › Copies: resume or discard it)"
+        record = records.new("copy", source, target)
+        self.records[record.id] = record
+        if why := self._submit(record, "run"):
+            del self.records[record.id]
+        return why
+
+    def refusal(self, task: str, action: str) -> str:
+        """Why ``action`` (run: Resume, discard, recheck, forget) can't be done to a copy now ("" when it can)."""
+        record = self.records.get(task)
+        if record is None:
+            return "Not listed any more"
+        if task in self.jobs:
+            return "It is running: cancel it first"
+        if action in ("run", "discard"):
+            if not record.unfinished:
+                return "Nothing is unfinished"
+            return self.in_use(record.source) if action == "run" else OFFLINE_TOOLTIP if self.service.offline else ""
+        if action == "recheck":
+            return ("Only a finished copy" if record.step != "placed" else
+                    OFFLINE_TOOLTIP if self.service.offline else "")
+        return "Resume or discard the unfinished copy first" if record.unfinished else ""
+
+    def resume(self, task: str) -> str:
+        return self.refusal(task, "run") or self._submit(self.records[task], "run")
+
+    def discard(self, task: str) -> str:
+        return self.refusal(task, "discard") or self._submit(self.records[task], "discard")
+
+    def recheck(self, task: str) -> str:
+        return self.refusal(task, "recheck") or self._submit(self.records[task], "recheck")
+
+    def forget(self, task: str) -> str:
+        """Take a finished or discarded copy off the list; the folders aren't touched."""
+        if why := self.refusal(task, "forget"):
+            return why
+        records.forget(self.app_dir, task)
+        del self.records[task]
+        self.changed.emit()
+        return ""
+
+    def cancel(self, task: str) -> bool:
+        """Stop a copy: its helper is killed, and what it had finished stays, to be resumed."""
+        if task not in self.jobs:
+            return False
+        self.service.cancel(self._owner(task))
+        return True
+
+    def task_of(self, owner: str) -> str:
+        """The copy an I/O owner works for ("" for none)."""
+        prefix = f"{self.owner}:task:"
+        return owner[len(prefix):] if owner.startswith(prefix) else ""
+
+    def about(self, owner: str) -> tuple[Progress | None, str, list[str]]:
+        """A running copy's progress, file and details for the Activity window."""
+        task = self.task_of(owner)
+        job, record = self.jobs.get(task), self.records.get(task)
+        if job is None or record is None:
+            return None, "", []
+        notes = [f"To: {record.target}"]
+        if job.progress is None:
+            return None, "", notes
+        progress = job.progress
+        if progress["phase"] == "verify":
+            notes.append("Reading the copy back from its disk")
+        return (Progress(int(progress["files"]), int(progress["total_files"]), int(progress["bytes"]),
+                         int(progress["total_bytes"])), str(progress["name"]), notes)
+
+    # The helper
+
+    def _owner(self, task: str) -> str:
+        return f"{self.owner}:task:{task}"
+
+    def _submit(self, record: Record, action: str) -> str:
+        # A stopped helper's key again, so this one waits for its confirmed exit (``IOService.blocker``); a new key
+        # only after one that ended by itself, whose request may still be listed.
+        owner = self._owner(record.id)
+        if any(request.owner == owner for request in self.service.active):
+            self._generations[record.id] = self._generations.get(record.id, 0) + 1
+        self.jobs[record.id] = Job(action)
+        if not self.service.submit(owner, self._generations.get(record.id, 0), record.source, "archive_copy",
+                                   {"action": action, "app_dir": self.app_dir, "record": asdict(record)},
+                                   timeout=TIMEOUT):
+            self.jobs.pop(record.id, None)
+            return "HeLab's work queue is full. Try again in a moment."
+        logging.info("%s: %s to %s", DOING[action], record.source, record.target)
+        self.changed.emit()
+        return ""
+
+    def _event(self, request: IORequest, event: dict[str, Any]) -> None:
+        if not request.owner.startswith(self.owner):
+            return
+        kind = event["kind"]
+        if request.operation == "archive_check":
+            token = request.owner.rpartition(":")[2]
+            if kind == "transfer_checked":
+                self.checked.emit(token, event)
+            elif kind == "error":
+                self.checked.emit(token, {"problem": str(event["message"])})
+            return
+        task = self.task_of(request.owner)
+        job = self.jobs.get(task)
+        if job is None or request.generation != self._generations.get(task, 0):
+            return
+        job.request = request
+        if kind == "transfer_progress":
+            job.progress = event
+        elif kind == "transfer_state":
+            before = self.records.get(task)
+            record = self.records[task] = records.parse_fields(event["record"])
+            if record.step == "placed" and (before is None or before.step != "placed"):
+                self.placed.emit(record.target)
+        elif kind in ("done", "error", "cancelled"):
+            del self.jobs[task]
+            self._ended(task, job, kind, str(event.get("message") or ""))
+        elif kind == "started":
+            job.started = True
+        elif kind not in ("queued", "paused", "resumed"):
+            return
+        self.changed.emit()
+
+    def _ended(self, task: str, job: Job, kind: str, message: str) -> None:
+        record = self.records[task]
+        if kind == "cancelled" and not job.started and job.action == "run" and record.updated_at == record.created_at:
+            del self.records[task]  # (A new copy cancelled while queued: nothing was written anywhere.)
+            return
+        if kind == "error" and message and message != record.error:
+            # (It died or timed out before it could write why, or a Discard or a check didn't start. What a check found before
+            # stays beside why this one couldn't.)
+            before = record.error.rpartition(LAST_CHECK)[2] if job.action == "recheck" else ""
+            error = f"{message}{LAST_CHECK}{before}" if before else message
+            try:
+                record = self.records[task] = records.save(self.app_dir, record, error=error)
+            except OSError:
+                logging.exception("Couldn't save a copy's record")
+        name = name_of(record.source)
+        if kind == "cancelled":
+            return
+        if record.error or kind == "error":
+            events.notify(events.COPY_STOPPED, f"{name}: {record.error or message}", title="HeLab: copy stopped",
+                          desktop=True, path=record.source)
+        elif job.action == "run":
+            events.notify(events.COPY_DONE, f"{name} is copied to {os.path.dirname(record.target)}: "
+                          f"{record.files:,} files ({byte_size(record.bytes, 'disk')}), each read back and checked.",
+                          title="HeLab: folder copied", desktop=True, path=record.target)
+
+
+def folder_copies(cache: FolderCache) -> FolderCopies:
+    """The app's copies, made when first asked for."""
+    found = cache.folder_copies
+    if not isinstance(found, FolderCopies):
+        found = cache.folder_copies = FolderCopies(cache)
+    return found
+
+
+def copying(cache: FolderCache, path: str) -> str:
+    """``FolderCopies.copying`` where the app has its copies; "" before."""
+    found = cache.folder_copies
+    return found.copying(path) if isinstance(found, FolderCopies) else ""
+
+
+__all__ = ["DOING", "FolderCopies", "Job", "copying", "folder_copies", "name_of", "related"]

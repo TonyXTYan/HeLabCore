@@ -132,6 +132,9 @@ FOREGROUND = "foreground"
 BACKGROUND = "background"
 # Reads of the local disk cache only; they never touch source folders.
 LOCAL = "local"
+# Copies of run folders, which may take hours: a lane of their own (one at a time), so they never hold a
+# background slot a scan or a Live save needs; they pause while anything else reads folders.
+TRANSFER = "transfer"
 REQUEUED = "moved to the background queue"
 # The status bar's counts while the Activity window's Pause background I/O is on (Q~3).
 USER_HOLD_NOTE = "paused by you"
@@ -173,8 +176,14 @@ class IOService(QObject):
                         "volumes_verify", "result_find", "result_save", "raw_fill", "cache_purge", "cache_clear",
                         "cache_repoint")
     LOCAL_CAP = 2
+    # Operations in the transfer lane (``TRANSFER``), one at a time.
+    TRANSFER_OPERATIONS = ("archive_copy",)
+    # A look at a folder and a destination for a dialog the user has open: starts at once, in no lane's way, but at most
+    # this many, stopping ones included (a drive that doesn't answer would gather one for each edit of the dialog).
+    AT_ONCE = ("archive_check",)
+    AT_ONCE_CAP = 2
     PAUSABLE = ("load", "list", "details", "scan", "icons", "roots_verify", "convert", "raw_fill", "cache_purge",
-                "cache_clear", "cache_repoint")
+                "cache_clear", "cache_repoint", "archive_copy")
     # Held while cached data doesn't match several folders (``mismatch_hold``): loads and scans.
     # Browsing, cached reads, cache writes, saves, Live checks and icons go on (``mismatch_spared``).
     MISMATCH_HELD = ("load", "details", "scan")
@@ -197,7 +206,8 @@ class IOService(QObject):
               "result_find": "Read cached analysis", "result_save": "Save analysis to disk cache",
               "convert": "Convert raw files to TXY", "raw_fill": "Cache raw pulses",
               "cache_purge": "Remove old cached data", "cache_clear": "Clear cached data",
-              "cache_repoint": "Point cached data to a new folder"}
+              "cache_repoint": "Point cached data to a new folder", "archive_check": "Check a copy's folders",
+              "archive_copy": "Copy folder"}
     NOUNS = {"load": "load", "cached": "cached data read", "saved_list": "saved listing read", "list": "folder listing", "details": "folder details scan",
              "scan": "folder status check", "resolve": "folder lookup", "invalidate": "cache clear",
              "scan_history": "scan-history save", "icons": "folder icon lookup",
@@ -209,7 +219,8 @@ class IOService(QObject):
              "result_find": "cached analysis read", "result_save": "analysis save",
              "convert": "TXY conversion", "raw_fill": "raw pulse caching",
              "cache_purge": "removal of old cached data", "cache_clear": "removal of cached data",
-             "cache_repoint": "move of cached data to a new folder"}
+             "cache_repoint": "move of cached data to a new folder", "archive_check": "check of a copy's folders",
+             "archive_copy": "folder copy"}
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -357,9 +368,22 @@ class IOService(QObject):
 
     def _background_room(self) -> bool:
         # Cache writers, paused and cancelled helpers still occupy slots until exit.
-        background = [r for r in (*self.active, *self.retired) if r.lane not in (FOREGROUND, LOCAL)]
+        others = (FOREGROUND, LOCAL, TRANSFER)
+        background = [r for r in (*self.active, *self.retired) if r.lane not in others]
         return (len(background) < self.max_operations
-                and sum(r.lane not in (FOREGROUND, LOCAL) for r in self.retired) < self.MAX_RETIRED)
+                and sum(r.lane not in others for r in self.retired) < self.MAX_RETIRED)
+
+    def _transfer_room(self) -> bool:
+        """One copy at a time, a stopping one included; none starts beside other work on folders."""
+        return not self._transfer_waits() and not any(
+            r.operation in self.TRANSFER_OPERATIONS for r in (*self.active, *self.retired))
+
+    def _at_once_room(self) -> bool:
+        return sum(r.operation in self.AT_ONCE for r in (*self.active, *self.retired)) < self.AT_ONCE_CAP
+
+    def _transfer_waits(self) -> bool:
+        """Whether a copy gives way now: background work runs (a paused one doesn't count)."""
+        return any(r.lane == BACKGROUND and not r.paused for r in self.active)
 
     def _local_room(self) -> bool:
         return sum(r.lane == LOCAL for r in (*self.active, *self.retired)) < self.LOCAL_CAP
@@ -472,7 +496,7 @@ class IOService(QObject):
             return False
         if request in self.pending:
             return not self.wants_foreground(request) and request.operation not in self.LOCAL_OPERATIONS
-        return request.lane == BACKGROUND
+        return request.lane in (BACKGROUND, TRANSFER)
 
     def cancel_held(self) -> None:
         """Cancel every queued or running load and scan the mismatch hold holds (``held_by_mismatch``
@@ -571,12 +595,16 @@ class IOService(QObject):
             if request.operation in self.LOCAL_OPERATIONS:
                 if self._local_room():
                     self._start(request, LOCAL)
+            elif request.operation in self.AT_ONCE:
+                if self._at_once_room():
+                    self._start(request, TRANSFER)
             elif self.wants_foreground(request) and self._foreground_room(request, now):
                 self._start(request, FOREGROUND)
         hold = self.hold_background(now)
         for request in list(self.pending):
             if (self.blocker(request) is not None or self.wants_foreground(request)
-                    or request.operation in self.LOCAL_OPERATIONS or (self.cache_hold and self.uses_cache(request))
+                    or request.operation in (*self.LOCAL_OPERATIONS, *self.TRANSFER_OPERATIONS, *self.AT_ONCE)
+                    or (self.cache_hold and self.uses_cache(request))
                     or self.held_by_mismatch(request)):
                 continue
             if not self._background_room():
@@ -584,6 +612,11 @@ class IOService(QObject):
             if request.operation in self.PAUSABLE and (hold or self.user_held(request)):
                 continue
             self._start(request, BACKGROUND)
+        for request in list(self.pending):
+            if (request.operation in self.TRANSFER_OPERATIONS and self.blocker(request) is None
+                    and not (self.cache_hold and self.uses_cache(request))
+                    and not hold and not self.user_held(request) and self._transfer_room()):
+                self._start(request, TRANSFER)
 
     def _apply_pauses(self, now: float) -> None:
         hold_background = self.hold_background(now)
@@ -594,6 +627,7 @@ class IOService(QObject):
             hold_load = listing or listed_lately and request.pause_requested
             pause = (request.operation in self.PAUSABLE and not request.completed
                      and (self.held_by_mismatch(request) or self.user_held(request)
+                          or request.lane == TRANSFER and self._transfer_waits()
                           or (hold_background if request.lane != FOREGROUND
                               else request.operation == "load" and hold_load)))
             if pause != request.pause_requested:
@@ -732,7 +766,8 @@ class IOService(QObject):
                   "marker_save": "Saving .helab-root", "trace_check": "Checking the I/O trace folder",
                   "result_find": "Reading cached analysis", "result_save": "Saving analysis to disk cache",
                   "cache_purge": "Removing old cached data", "cache_clear": "Looking for the files of cached data",
-                  "cache_repoint": "Comparing a moved run's files with its cached data"}
+                  "cache_repoint": "Comparing a moved run's files with its cached data",
+                  "archive_check": "Checking folders for a copy", "archive_copy": "Copying a folder"}
 
     def activity_summary(self) -> str:
         """App-wide status-bar phrase from memory; zero counts are left out."""
@@ -799,7 +834,8 @@ class IOService(QObject):
             parts.append(USER_HOLD_NOTE)
         return " · ".join(parts) or "Ready"
 
-    LANE_NOTES = {FOREGROUND: " (current tab)", BACKGROUND: " (background)", LOCAL: " (local disk cache)"}
+    LANE_NOTES = {FOREGROUND: " (current tab)", BACKGROUND: " (background)", LOCAL: " (local disk cache)",
+                  TRANSFER: " (copies)"}
 
     def queue_tooltip(self) -> str:
         """Shared queue and termination details without querying the filesystem."""

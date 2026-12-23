@@ -533,6 +533,20 @@ def txy_list(cache: FolderCache, path: Path) -> QWidget:
                          "HeLab Default (m19v1) › External")
 
 
+def copy_folder(cache: FolderCache, path: Path) -> QWidget:
+    from helab.views.CopiesWindow import CopyFolderDialog
+    from helab.views.folder_copies import FolderCopies
+    return CopyFolderDialog(FolderCopies(cache, str(path / "app")), str(path))
+
+
+def copies_window(cache: FolderCache, path: Path) -> QWidget:
+    from helab.views.CopiesWindow import CopiesWindow
+    from helab.views.folder_copies import FolderCopies
+    copies = FolderCopies(cache, str(path / "app"))
+    copies.start(str(path), str(path.parent / "copy"))
+    return CopiesWindow(copies)
+
+
 def convert_folder(cache: FolderCache, path: Path) -> QWidget:
     from helab.convert.profile import BUILTIN_PROFILES, file_tag
     from helab.views.explorer_convert import ConvertFolderDialog
@@ -623,6 +637,8 @@ DIALOGS: dict[str, tuple[Callable[[FolderCache, Path], QWidget], tuple[str, ...]
     "correlation plot": (correlation_plot, ("CorrelationPlot",)),
     "txy list": (txy_list, ("TxyListDialog", "TxyListEditor")),
     "convert folder": (convert_folder, ("ConvertFolderDialog",)),
+    "copy folder": (copy_folder, ("CopyFolderDialog",)),
+    "copies": (copies_window, ("CopiesWindow",)),
     "update window": (update_window, ()),  # (helab/updates, outside the guarded packages: walked anyway.)
 }
 COVERED.update({name: f"test_dialog[{case}]" for case, (_, names) in DIALOGS.items() for name in names})
