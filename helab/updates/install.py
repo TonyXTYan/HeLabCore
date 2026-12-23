@@ -7,7 +7,8 @@
 - anything else (a compiled build, a wheel or a PyPI install): it only checks.
 
 A pip install is told by the record pip and uv leave in the package's ``.dist-info`` (``direct_url.json``,
-PEP 610): a git URL of one of ``github.REPOSITORIES``, the tag asked for and the commit installed. Only the
+PEP 610): a git URL of one of ``github.REPOSITORIES``, what was asked for (a tag; after an update by HeLab, the
+commit of the release's tag, which the updater checked) and the commit installed. Only the
 distribution whose files are this very package counts, never another ``helab`` on the path. Standard library and
 ``github``'s constants only: no Qt.
 """

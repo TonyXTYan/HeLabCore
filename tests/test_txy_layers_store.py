@@ -21,6 +21,8 @@ from helab.utils import cache_move, cache_store, hlb, store_v4
 from helab.utils.cache_move import COPY
 from helab.utils.cache_store import (CacheStore, RawEntry, SaveRejected, TxyPart, TxyShot, ViewRecord, room_items,
                                      txy_item)
+from clearing_helpers import clear_answered, clear_ticked
+from helab.utils.cache_store import PURGE_KINDS, Scope
 
 A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 RUN, X, Y, Z, W = (f"root://{A}/{name}" for name in ("run", "x", "y", "z", "w"))
@@ -139,7 +141,7 @@ def test_a_clear_since_the_job_started_rejects_its_unit_and_retires_its_files(tm
     with v4(tmp_path) as store:
         guard = store.start_txy_job(RUN)
         late = part(store, MATLAB, {1: 10})
-        store.remove_txy([RUN])
+        clear_ticked(store, "txy", paths=[RUN])
         with pytest.raises(SaveRejected):
             store.save_txy(RUN, "", "", [late], view({1: 10}), guard)
         assert late.file in retired(store) and store.txy_layers(RUN).value == {}
@@ -347,9 +349,10 @@ def test_trim_keeps_only_copies_unless_its_plan_names_them(tmp_path: Path) -> No
         assert store.txy_layers(Z).value and not store.txy_layers(X).value and not store.raw_rows(W).value
         plan = store.trim_plan(1)
         assert plan.items == (txy_item("txy-only:", Z, MATLAB),)
-        assert store.trim(1, expected=["something else"]).txy_only == ()  # (Not what was shown.)
+        assert store.trim(1, expected=["something else"]) is None  # (Not what was shown.)
         assert store.txy_layers(Z).value
-        assert store.trim(1, expected=list(plan.items)).txy_only == ((Z, MATLAB),)
+        trimmed = store.trim(1, expected=list(plan.items))
+        assert trimmed is not None and trimmed.txy_only == ((Z, MATLAB),)
         assert store.txy_layers(Z).value == {}
 
 
@@ -361,27 +364,25 @@ def test_clear_takes_txy_layers_everywhere_it_joins(tmp_path: Path) -> None:
             save(store, path, part(store, MATLAB, {1: 10}), shots={1: 10})
         options = {"directory": store.root}
     events: list[Any] = []
-    cache_admin(options, "clear_txy", events.append, paths=[RUN])
+    clear_answered(options, "clear_txy", events.append, paths=[RUN])
     assert events[0]["kinds"] == ["txy"] and events[0]["paths"] == [RUN]
     with CacheStore(options["directory"]) as store:
         assert store.txy_layers(RUN).value == {} and store.read_view(RUN, "", "").missing and store.txy_layers(X).value
     events.clear()
-    cache_admin(options, "clear", events.append)  # (Clear all: every kind, raw and TXY too.)
+    clear_answered(options, "clear", events.append)  # (Clear all: every kind, raw and TXY too.)
     assert any(event["kind"] == "removed" and event["kinds"] == ["txy"] for event in events)
     with CacheStore(options["directory"]) as store:
         assert store.txy_layers(X).value == {} and store.inventory()["txy"]["layers"] == 0
         save(store, RUN, part(store, MATLAB, {1: 10}))
         save(store, X, part(store, MATLAB, {1: 10}))
         store.mark_txy_seen(X, {"matlab": {}}, later())  # (X's files are gone: its layer is the only copy.)
-        removal = store.clear_root(A)
+        removal = clear_ticked(store, root=A)
         assert {pair for pair in removal.txy_seen} == {(RUN, MATLAB), (X, MATLAB)}
         save(store, RUN, part(store, MATLAB, {1: 10}))
         save(store, X, part(store, MATLAB, {1: 10}))
         store.mark_txy_seen(X, {"matlab": {}}, later())
-        _, flagged = store.set_prefs_removing(X, True, False, 6.0, remove_cached=True)
-        assert flagged is not None and flagged.txy_seen == () and store.txy_layers(X).value  # (Only copy stays.)
-        _, flagged = store.set_prefs_removing(RUN, True, False, 6.0, remove_cached=True)
-        assert flagged is not None and flagged.txy_seen == ((RUN, MATLAB),)
+        cleared = store.remove_held([(held, False) for key in (X, RUN) if (held := store.held(key, PURGE_KINDS))])  # (Nothing ticked: X's only copy stays.)
+        assert cleared.txy_seen == ((RUN, MATLAB),) and store.txy_layers(X).value
 
 
 # The sweep, the re-key, the migration, a cache move
@@ -480,7 +481,7 @@ def test_a_cache_move_verifies_txy_segments(tmp_path: Path) -> None:
 def test_store_v3_has_no_txy_layers(tmp_path: Path) -> None:
     with CacheStore(str(tmp_path / "store-v3")) as store:
         assert store.txy_layers(RUN).missing and store.read_view(RUN, "", "").missing
-        assert store.remove_txy() == cache_store.TxyRemoval(None, 0, 0)
+        assert clear_ticked(store, "txy").txy_seen == ()
         assert store.read_folder_choices([RUN])[RUN].missing
         with pytest.raises(cache_store.StoreError):
             store.start_txy_job(RUN)

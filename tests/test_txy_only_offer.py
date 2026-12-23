@@ -17,6 +17,7 @@ from test_raw_fill import done, fill, write_raw
 from helab.io_ops import stores
 from helab.utils.cache_store import CacheStore
 from test_txy_loading import v4_options
+from clearing_helpers import clear_answered, clear_ticked
 
 
 def opened(options: dict[str, Any], *sources: Path) -> CacheStore:
@@ -54,7 +55,7 @@ def test_settings_txy_only_removes_only_the_raw_pulses_of_folders_that_follow_it
     options, a, b = raw_folders(tmp_path)
     cache_admin(options, "folder_choice", lambda event: None, path=str(b), policy="raw+used", set_at=5.0)
     sent: list[dict[str, Any]] = []
-    cache_admin(options, "clear_raw", sent.append, following=True)  # type: ignore[arg-type]
+    clear_answered(options, "clear_raw", sent.append, following=True)
     assert any(event["kind"] == "removed" and event["kinds"] == ["raw"] for event in sent)
     with opened(options, a, b) as store:
         assert store.raw_rows(str(a)).value == {} and len(store.raw_rows(str(b)).value or {}) == 2
@@ -163,7 +164,7 @@ def test_settings_txy_only_asks_before_removing_the_raw_pulses(qtbot: QtBot, mon
 
 
 def test_settings_question_is_sized_as_the_removal_only_copies_included(tmp_path: Path) -> None:
-    """S4-1: the inventory's ``raw.following`` is what ``remove_raw_following`` removes (its own condition): a
+    """S4-1: the inventory's ``raw.following`` is what a Clear of the folders that follow it removes (its own condition): a
     folder with its own policy, and its only copies, are left out of both."""
     options, a, b = raw_folders(tmp_path)
     cache_admin(options, "folder_choice", lambda event: None, path=str(b), policy="raw+used", set_at=5.0)
@@ -176,5 +177,5 @@ def test_settings_question_is_sized_as_the_removal_only_copies_included(tmp_path
         following = raw["following"]
         assert raw["count"] == 4 and raw["only_copy"] == 2
         assert (following["count"], following["folders"], following["only_copy"]) == (2, 1, 1)
-        removed = store.remove_raw_following()
-    assert (removed.rows, removed.bytes) == (following["count"], following["bytes"]) and following["bytes"] > 0
+        removed = clear_ticked(store, "raw", following=True)
+    assert (removed.raw_rows, removed.raw_bytes) == (following["count"], following["bytes"]) and following["bytes"] > 0

@@ -3,9 +3,9 @@ installs it), updated by building a new venv beside it with the next tag and swa
 
 The world is ``test_updates_updater``'s ``Lab`` (a bare repo as the remote, an empty global git config, nothing leaving
 the machine), with the remote's GitHub URL rewritten to it in that global config, so the updater's own fetch and the
-fake ``uv``'s "pip install" both reach it. The fake ``uv`` installs the tag's ``helab`` package into the venv's
-site-packages with a ``helab-<version>.dist-info`` whose ``direct_url.json`` names the URL, the tag and its commit, as
-pip and uv do; other requirement lines become empty distributions, so carrying them over can be checked.
+fake ``uv``'s "pip install" both reach it. The fake ``uv`` installs the revision asked for (a tag or a commit) into the
+venv's site-packages with a ``helab-<version>.dist-info`` whose ``direct_url.json`` names the URL, that revision and its
+commit, as pip and uv do; other requirement lines become empty distributions, so carrying them over can be checked.
 """
 from __future__ import annotations
 
@@ -58,14 +58,21 @@ for line in entry["requirements"]:
         url, revision = match[1], match[2]
         wrong = Path(os.environ["FAKE_UV_REF"])
         fetch = wrong.read_text().strip() if wrong.exists() else revision
+        moved = Path(os.environ["FAKE_UV_MOVE"])
+        if moved.exists():  # The remote's tag moves now: after the updater's check, before the install reads it.
+            subprocess.run(["git", "--git-dir", os.environ["FAKE_UV_REMOTE"], "update-ref", *moved.read_text().split()],
+                           check=True)
         source = Path(tempfile.mkdtemp())
-        done = subprocess.run(["git", "clone", "-q", "--branch", fetch, url, str(source / "src")],
-                              capture_output=True, text=True)
-        if done.returncode:
-            print(done.stderr, file=sys.stderr)
-            raise SystemExit(1)
+        for command in (["clone", "-q", url, str(source / "src")],
+                        ["-C", str(source / "src"), "checkout", "-q", "--detach", fetch]):
+            done = subprocess.run(["git", *command], capture_output=True, text=True)
+            if done.returncode:
+                print(done.stderr, file=sys.stderr)
+                raise SystemExit(1)
         commit = subprocess.run(["git", "-C", str(source / "src"), "rev-parse", "HEAD"], capture_output=True,
                                 text=True).stdout.strip()
+        with Path(os.environ["FAKE_UV_BUILT"]).open("a") as f:
+            f.write(commit + "\n")  # (Where a real install runs this commit's setup.py.)
         shutil.copytree(source / "src" / "helab", site / "helab")
         version = (site / "helab" / "_version.py").read_text().split('"')[1]
         direct = {"url": url, "vcs_info": {"vcs": "git", "commit_id": commit, "requested_revision": revision}}
@@ -105,7 +112,8 @@ class PipLab(Lab):
     def __init__(self, base: Path) -> None:
         super().__init__(base)
         (base / "gitconfig").write_text(f'[url "{self.remote.as_posix()}"]\n\tinsteadOf = {REPO_URL}\n')
-        self.env.update(FAKE_UV_REF=str(base / "uv-ref"))
+        self.env.update(FAKE_UV_REF=str(base / "uv-ref"), FAKE_UV_MOVE=str(base / "uv-move"),
+                        FAKE_UV_BUILT=str(base / "uv-built"), FAKE_UV_REMOTE=str(self.remote))
         for script, text in (("fake_uv_pip.py", FAKE_UV_PIP), ("fake_helab_pip.py", FAKE_HELAB_PIP)):
             (base / script).write_text(text)
         self.pack = base / "pack"
@@ -119,6 +127,7 @@ class PipLab(Lab):
                                   capture_output=True, text=True)
             assert done.returncode == 0, done.stderr
         (base / "uv.log").unlink()
+        (base / "uv-built").unlink()
 
     def request(self, **overrides: Any) -> Path:
         defaults: dict[str, Any] = {
@@ -165,12 +174,12 @@ def test_a_pip_install_updates_to_the_tag_in_a_new_venv_and_restores(lab: PipLab
     assert last["install"] == "pip" and last["from_version"] == "0.0.1" and last["to_version"] == "0.0.2"
     now = lab.installed()
     assert now["version"] == "0.0.2" and now["direct"]["vcs_info"]["commit_id"] == target
-    assert now["direct"]["vcs_info"]["requested_revision"] == "v0.0.2"
+    assert now["direct"]["vcs_info"]["requested_revision"] == target
     assert lab.installed(Path(str(lab.pip_venv) + ".previous"))["version"] == "0.0.1"
     build = [call for call in lab.uv_entries() if call["argv"][:2] == ["pip", "install"]]
     assert len(build) == 1
-    # The tag, the other packages (the lock's own pin by name only), and the release's lock as constraints.
-    assert build[0]["requirements"] == [f"helab @ git+{REPO_URL}@v0.0.2", "a", "labextra"]
+    # The checked commit, the other packages (the lock's own pin by name only), and the release's lock as constraints.
+    assert build[0]["requirements"] == [f"helab @ git+{REPO_URL}@{target}", "a", "labextra"]
     assert build[0]["constraints"] == "a\nlabextra\n"
     assert lab.uv_entries()[0]["argv"][:3] == ["venv", "--relocatable", "--seed"]
     assert set(now["names"]) >= {"helab", "labextra", "a"} and "numpy" not in now["names"]
@@ -179,6 +188,7 @@ def test_a_pip_install_updates_to_the_tag_in_a_new_venv_and_restores(lab: PipLab
     previous = json.loads((lab.app_dir / "updates" / "previous.json").read_text())
     assert previous["install"] == "pip" and previous["from"] == old and previous["to"] == target
     assert previous["from_version"] == "0.0.1" and previous["venv"] == str(lab.pip_venv)
+    assert previous["tag"] == "v0.0.2"  # (The release, which the venv's own record no longer names.)
     leftovers = [path.name for path in (lab.app_dir / "updates").iterdir()
                  if path.name.startswith(("source-", "requirements-", "constraints-"))]
     assert leftovers == []
@@ -212,10 +222,40 @@ def test_a_failed_build_changes_nothing(lab: PipLab) -> None:
 
 def test_a_build_that_installs_another_commit_is_refused_its_swap(lab: PipLab) -> None:
     target = lab.publish("0.0.2", tag=True)
-    (lab.base / "uv-ref").write_text("v0.0.1")  # (As if the tag moved between the fetch and the install.)
+    (lab.base / "uv-ref").write_text("v0.0.1")  # (An installer that installs something else than it was asked for.)
     last = lab.run(target=target)
     assert last["outcome"] == "failed" and f"not v0.0.2 ({target[:7]})" in last["reason"], why(last)
     assert lab.installed()["version"] == "0.0.1" and not Path(str(lab.pip_venv) + ".new").exists()
+
+
+def test_a_tag_that_moves_before_the_install_changes_nothing_of_it(lab: PipLab) -> None:
+    """The install names the checked commit, so no other commit is built, whatever the tag's name means by then."""
+    target = lab.publish("0.0.2", tag=True)
+    lab.git(lab.seed, "checkout", "-q", "-b", "side")
+    other = lab.commit("0.0.2", files={"other.txt": "another commit of the same version"})
+    lab.git(lab.seed, "push", "-q", "origin", "side")
+    (lab.base / "uv-move").write_text(f"refs/tags/v0.0.2 {other}")
+    last = lab.run(target=target)
+    assert lab.git(lab.remote, "rev-parse", "refs/tags/v0.0.2") == other  # (It moved during the run.)
+    assert (lab.base / "uv-built").read_text().split() == [target], why(last)
+    assert last["outcome"] == "updated", why(last)
+    assert lab.installed()["direct"]["vcs_info"]["commit_id"] == target
+    # And the next check of that tag, wanting the commit it had, is refused before anything is installed.
+    lab.run(action="restore")
+    plan = lab.dry_run(target=target)
+    assert not plan["ok"] and "isn't on TonyXTYan/HeLabCore's main" in " ".join(plan["refusals"]), plan
+
+
+def test_an_install_by_commit_updates_again_and_by_an_older_updaters_tag_too(lab: PipLab) -> None:
+    """What a venv's record names, a tag (a lab pack's pin, an update by an older HeLab) or a commit (an update by
+    this one), makes no difference to the next update."""
+    first = lab.publish("0.0.2", tag=True)
+    assert lab.installed()["direct"]["vcs_info"]["requested_revision"] == "v0.0.1"
+    assert lab.run(target=first)["outcome"] == "updated"
+    second = lab.publish("0.0.3", tag=True)
+    last = lab.run(tag="v0.0.3", target=second)
+    assert last["outcome"] == "updated" and last["from_version"] == "0.0.2", why(last)
+    assert lab.installed()["direct"]["vcs_info"] == {"vcs": "git", "commit_id": second, "requested_revision": second}
 
 
 @pytest.mark.parametrize(("change", "words"), [

@@ -14,10 +14,13 @@ from typing import Any, Callable
 from PyQt6.QtCore import QObject, QTimer
 from PyQt6.QtWidgets import QAbstractButton, QApplication, QMessageBox, QWidget
 
-from helab.utils import folder_cache
+from helab.utils import file_manager, folder_cache
 from helab.utils.accessible import identify_buttons
 from helab.utils.folder_cache import FolderCache
 from helab.utils.number_format import byte_size
+from helab.utils.settings_defaults import KEPT_CACHES_TOLD_SETTING, read_setting
+from helab.utils.settings_store import app_settings
+from helab.views.LastCopiesDialog import run_text, runs_text
 
 
 def _name(path: str) -> str:
@@ -34,8 +37,8 @@ def room_text(room: dict[str, Any] | None, verb: str = "Make room") -> str:
     count = len(room.get("paths") or ())
     raw, only = list(room.get("raw_paths") or ()), list(room.get("only_copy_paths") or ())
     rebuilt, seen = list(room.get("txy_layers") or ()), list(room.get("txy_seen") or ())
-    txy_only = list(room.get("txy_only") or ())
-    if not count and not raw and not only and not rebuilt and not seen and not txy_only:
+    txy_only, data_only = list(room.get("txy_only") or ()), list(room.get("data_only") or ())
+    if not count and not raw and not only and not rebuilt and not seen and not txy_only and not data_only:
         return f"There is room now: {verb} saves it without removing anything."
     parts: list[str] = []
     if count:
@@ -61,11 +64,14 @@ def room_text(room: dict[str, Any] | None, verb: str = "Make room") -> str:
                      f"{len(raw)} folder{'' if len(raw) == 1 else 's'} (read again from their raw files when needed).")
     if txy_only:
         names = _names([pair[0] for pair in txy_only])
-        parts.append(f"It also removes cached TXY data that is the only copy: its TXY files are gone from {names}.")
+        parts.append(f"It also removes cached TXY data that may be the only copy: HeLab didn't find its TXY files for {names}.")
     if only:
         names = _names(only)
-        parts.append(f"It also removes HeLab's cached raw pulses that are the only copy: their raw files are gone from "
+        parts.append(f"It also removes HeLab's cached raw pulses that may be the only copy: it didn't find their raw files for "
                      f"{names}.")
+    if data_only:
+        parts.append(f"It also removes cached data that may be the only copy: HeLab didn't find its TXY files for "
+                     f"{_names(data_only)}.")
     if rebuilt or seen or txy_only:
         parts[-1] += f" ({byte_size(int(room.get('txy_bytes', 0)), 'disk')} of TXY data in all.)"
     if raw or only:
@@ -94,7 +100,13 @@ def room_items(room: dict[str, Any]) -> list[str]:
     return list(items([str(path) for path in room.get("paths") or ()],
                       [str(path) for path in room.get("raw_paths") or ()],
                       [str(path) for path in room.get("only_copy_paths") or ()],
-                      pairs("txy_layers"), pairs("txy_seen"), pairs("txy_only")))
+                      pairs("txy_layers"), pairs("txy_seen"), pairs("txy_only"),
+                      [str(path) for path in room.get("data_only") or ()]))
+
+
+def room_runs(room: Any) -> list[dict[str, Any]]:
+    """The runs a plan would take the last copy of, as the helper that looked for their files found them."""
+    return list(room.get("runs") or ()) if isinstance(room, dict) else []
 
 
 def legacy_text(legacy: dict[str, Any] | None) -> str:
@@ -141,6 +153,9 @@ def ask_clear_old_stores(parent: QWidget, cache: FolderCache, confirm: Callable[
         QMessageBox.information(parent, "Clear old stores",
                                 "A HeLab converter (helab convert) is running. Stop it before clearing old stores.")
         return ""
+    if cache.clear_refused:
+        QMessageBox.information(parent, "Clear old stores", cache.clear_refused)
+        return ""
     text = legacy_clear_text(legacy)
     asked = (confirm("Clear old stores", text, "Remove") if confirm is not None
              else _confirm(parent, "Clear old stores", text))
@@ -176,8 +191,23 @@ def result_room_text(room: dict[str, Any] | None) -> str:
             "Cached data isn't touched.")
 
 
+def kept_text(inventory: dict[str, Any]) -> str:
+    """What HeLab keeps because its records were lost, for Settings › Cache's row: stores set aside (``store_aside``),
+    and files in the store in use that no row names. "" for none."""
+    kept, lost = inventory.get("kept_stores") or [], inventory.get("lost_rows") or {}
+    parts = []
+    if kept:
+        size = byte_size(sum(int(store["bytes"]) for store in kept), "disk")
+        parts.append(f"{size} · {', '.join(str(store['name']) for store in kept)}")
+    if count := int(lost.get("count") or 0):
+        parts.append(f"{count:,} file{'' if count == 1 else 's'} without a record "
+                     f"({byte_size(int(lost['bytes']), 'disk')})")
+    return " · ".join(parts)
+
+
 # The store-v3 question's place in ``CacheDialogs._asking`` (no pending save of that id exists).
 LEGACY_QUESTION = "store-v3"
+KEPT_NOTICE = "kept"  # (The same for the notice of stores set aside.)
 
 
 class CacheDialogs(QObject):
@@ -218,6 +248,8 @@ class CacheDialogs(QObject):
         cache.autoLoadPauseChanged.connect(self._pause_changed)
         cache.cacheAdminDone.connect(self._answer_done)
         cache.legacyChanged.connect(self.next)
+        cache.keptStoresChanged.connect(self.next)
+        cache.offlineChanged.connect(self.next)  # (Make room looks in the folders: not while working offline.)
 
     def detach(self) -> None:
         self._detached = True
@@ -227,19 +259,23 @@ class CacheDialogs(QObject):
         self.cache.autoLoadPauseChanged.disconnect(self._pause_changed)
         self.cache.cacheAdminDone.disconnect(self._answer_done)
         self.cache.legacyChanged.disconnect(self.next)
+        self.cache.keptStoresChanged.disconnect(self.next)
+        self.cache.offlineChanged.disconnect(self.next)
         self._close()
 
-    @staticmethod
-    def question(entry: dict[str, Any]) -> str:
-        """Which question a pending save needs now, and what it says: a new room plan or
-        budget makes it a different question (asked again; an open one is replaced)."""
+    def question(self, entry: dict[str, Any]) -> str:
+        """Which question a pending save needs now, and what it says: a new room plan (every item it
+        names, and the runs whose files weren't found), a new budget, or Work Offline turned on or off
+        makes it a different question (asked again; an open one is replaced)."""
         room = entry.get("room")
         impossible = entry.get("reason") == "over_budget" and isinstance(room, dict) and not room.get("possible", True)
         kind = "too_large" if impossible else str(entry.get("reason", ""))
         if kind == "needs_approval":
             return kind
-        paths = sorted(room.get("paths") or room.get("result_ids") or ()) if isinstance(room, dict) else None
-        return json.dumps([kind, paths, folder_cache.store_options().get("budget")])
+        named = sorted(room.get("result_ids") or room_items(room)) if isinstance(room, dict) else None
+        return json.dumps([kind, named, sorted(str(run.get("token")) for run in room_runs(room)),
+                           bool(self.cache.clear_refused) and not entry.get("result"),
+                           folder_cache.store_options().get("budget")])
 
     @staticmethod
     def kind(question: str) -> str:
@@ -271,7 +307,7 @@ class CacheDialogs(QObject):
         return sorted([*self.cache.pending_saves.values(), *self.cache.pending_results.values()],
                       key=lambda entry: float(entry.get("created_at") or 0))
 
-    def next(self) -> None:
+    def next(self, _changed: object = None) -> None:
         """Ask the next question, if none is open."""
         if self._detached:
             return
@@ -283,7 +319,7 @@ class CacheDialogs(QObject):
         if self.dialog is not None:
             pending_id, question = self._asking
             if (not pending_id or pending_id in pending and self.question(pending[pending_id]) == question
-                    or pending_id == LEGACY_QUESTION):
+                    or pending_id in (LEGACY_QUESTION, KEPT_NOTICE)):
                 return
             self._close()  # Its save was answered elsewhere, superseded, expired or changed.
         modal = QApplication.activeModalWidget()
@@ -294,6 +330,8 @@ class CacheDialogs(QObject):
                       if self._answered.get(entry["pending_id"]) != self.question(entry)), None)
         if entry is not None:
             self._ask_pending(entry)
+        elif kept := self._kept_untold():
+            self._tell_kept(kept)
         elif self._legacy_due():
             self._ask_legacy()
         elif self._warn_full and self.cache.auto_load_paused:
@@ -326,6 +364,7 @@ class CacheDialogs(QObject):
         box = QMessageBox(self.parent_widget)
         box.setIcon(QMessageBox.Icon.Question)
         old_stores: QAbstractButton | None = None
+        runs: list[dict[str, Any]] = []
         if entry.get("result"):
             # An analysis result (R2): only other saved results make room for it.
             label = str(entry.get("label") or "a plot")
@@ -357,9 +396,21 @@ class CacheDialogs(QObject):
                 box.setInformativeText(f"{_name(path)} alone is larger than the disk cache budget. Raise the budget "
                                        "in Settings → Cache to cache it. The loaded data stays in RAM.")
                 confirm = None
+            elif self.cache.clear_refused:
+                box.setInformativeText("Make room removes other folders' cached data, after looking for their files. "
+                                       "Work Offline is on, so HeLab can't: turn it off to make room. The loaded data "
+                                       "stays in RAM.")
+                confirm = None
             else:
-                box.setInformativeText(room_text(entry.get("room")) + "\nThe loaded data stays in RAM either way.")
-                confirm = box.addButton("Make room", QMessageBox.ButtonRole.AcceptRole)
+                stays = "\nThe loaded data stays in RAM either way."
+                if runs := room_runs(entry.get("room")):
+                    box.setIcon(QMessageBox.Icon.Warning)
+                    box.setInformativeText(f"{room_text(entry.get('room'))}\n\n{runs_text(runs)}\n{stays}")
+                    box.setDetailedText("\n".join(map(run_text, runs)))
+                confirm = box.addButton("Delete these and make room" if runs else "Make room",
+                                        QMessageBox.ButtonRole.AcceptRole)
+                if not runs:
+                    box.setInformativeText(room_text(entry.get("room")) + stays)
             if (self.cache.legacy or {}).get("counted"):
                 # An older HeLab's store-v3 counts in the budget (D9, Q28.5): clearing it may make room instead.
                 old_stores = box.addButton("Clear old stores…", QMessageBox.ButtonRole.ActionRole)
@@ -369,6 +420,8 @@ class CacheDialogs(QObject):
                                    + box.informativeText())
         box.setToolTip(path)
         box.setEscapeButton(decline)
+        if runs:
+            box.setDefaultButton(decline)  # (Return never deletes what may be the only copy.)
 
         def answer(clicked: QAbstractButton | None) -> None:
             # Closing the question any other way is "not now": nothing is removed.
@@ -382,19 +435,22 @@ class CacheDialogs(QObject):
                 if isinstance(room, dict):
                     listed = [str(item) for item in room.get("result_ids") or ()] if result else room_items(room)
                 self._answer(pending_id, question, "adopt_result" if result else "adopt",
-                             make_room=kind == "over_budget", room_paths=listed)
+                             make_room=kind == "over_budget", room_paths=listed,
+                             shown=[str(run.get("token")) for run in runs])
             else:
                 self._answer(pending_id, question, "discard_result" if result else "discard")
         self._open(box, (pending_id, question), answer)
 
     def _answer(self, pending_id: str, question: str, action: str, *, make_room: bool = False,
-                room_paths: list[str] | None = None) -> None:
+                room_paths: list[str] | None = None, shown: list[str] | None = None) -> None:
         params: dict[str, Any] = {"pending_id": pending_id}
         if action in ("adopt", "adopt_result"):
             params["make_room"] = make_room
             if make_room and room_paths is not None:
                 # Removes exactly what the question said, or nothing (then asked again).
                 params["room_ids" if action == "adopt_result" else "room_paths"] = room_paths
+            if make_room and shown:
+                params["shown"] = shown
         self._answered[pending_id] = question
         self._failed.pop(pending_id, None)
         owner = self.cache.cache_admin(action, **params)
@@ -418,6 +474,36 @@ class CacheDialogs(QObject):
         else:
             # Still "not now"; the save waits in the store until it expires.
             self.notify(f"Disk cache: couldn't drop a waiting save — {message}")
+
+    def _kept_untold(self) -> list[dict[str, Any]]:
+        if not self.cache.kept_stores:
+            return []
+        told = str(read_setting(app_settings(), KEPT_CACHES_TOLD_SETTING, typed=True)).split(",")
+        return [store for store in self.cache.kept_stores if store["name"] not in told]
+
+    def _tell_kept(self, kept: list[dict[str, Any]]) -> None:
+        """HeLab found the cache's records missing, empty or damaged, kept that cache whole and began a new one."""
+        box = QMessageBox(self.parent_widget)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle("The disk cache was started afresh")
+        where = "\n".join(f"{store['path']} ({byte_size(int(store['bytes']), 'disk')})" for store in kept)
+        box.setText("The records of HeLab's disk cache were missing or damaged, so HeLab kept that cache as it was and "
+                    "started a new one.")
+        box.setInformativeText(f"The old one is in:\n{where}\n\nNothing in it was deleted, and your data folders weren't "
+                               "touched. HeLab can't read it any more, and never removes it. Keep it if it may hold the only "
+                               "copy of a run's raw pulses; otherwise you can delete the folder. Folders are cached again "
+                               "as you load them. Presets and folder settings kept in the old cache start afresh too.")
+        show = box.addButton("Show the folder", QMessageBox.ButtonRole.ActionRole)
+        box.setDefaultButton(box.addButton(QMessageBox.StandardButton.Ok))
+
+        def answer(clicked: QAbstractButton | None) -> None:
+            settings = app_settings()
+            told = str(read_setting(settings, KEPT_CACHES_TOLD_SETTING, typed=True)).split(",")
+            settings.setValue(KEPT_CACHES_TOLD_SETTING, ",".join(sorted({*filter(None, told), *(
+                str(store["name"]) for store in kept)})))
+            if clicked is show:
+                file_manager.show(os.path.dirname(str(kept[-1]["path"])))
+        self._open(box, (KEPT_NOTICE, KEPT_NOTICE), answer)
 
     def _legacy_due(self) -> bool:
         """The store-v3 question, once, while Keep still reads store-v3 (through v0.0.8, V~3); from v0.0.9 it is
