@@ -524,6 +524,11 @@ class ExplorerConverter:
         conversion = self.conversions[path] = FolderConversion(path, destination, time.time(), profile=profile)
         logging.info("Converting %s to %s (Folder details)", path, WHERE.get(destination, destination))
         cache = self.explorer.model.cache
+        if why := copying(cache, path):  # (Folder details' row, or an answer given after the copy started.)
+            conversion.error = why
+            self._report(conversion, "failed")
+            self.explorer.loadStateChanged.emit()
+            return False
         if destination == "beside":
             instead.pop(FolderCache.key(path), None)  # (Beside, chosen again: no longer instead.)
             if not cache.write_beside(path):

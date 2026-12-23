@@ -170,6 +170,23 @@ def test_a_helper_that_dies_or_fails_says_why(still: App, told: list[tuple[str, 
     still.tell(kind="transfer_state", record=asdict(replace(still.record(), error="The destination is full.")))
     still.tell(kind="error", message="The destination is full.")
     assert still.record().error == "The destination is full."
+    # A Discard that can't: what is said is why, not the older reason.
+    still.service.pending.clear()
+    assert still.copies.discard(task) == ""
+    still.tell(kind="error", message="The drive isn't there.")
+    assert still.record().error == records.load(still.copies.app_dir, task).error == "The drive isn't there."
+    assert told[-1] == ("HeLab: copy stopped", "run_1: The drive isn't there.")
+
+
+def test_a_check_that_cant_run_keeps_what_the_last_one_found(still: App, told: list[tuple[str, str]]) -> None:
+    record = records.save(still.copies.app_dir, records.new("copy", str(still.source), str(still.drive / "run_1")),
+                          step="placed", error="2 of 9 files no longer match")
+    still.copies.records[record.id] = record
+    for _ in range(2):  # (Said once however often it is tried.)
+        still.service.pending.clear()
+        assert still.copies.recheck(record.id) == ""
+        still.tell(kind="error", message="run_1 isn't there.")
+        assert still.record().error == "run_1 isn't there. Before: 2 of 9 files no longer match"
 
 
 def tab(live: str = "", converting: str = "") -> Any:
@@ -215,6 +232,14 @@ def test_the_explorers_live_and_converter_ask(qtbot: QtBot, still: App, monkeypa
     assert "is being copied" in LiveController.live_unavailable(live, str(still.source))
     converter: Any = SimpleNamespace(explorer=explorer, box=None)
     assert "is being copied" in ExplorerConverter.convert_unavailable(converter, str(still.source))
+    # Folder details' row, and a question answered after the copy began, start nothing either.
+    explorer.loadStateChanged = SimpleNamespace(emit=lambda: None)
+    said: list[str] = []
+    converter.conversions, converter._report = {}, lambda conversion, state: said.append(f"{state}: {conversion.error}")
+    for where in ("cache", "beside"):
+        assert not ExplorerConverter.start(converter, str(still.source), where)
+    assert len(said) == 2 and all(text.startswith("failed: run_1 is being copied") for text in said)
+    assert not any(request.operation == "convert" for request in still.service.pending)
 
 
 def test_related_folders_by_name() -> None:
@@ -357,3 +382,7 @@ def test_a_copy_whose_dates_changed_says_so_apart_from_its_contents(still: App, 
     window.refresh()
     assert "but dates or files changed since" in window.tree.topLevelItem(0).text(4)  # type: ignore[union-attr]
     assert "contents are what was copied, but 1 file was added since (d9.txt)." in window.details.text()
+    still.copies.records[record.id] = replace(record, error="1 of 9 files no longer match what was copied: d1.txt")
+    window.refresh()
+    assert "contents are what was copied" not in window.details.text()
+    assert "Besides, 1 file was added since (d9.txt)." in window.details.text()
