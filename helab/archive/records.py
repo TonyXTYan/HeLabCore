@@ -46,6 +46,9 @@ class Record:
     # Whether every file was read back past the OS's file cache (``diskio``), and every date kept exactly.
     from_disk: bool = False
     dates_exact: bool = True
+    # What a later check found different besides the files' contents, which it read whole: dates changed and files added.
+    drift: str = ""
+    dates_changed: bool = False
     skipped: int = 0  # System files (``manifest.SYSTEM_FILES``) left out.
     # A pack's: its choices (``compression`` as ``methods.Compression`` writes it, ``kinds`` as ``packing.KINDS``),
     # the zip's size, and how many files the kinds left out (then the zip isn't a copy of the whole folder).

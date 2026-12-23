@@ -8,6 +8,7 @@ whether the OS took it. Standard library only.
 """
 from __future__ import annotations
 
+import errno
 import io
 import mmap
 import os
@@ -21,6 +22,37 @@ def written(stream: BinaryIO) -> None:
     """Send what was written to the disk (``fsync``), so that a later ``DiskFile`` reads the disk."""
     stream.flush()
     os.fsync(stream.fileno())
+
+
+def rename_new(old: str, new: str) -> None:
+    """Rename a file or folder to a name nothing has: ``FileExistsError`` if something does, and it is left alone.
+
+    One step of the OS (macOS ``renamex_np``, Linux ``renameat2``; Windows' rename refuses by itself), since a plain rename
+    on macOS and Linux replaces a file, or an empty folder, made there a moment ago. A disk that can't do it (some
+    shares) gets a look and then a plain rename: of a folder, that can only ever replace an empty one."""
+    if sys.platform == "win32":
+        os.rename(old, new)
+        return
+    import ctypes
+    library = ctypes.CDLL(None, use_errno=True)
+    if sys.platform == "darwin":
+        rename = getattr(library, "renamex_np", None)
+        arguments: tuple[Any, ...] = (os.fsencode(old), os.fsencode(new), ctypes.c_uint(4))  # RENAME_EXCL
+    else:
+        rename = getattr(library, "renameat2", None)
+        here = ctypes.c_int(-100)  # AT_FDCWD
+        arguments = (here, os.fsencode(old), here, os.fsencode(new), ctypes.c_uint(1))  # RENAME_NOREPLACE
+    if rename is not None:
+        if rename(*arguments) == 0:
+            return
+        code = ctypes.get_errno()
+        if code not in (errno.ENOSYS, errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP):
+            raise OSError(code, os.strerror(code), old, None, new)
+    if os.path.lexists(new):
+        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), new)
+    if not os.path.isdir(old):
+        raise OSError(errno.ENOTSUP, "This disk can't rename a file without the risk of replacing one", old)
+    os.rename(old, new)
 
 
 def no_cache(descriptor: int) -> bool:

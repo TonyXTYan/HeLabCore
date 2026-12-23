@@ -9,6 +9,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import struct
 import subprocess
 import sys
@@ -187,12 +188,26 @@ def test_a_source_that_changes_stops_the_pack_and_resume_takes_the_change(job: P
     job.check_packed()
 
 
-@pytest.mark.parametrize("links", [True, False])
-def test_a_name_taken_meanwhile_is_never_replaced(job: Pack, monkeypatch: pytest.MonkeyPatch, links: bool) -> None:
-    if not links and sys.platform != "win32":  # (As exFAT and many shares.)
-        def refuse(*_: Any) -> None:
-            raise OSError(errno.ENOTSUP, "no hard links here")
+def a_plainer_disk(monkeypatch: pytest.MonkeyPatch, links: bool) -> None:
+    """A disk (a share, say) that has no rename which refuses a taken name for files, and maybe no hard links either."""
+    real = diskio.rename_new
+
+    def rename_new(old: str, new: str) -> None:
+        if os.path.isfile(old):
+            raise OSError(errno.ENOTSUP, "no such rename here")
+        real(old, new)
+
+    def refuse(*_: Any) -> None:
+        raise OSError(errno.ENOTSUP, "no hard links here")
+    monkeypatch.setattr(diskio, "rename_new", rename_new)
+    if not links:
         monkeypatch.setattr(os, "link", refuse)
+
+
+@pytest.mark.parametrize("disk", ["renames", "links", "neither"])
+def test_a_name_taken_meanwhile_is_never_replaced(job: Pack, monkeypatch: pytest.MonkeyPatch, disk: str) -> None:
+    if disk != "renames":
+        a_plainer_disk(monkeypatch, disk == "links")
 
     def taken(point: str) -> None:
         if point == "verified":
@@ -207,8 +222,55 @@ def test_a_name_taken_meanwhile_is_never_replaced(job: Pack, monkeypatch: pytest
     job.check_packed()
 
 
+@pytest.mark.parametrize("then", ["resume", "discard", "someone else's file"])
+def test_a_stop_after_the_name_is_claimed_leaves_nothing_in_the_way(job: Pack, monkeypatch: pytest.MonkeyPatch,
+                                                                    then: str) -> None:
+    a_plainer_disk(monkeypatch, links=False)
+    with pytest.raises(Crash):
+        job.run(crash_at("claimed"))
+    assert job.target.stat().st_size == 0 and job.made.exists()
+    if then == "discard":
+        transfer.discard(job.saved(), job.app, lambda event: None)
+        assert os.listdir(job.drive) == []
+        return
+    if then != "resume":
+        job.target.write_bytes(b"mine")  # (The empty file was replaced meanwhile: not HeLab's any more.)
+        with pytest.raises(TransferError, match="already exists there"):
+            job.run()
+        assert job.target.read_bytes() == b"mine"
+        job.target.unlink()
+    job.run()
+    job.check_packed()
+
+
+def test_an_empty_file_that_isnt_helabs_stays(job: Pack) -> None:
+    with pytest.raises(Crash):
+        job.run(crash_at("verified"))
+    job.target.touch()
+    with pytest.raises(TransferError, match="already exists there"):
+        job.run()
+    transfer.discard(job.saved(), job.app, lambda event: None)
+    assert os.listdir(job.drive) == ["run_042.zip"]
+
+
+def test_only_the_files_a_zip_takes_need_room_and_rest(job: Pack, monkeypatch: pytest.MonkeyPatch) -> None:
+    whole = sum(path.stat().st_size for path in job.source.rglob("*.txt"))
+    txy = sum(path.stat().st_size for path in job.source.glob("d_txy_forc*.txt"))
+    monkeypatch.setattr(shutil, "disk_usage", lambda path: type("Usage", (), {"free": txy + 10})())
+
+    def problem(**choice: Any) -> str:
+        found: list[Any] = []
+        transfer.check(str(job.source), str(job.target), found.append, **choice)
+        [event] = [event for event in found if event["kind"] == "transfer_checked"]
+        assert event["bytes"] == whole  # (The dialog's numbers are the folder's.)
+        return str(event["problem"])
+    assert "Not enough space" in problem(compression="store") and "Not enough space" in problem()
+    assert problem(compression="store", kinds=["txy"]) == "" == problem(compression="deflate", kinds=["raw"])
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows' rename refuses a taken name by itself")
 def test_a_stop_between_a_zips_two_names_ends_with_one(job: Pack, monkeypatch: pytest.MonkeyPatch) -> None:
+    a_plainer_disk(monkeypatch, links=True)
     remove = os.remove
 
     def stop(path: Any) -> None:

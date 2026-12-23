@@ -17,7 +17,7 @@ from helab.io_ops import transfer
 from helab.utils import folder_cache
 from helab.utils.folder_cache import FolderCache
 from helab.utils.io_service import IOService
-from helab.utils.settings_defaults import COPY_DESTINATION_SETTING
+from helab.utils.settings_defaults import COPIES_NEEDED_SETTING, COPY_DESTINATION_SETTING
 from helab.utils.settings_store import app_settings
 from helab.views.CopiesWindow import CopiesWindow, CopyFolderDialog, MarkDialog, MoveFolderDialog
 from helab.views.folder_copies import FolderCopies, cache_text
@@ -131,6 +131,7 @@ def test_a_copy_that_changed_since_doesnt_get_the_cached_data(moving: Moving, qt
 
 
 def test_the_original_can_be_marked_before_or_after(moving: Moving, qtbot: QtBot) -> None:
+    app_settings().setValue(COPIES_NEEDED_SETTING, 1)
     assert moving.copies.start(str(moving.run), str(moving.target)) == ""
     moving.wait(qtbot)
     task = moving.record().id

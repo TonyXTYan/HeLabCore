@@ -173,8 +173,8 @@ ROUTES: list[tuple[dict[str, Any], str, tuple[Any, ...], dict[str, Any]]] = [
     ({"operation": "cache_move", "move": {"to": OTHER}}, "cache_move_job", ({"to": OTHER},), {}),
     (CONVERT, "convert_folder", (PATH, CONVERT), {}),
     ({"operation": "raw_fill", "path": PATH, "cache": CACHE}, "raw_fill", (PATH, CACHE), {}),
-    ({"operation": "archive_check", "path": PATH, "target": OTHER, "compression": "store"},
-     "archive_check", (PATH, OTHER), {"compression": "store"}),
+    ({"operation": "archive_check", "path": PATH, "target": OTHER, "compression": "store", "kinds": ["raw"]},
+     "archive_check", (PATH, OTHER), {"compression": "store", "kinds": ["raw"]}),
     (COPY, "archive_copy", (COPY,), {}),
     (BENCHMARK, "zip_benchmark", (BENCHMARK,), {}),
     # Work Offline's listing and start folder (cache-only browsing): the disk cache only.

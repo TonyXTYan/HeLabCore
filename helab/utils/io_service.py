@@ -178,8 +178,10 @@ class IOService(QObject):
     LOCAL_CAP = 2
     # Operations in the transfer lane (``TRANSFER``), one at a time.
     TRANSFER_OPERATIONS = ("archive_copy", "zip_benchmark")
-    # A look at a folder and a destination for a dialog the user has open: starts at once, in no lane's way.
+    # A look at a folder and a destination for a dialog the user has open: starts at once, in no lane's way, but at most
+    # this many, stopping ones included (a drive that doesn't answer would gather one for each edit of the dialog).
     AT_ONCE = ("archive_check",)
+    AT_ONCE_CAP = 2
     PAUSABLE = ("load", "list", "details", "scan", "icons", "roots_verify", "convert", "raw_fill", "cache_purge",
                 "cache_clear", "cache_repoint", "archive_copy", "zip_benchmark")
     # Held while cached data doesn't match several folders (``mismatch_hold``): loads and scans.
@@ -375,6 +377,9 @@ class IOService(QObject):
         """One copy at a time, a stopping one included; none starts beside other work on folders."""
         return not self._transfer_waits() and not any(
             r.operation in self.TRANSFER_OPERATIONS for r in (*self.active, *self.retired))
+
+    def _at_once_room(self) -> bool:
+        return sum(r.operation in self.AT_ONCE for r in (*self.active, *self.retired)) < self.AT_ONCE_CAP
 
     def _transfer_waits(self) -> bool:
         """Whether a copy gives way now: background work runs (a paused one doesn't count)."""
@@ -591,13 +596,14 @@ class IOService(QObject):
                 if self._local_room():
                     self._start(request, LOCAL)
             elif request.operation in self.AT_ONCE:
-                self._start(request, TRANSFER)
+                if self._at_once_room():
+                    self._start(request, TRANSFER)
             elif self.wants_foreground(request) and self._foreground_room(request, now):
                 self._start(request, FOREGROUND)
         hold = self.hold_background(now)
         for request in list(self.pending):
             if (self.blocker(request) is not None or self.wants_foreground(request)
-                    or request.operation in (*self.LOCAL_OPERATIONS, *self.TRANSFER_OPERATIONS)
+                    or request.operation in (*self.LOCAL_OPERATIONS, *self.TRANSFER_OPERATIONS, *self.AT_ONCE)
                     or (self.cache_hold and self.uses_cache(request))
                     or self.held_by_mismatch(request)):
                 continue

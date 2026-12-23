@@ -34,7 +34,7 @@ from helab.utils.settings_store import app_settings
 from helab.utils.time_format import span
 from helab.utils.wheel_guard import guard_wheel
 from helab.views import folder_dialog
-from helab.views.folder_copies import FolderCopies, doing, name_of
+from helab.views.folder_copies import FolderCopies, copies_needed, doing, name_of
 from helab.views.ZipBenchmark import ZipBenchmarkDialog, saved_presets, speed
 
 SHOW = "Show in Explorer" if sys.platform == "win32" else "Show in Finder" if sys.platform == "darwin" else "Show copy"
@@ -363,8 +363,11 @@ class PackFolderDialog(CopyFolderDialog):
             self._edited()  # (Only a store's size is known before, so only its space is checked.)
 
     def _kinds_changed(self) -> None:
-        if self._found is not None:
-            self._show_found(self._found)
+        """What is packed is another set of files: whether it fits, or one is still being written, is looked at again."""
+        found = self._found
+        self._edited()
+        if found is not None:
+            self._facts(found)
 
     def chosen_kinds(self) -> list[str]:
         return [key for key, check in self.kinds.items() if check.isChecked()]
@@ -394,7 +397,7 @@ class PackFolderDialog(CopyFolderDialog):
 
     def _check(self) -> str:
         self._checked_with = self.compression().method
-        return self.copies.check(self.source, self.target(), self._checked_with)
+        return self.copies.check(self.source, self.target(), self._checked_with, self.chosen_kinds())
 
     def _begin(self) -> str:
         why = self.copies.pack(self.source, self.target(), str(self.compression()), self.chosen_kinds())
@@ -431,7 +434,8 @@ def state_text(copies: FolderCopies, record: Record) -> str:
     if record.error:
         return ("Check failed: " if record.step == "placed" else "Stopped: ") + record.error
     if record.step == "placed":
-        return f"{'Packed' if record.kind == 'pack' else 'Copied'}; checked {when(record.verified_at)}"
+        return f"{'Packed' if record.kind == 'pack' else 'Copied'}; checked {when(record.verified_at)}" + (
+            ", but dates or files changed since" if record.drift else "")
     return "Unfinished: Resume or discard it"
 
 
@@ -454,6 +458,8 @@ def details_text(copies: FolderCopies, record: Record) -> str:
         if not record.dates_exact:
             lines.append("That drive keeps files' dates more coarsely, so HeLab reads the copy afresh rather than "
                          "using data cached for the original, and shot times may be up to 2 s off.")
+        if record.drift:
+            lines.append(f"The files' contents are what was copied, but {record.drift}.")
         if record.cache_note:
             lines.append(record.cache_note)
         if record.original:
@@ -474,16 +480,27 @@ class MarkDialog(QDialog):
         suffix = str(read_setting(app_settings(), DELETABLE_SUFFIX_SETTING))
         self.setWindowTitle("Mark the original as deletable?")
         layout = QVBoxLayout(self)
-        places = "\n".join(f"{other.target} (checked {when(other.verified_at)})" for other in copies.copies_of(record))
-        text = QLabel(f"HeLab reads the copy again and compares the original's files with it. Only if all is well, it renames the "
+        found, needed = copies.copies_of(record), copies_needed()
+        places = "\n".join(f"• {other.target} ({'a zip, ' if other.kind == 'pack' else ''}checked {when(other.verified_at)})"
+                           for other in found)
+        self.short = copies.copies_short(record)
+        text = QLabel(f"HeLab reads {'the copies' if needed > 1 else 'the copy'} again and compares the original's files with what was "
+                      "copied. Only if all is well, it renames the "
                       f"original:\n\n{record.source}\nto “{self.wanted}{suffix}”\n\n{record.files:,} files, "
-                      f"{byte_size(record.bytes, 'disk')}. Nothing is deleted: that stays yours to do. Copies:\n{places}"
+                      f"{byte_size(record.bytes, 'disk')}. Nothing is deleted: that stays yours to do.\n\n"
+                      f"Checked copies besides the original: {len(found)} of the {needed} needed.\n{places}"
                       + ("" if record.cache_at or record.kind == "pack" else
                          "\n\nWhat HeLab cached of the original stays under its old name. To have the copy use it, press "
                          "Move cached data first."))
         text.setWordWrap(True)
         text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(text)
+        self.missing = QLabel(f"Not yet: {self.short}. Make another with Copy to… or Pack into zip…, best on another "
+                              "drive, since copies on one drive are lost together." if self.short else "")
+        self.missing.setWordWrap(True)
+        self.missing.setStyleSheet(f"color: {AMBER};")
+        self.missing.setVisible(bool(self.short))
+        layout.addWidget(self.missing)
         self.typed = identify(QLineEdit(), "mark_original_name", "Folder's name", "Type the folder's name to confirm")
         form = QFormLayout()
         form.addRow(f"Type {self.wanted} to confirm", self.typed)
@@ -495,7 +512,8 @@ class MarkDialog(QDialog):
         self.ok = ok
         self.ok.setText("Check, then rename")
         self.ok.setEnabled(False)
-        self.typed.textChanged.connect(lambda name: self.ok.setEnabled(name == self.wanted))
+        self.typed.setEnabled(not self.short)
+        self.typed.textChanged.connect(lambda name: self.ok.setEnabled(name == self.wanted and not self.short))
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
         layout.addWidget(self.buttons)

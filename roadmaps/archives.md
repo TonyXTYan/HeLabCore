@@ -398,12 +398,12 @@ Tony (2026-12-21): HeLabCore's configuration should be as adaptable as possible,
 specific to one lab don't belong in HeLabCore. So every choice above is a setting with a
 neutral default, shown in Settings › Archives; a lab pack
 ([optional packs](lab-packs/03-optional-packs.md)) may preset any of them, for example its
-archive drives or a higher number of copies before removal.
+archive drives or another number of copies before removal.
 
 | Setting | HeLabCore default |
 |---|---|
 | `archive.destinations` (archive drives, by data root) and folder layout | none: Browse… only |
-| `archive.copies_before_removal` | 1 (never fewer) |
+| `archive.copies_before_removal` | 2, besides the original (Tony, 2026-12-21; never fewer than 1) |
 | `archive.recent_change_warning` | 10 minutes (0 turns the warning off) |
 | `archive.deletable_suffix` | ` (deletable)` |
 | `archive.pack_format`, compression | zip, Deflate |
@@ -432,8 +432,8 @@ A suffix must change the name and contain no path separator; destinations must b
   copy or verify. Removing originals is a separate action, **Remove originals…**, offered
   only when:
   - the run has the configured number of verified copies (`archive.copies_before_removal`,
-    never fewer than 1; a lab pack may require more, such as one per archive drive;
-    question 3). With
+    2 besides the original by default, never fewer than 1; a lab pack may ask for another
+    number; question 3). With
     fewer, the action is refused and says how many verified copies exist and where;
   - the source still matches the manifest file by file (re-listed and re-stat'ed at that
     moment; any difference refuses);
@@ -506,8 +506,7 @@ A suffix must change the name and contain no path separator; destinations must b
    **Answered (Tony, 2026-12-21):** yes. A zip is treated like a folder: HeLab spot-checks a
    sample of shots against the manifest and the cache, then uses the cache, with no prompt.
 3. ~~Removing originals: rename or delete, and how many copies first?~~ **Answered (Tony,
-   2026-12-21):** the required number of verified copies first (a setting; a lab pack may
-   ask for more than one), then rename the folder to mark it deletable
+   2026-12-21):** two verified copies first (the number is a setting), then rename the folder to mark it deletable
    (`run_042 (deletable)`); deletion happens later, separately.
 4. ~~The quiet time before packing~~ **Answered (Tony, 2026-12-21):** no automatic packing;
    a change within the last 10 minutes gives a warning, not a refusal.
