@@ -15,6 +15,8 @@ from __future__ import annotations
 
 from typing import Any, Literal, NotRequired, Required, Sequence, TypedDict, Union
 
+from helab.utils.store_aside import KeptStore
+
 # Fields several events carry, spread into them by the helper (``**``).
 
 
@@ -888,6 +890,7 @@ class SweptEvent(UsageFields):
     expired_ids: list[str]
     still_open: int
     next_deadline: float | None
+    kept_stores: list[KeptStore]  # The stores set aside because their records were lost (``store_aside``).
 
 
 class RawOverwrittenEvent(TypedDict):

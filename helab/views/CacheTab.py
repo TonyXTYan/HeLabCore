@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 from fractions import Fraction
+import os
 import re
 import time
 from typing import Any, Callable, Mapping
@@ -423,6 +424,19 @@ class CacheTab(QWidget):
         self.legacy_clear_button.clicked.connect(self.clear_legacy)
         legacy.addWidget(self.legacy_clear_button)
         layout.addLayout(legacy)
+        kept = self._row()
+        self.kept_name = QLabel("Kept without records")
+        kept.addWidget(self.kept_name)
+        self.kept_label = QLabel("")
+        self.kept_label.setToolTip("Disk caches whose records were missing or damaged, and cached files whose record was "
+                                   "lost. HeLab can't tell which run they belong to, so it doesn't use them and never removes "
+                                   "them: they may hold the only copy of an archived run's raw pulses. They don't count "
+                                   "toward the budget.")
+        kept.addWidget(self.kept_label, 1)
+        self.kept_button = QPushButton("Show…")
+        self.kept_button.clicked.connect(self.show_kept)
+        kept.addWidget(self.kept_button)
+        layout.addLayout(kept)
         self.result_reuse = QCheckBox("Reuse saved analysis results")
         self.result_reuse.setChecked(read_result_reuse(settings))
         self.result_reuse.setToolTip(
@@ -653,6 +667,7 @@ class CacheTab(QWidget):
         identify(self.policy_combo, "cache_policy", "Cache policy")
         identify(self.legacy_choice_button, "cache_legacy_choice", "Keep using or ignore the older cache")
         identify(self.legacy_clear_button, "cache_clear_legacy", "Clear the older cache…")
+        identify(self.kept_button, "cache_show_kept", "Show what is kept without records in the file manager")
         identify(self.result_reuse, "result_reuse")
         identify(self.refresh_button, "cache_refresh", "Refresh cache sizes")
         identify(self.clear_all_button, "cache_clear_all")
@@ -952,6 +967,11 @@ class CacheTab(QWidget):
         self._run("Keep using the older cache" if choice == "keep" else "Ignore the older cache", "legacy_choice",
                   choice=choice)
 
+    def show_kept(self) -> None:
+        """The cache folder, which holds them."""
+        if root := str((self.inventory or {}).get("root") or ""):
+            file_manager.show(os.path.dirname(root))
+
     def clear_legacy(self) -> None:
         """The Older cache row's Clear… (as Make room's Clear old stores…, Q28.5): store-v3 goes, after asking with its size, while no other HeLab runs."""
         from helab.utils.cache_locks import other_instances
@@ -1120,7 +1140,8 @@ class CacheTab(QWidget):
         if inventory is None:
             for widget in (self.raw_name, self.raw_label, self.raw_button, self.txy_name, self.txy_label,
                            self.txy_button, self.policy_name, self.policy_combo, self.legacy_name, self.legacy_label,
-                           self.legacy_choice_button, self.legacy_clear_button):
+                           self.legacy_choice_button, self.legacy_clear_button, self.kept_name, self.kept_label,
+                           self.kept_button):
                 widget.setVisible(False)
             for label in (*self.kind_labels.values(), self.prefs_label, self.results_label, self.converted_label):
                 label.setText(status or "Not checked")
@@ -1209,7 +1230,11 @@ class CacheTab(QWidget):
                 text += f" · {int(raw['only_copy']):,} only copies"
             self.raw_label.setText(text)
             self.raw_button.setEnabled(writable and bool(raw["count"]))
-        from helab.views.CacheDialogs import legacy_clearable, legacy_text
+        from helab.views.CacheDialogs import kept_text, legacy_clearable, legacy_text
+        kept = kept_text(inventory)
+        for widget in (self.kept_name, self.kept_label, self.kept_button):
+            widget.setVisible(bool(kept))
+        self.kept_label.setText(kept)
         legacy = inventory.get("legacy") or {}
         present = bool(legacy.get("present"))
         for widget in (self.legacy_name, self.legacy_label, self.legacy_clear_button):

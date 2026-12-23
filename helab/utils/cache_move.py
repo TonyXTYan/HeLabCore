@@ -48,7 +48,7 @@ from typing import Any, Callable, Iterable
 
 from helab.io_ops.events import MoveCheckFields
 from helab.utils import cache_location
-from helab.utils import store_v4
+from helab.utils import sqlite_read, store_v4
 from helab.utils.cache_store import LAYOUT_VERSION, STORE_DIRNAME
 from helab.utils.number_format import byte_size
 
@@ -246,7 +246,7 @@ def _connect_read_only(cache_dir: str, dirname: str | None = None) -> sqlite3.Co
     opened with ``mode=ro`` (``utils/sqlite_read``): a copy carries no ``-shm``, and a read-only open
     makes one where the folder is writable, as the copy's is."""
     database = _database(cache_dir, dirname or primary(cache_dir))
-    if not os.path.isfile(database):
+    if not os.path.isfile(database) or sqlite_read.empty(database):
         return None
     from helab.utils.sqlite_read import CAN_SKIP_CHECKPOINT, connect_read_only, skip_checkpoint_on_close
     if not CAN_SKIP_CHECKPOINT:
@@ -388,7 +388,7 @@ def checkpoint(cache_dir: str, name: str | None = None) -> None:
     the copy needs no ``-wal`` file. Every helper has stopped, so nothing else holds it. (An older
     store beside it is copied as it stands, its ``-wal`` included: never written from here.)"""
     database = _database(cache_dir, primary(cache_dir, name))
-    if not os.path.isfile(database):
+    if not os.path.isfile(database) or sqlite_read.empty(database):
         return
     try:
         conn = sqlite3.connect(database, timeout=5)
@@ -1049,7 +1049,7 @@ def _lost(app_dir: str, record: dict[str, Any], switched: bool) -> tuple[str, li
 
 
 def _database_ok(path: str) -> bool:
-    if not os.path.isfile(path):
+    if not os.path.isfile(path) or sqlite_read.empty(path):
         return False
     try:
         conn = sqlite3.connect(pathlib.Path(os.path.abspath(path)).as_uri() + "?mode=ro", uri=True, timeout=5)

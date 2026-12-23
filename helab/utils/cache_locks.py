@@ -1,4 +1,4 @@
-"""Locks that keep other HeLab instances away from a cache move (roadmap S9).
+"""Locks between HeLab's processes: for a cache move (roadmap S9), a lost cache, one running app and updates.
 
 All live in the per-user app folder, outside every cache folder:
 
@@ -6,6 +6,8 @@ All live in the per-user app folder, outside every cache folder:
   and by every HeLab during startup while it resolves a move record and registers itself.
 - ``move.lock``: held by the helper process doing a move step (move, cleanup, abort or
   recovery), which can outlive the HeLab that started it; startup waits for it too.
+- ``store.lock``: shared by every opening of the disk cache until its first read, and held by the
+  process setting aside a store whose records are lost (``store_aside``).
 - ``instances/<pid>.lock``: held by each running HeLab for its whole life.
 - ``running.lock``: held by the one HeLab app running on this computer (Q39.1), for its life; a
   second start finds it held and stops. (``helab convert`` doesn't take it.)
@@ -21,9 +23,11 @@ files themselves stay. Nothing here starts Qt.
 """
 from __future__ import annotations
 
+import contextlib
 import os
 import sys
-from typing import Callable
+import time
+from typing import Callable, Iterator
 
 if sys.platform == "win32":
     import ctypes
@@ -119,6 +123,25 @@ class FileLock:
                 fcntl.flock(fd, fcntl.LOCK_UN)
         finally:
             os.close(fd)
+
+
+@contextlib.contextmanager
+def shared(path: str, seconds: float) -> Iterator[bool]:
+    """Hold the lock at ``path`` shared: with others that share it, never beside a ``FileLock``'s holder. Whether it
+    was got within ``seconds``."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        deadline = time.monotonic() + seconds
+        while not (held := _share(fd)) and time.monotonic() < deadline:
+            time.sleep(0.02)
+        try:
+            yield held
+        finally:
+            if held:
+                _unshare(fd)
+    finally:
+        os.close(fd)
 
 
 def locked_elsewhere(path: str) -> bool:

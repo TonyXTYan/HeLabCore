@@ -135,7 +135,8 @@ def cache_admin(cache_options: dict[str, Any], action: str, send: Emit = emit, *
                 return
             send({"kind": "swept", "old_caches": old, "deleted_files": swept.deleted_files,
                   "expired_pending": swept.expired_pending, "expired_ids": swept.expired_ids,
-                  "still_open": len(swept.still_open), "next_deadline": swept.next_deadline, **_usage(store)})
+                  "still_open": len(swept.still_open), "next_deadline": swept.next_deadline,
+                  "kept_stores": store.kept_stores(), **_usage(store)})
             return
         elif action == "clear":
             # (Folder records; cached data is cleared by ``io_ops.clearing``.)
