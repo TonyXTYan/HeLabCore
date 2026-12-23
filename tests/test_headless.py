@@ -833,6 +833,55 @@ def test_an_answer_that_is_no_result_is_an_error_of_the_script(headless: Headles
 # The parts
 
 
+def entry(kind: int, flags: int, sid: bytes) -> bytes:
+    """One entry of a Windows access list."""
+    return bytes((kind, flags)) + (8 + len(sid)).to_bytes(2, "little") + (1).to_bytes(4, "little") + sid
+
+
+def test_a_folders_level_is_read_past_what_is_audited() -> None:
+    def level(number: int) -> bytes:
+        return bytes((1, 1, 0, 0, 0, 0, 0, 16)) + number.to_bytes(4, "little")
+
+    def entries(*given: bytes) -> bytes:
+        body = b"".join(given)
+        return bytes((2, 0)) + (8 + len(body)).to_bytes(2, "little") + len(given).to_bytes(2, "little") + bytes(2) + body
+    everyone, users = bytes((1, 1, 0, 0, 0, 0, 0, 1)) + bytes(4), bytes((1, 2, 0, 0, 0, 0, 0, 5)) + bytes((32, 0, 0, 0, 33, 2, 0, 0))
+    low, medium, audited = entry(0x11, 3, level(0x1000)), entry(0x11, 3, level(0x2000)), entry(2, 0x43, everyone)
+    assert barrier.level_in(entries(audited)) is None and barrier.level_in(entries(audited, entry(2, 0x43, users))) is None
+    for before in ((), (audited,), (entry(2, 0x43, users), audited)):
+        assert barrier.level_in(entries(*before, low)) == 0x1000 and barrier.level_in(entries(*before, medium)) == 0x2000
+    assert barrier.level_in(entries(entry(0x11, 0x0B, level(0x1000)), medium)) == 0x2000  # (The first is for what is made inside.)
+    assert barrier.level_in(entries(entry(0x11, 3, everyone))) is None  # (No level's SID.)
+    whole = entries(audited, low)
+    assert all(barrier.level_in(whole[:end]) in (None, 0x1000) for end in range(len(whole))) and barrier.level_in(b"") is None
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows has these labels")
+def test_what_a_folder_audits_stays_when_its_level_is_put_right(tmp_path: Path) -> None:
+    import subprocess
+    folder = tmp_path / "cache"
+    (folder / "inside").mkdir(parents=True)
+    (folder / "inside" / "records.sqlite").write_text("a")
+
+    def shell(command: str) -> str:
+        made = subprocess.run(["powershell", "-NoProfile", "-Command", "$ErrorActionPreference='Stop'; " + command], capture_output=True,
+                              text=True, timeout=120)
+        if made.returncode:
+            pytest.skip(f"changing what is audited needs an administrator: {made.stderr[-200:]}")
+        return made.stdout.strip()
+    # (Set through .NET: ``Get-Acl -Audit`` and ``Set-Acl`` ask for the privilege themselves.)
+    rule = ("New-Object System.Security.AccessControl.FileSystemAuditRule('Everyone','Write','ContainerInherit,ObjectInherit',"
+            "'None','Success,Failure')")
+    count = f"@((Get-Acl -Audit -LiteralPath '{folder}').Audit).Count"
+    assert shell(f"$acl = Get-Acl -Audit -LiteralPath '{folder}'; $acl.AddAuditRule(({rule})); Set-Acl -LiteralPath '{folder}' "
+                 f"-AclObject $acl; {count}") == "1"
+    assert not barrier.is_low(str(folder)) and barrier.usual_label(str(folder)) == 0
+    barrier._label([str(folder)], "LW")
+    assert barrier.is_low(str(folder)) and barrier.is_low(str(folder / "inside" / "records.sqlite")) and shell(count) == "1"
+    assert barrier.usual_label(str(folder)) >= 1
+    assert not any(barrier.is_low(str(path)) for path in (folder, *folder.rglob("*"))) and shell(count) == "1"
+
+
 def test_a_macs_profile_closes_its_private_places_first() -> None:
     profile = barrier.sandbox_profile(["/private/tmp/h/compute"], ["/usr", '/Users/a/a "quoted" folder'])
     rules = profile.splitlines()

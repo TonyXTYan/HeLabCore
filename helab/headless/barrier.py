@@ -235,9 +235,10 @@ class _Program(ctypes.Structure):
     _fields_ = [("length", ctypes.c_uint16), ("filter", ctypes.POINTER(_Filter))]
 
 
-def call_filter(machine: str, pid: int, metadata: bool) -> list[tuple[int, int, int, int]]:
+def call_filter(machine: str, pid: int, metadata: bool, leads: bool = True) -> list[tuple[int, int, int, int]]:
     """The filter's instructions (code, steps if so, steps if not, value) for process ``pid``. ``metadata``: whether files'
-    modes and times may change. New threads are let through, new processes not."""
+    modes and times may change; ``leads``: whether its process group is its own, which ``kill(0, …)`` then may signal. New
+    threads are let through, new processes not."""
     load, equal, at_least, has, give = 0x20, 0x15, 0x35, 0x45, 0x06
     allow, refuse, unknown = 0x7FFF0000, 0x00050000 | errno.EPERM, 0x00050000 | errno.ENOSYS
     number, architecture, first, second = 0, 4, 16, 24  # (Where ``struct seccomp_data`` has them; an argument's low half.)
@@ -250,7 +251,8 @@ def call_filter(machine: str, pid: int, metadata: bool) -> list[tuple[int, int, 
     steps += [(equal, 0, 1, _CLONE3), (give, 0, 0, unknown)]
     steps += [(equal, 0, 4, _CLONE[machine]), (load, 0, 0, first), (has, 1, 0, 0x00010000), (give, 0, 0, refuse), (give, 0, 0, allow)]
     for call in _ON_A_PROCESS[machine]:
-        steps += [(equal, 0, 5, call), (load, 0, 0, first), (equal, 2, 0, 0), (equal, 1, 0, pid), (give, 0, 0, refuse), (give, 0, 0, allow)]
+        own = 0 if leads or call != _ON_A_PROCESS[machine][0] else pid
+        steps += [(equal, 0, 5, call), (load, 0, 0, first), (equal, 2, 0, own), (equal, 1, 0, pid), (give, 0, 0, refuse), (give, 0, 0, allow)]
     for call, requests in ((_FCNTL[machine], _FCNTL_REQUESTS), (_IOCTL[machine], _IOCTL_REQUESTS)):
         steps += [(equal, 0, 2 * len(requests) + 2, call), (load, 0, 0, second)]
         for request in requests:
@@ -261,10 +263,12 @@ def call_filter(machine: str, pid: int, metadata: bool) -> list[tuple[int, int, 
 
 def _filter_calls(metadata: bool) -> None:
     """Refuse those calls from now on. After ``PR_SET_NO_NEW_PRIVS``, in the process's only thread."""
+    if sys.platform != "linux":
+        raise BarrierUnavailable("not Linux")
     machine = platform.machine()
     if machine not in _AUDIT_ARCH or sys.maxsize < 2 ** 32:
         raise BarrierUnavailable(f"HeLab knows no filter for {machine}")
-    steps = [_Filter(*step) for step in call_filter(machine, os.getpid(), metadata)]
+    steps = [_Filter(*step) for step in call_filter(machine, os.getpid(), metadata, os.getpgrp() == os.getpid())]
     program = _Program(len(steps), (_Filter * len(steps))(*steps))
     libc = ctypes.CDLL(None, use_errno=True)
     if libc.prctl(22, ctypes.c_ulong(2), ctypes.byref(program), ctypes.c_ulong(0), ctypes.c_ulong(0)) != 0:
@@ -418,9 +422,34 @@ def _label(paths: Iterable[str], level: str) -> None:
     set_info = advapi32.SetNamedSecurityInfoW
     set_info.argtypes = [wintypes.LPWSTR, ctypes.c_int, wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
                          ctypes.c_void_p]
-    for path in paths:
-        if code := set_info(ctypes.create_unicode_buffer(path), 1, 0x10, None, None, None, sacl):
-            raise BarrierUnavailable(f"the folder's label: {ctypes.FormatError(code).strip()}")
+    free = ctypes.WinDLL("kernel32", use_last_error=True).LocalFree
+    free.argtypes = [ctypes.c_void_p]
+    try:
+        # (Of the list that also holds what is audited, only the label is replaced: LABEL_SECURITY_INFORMATION.)
+        for path in paths:
+            if code := set_info(ctypes.create_unicode_buffer(path), 1, 0x10, None, None, None, sacl):
+                raise BarrierUnavailable(f"the folder's label: {ctypes.FormatError(code).strip()}")
+    finally:
+        free(descriptor)
+
+
+def level_in(entries: bytes) -> int | None:
+    """The integrity level (the last number of its SID) that a system access list gives; None without one. ``entries`` is the
+    whole ``ACL``. Other entries (what is audited) are passed over, and a label that is only for what is made inside."""
+    if len(entries) < 8:
+        return None
+    size, count = min(int.from_bytes(entries[2:4], "little"), len(entries)), int.from_bytes(entries[4:6], "little")
+    place = 8
+    for _ in range(count):
+        length = int.from_bytes(entries[place + 2:place + 4], "little")
+        if length < 4 or place + length > size:
+            break
+        kind, flags, sid = entries[place], entries[place + 1], entries[place + 8:place + length]
+        # (SYSTEM_MANDATORY_LABEL_ACE_TYPE; not INHERIT_ONLY_ACE; S-1-16-<level>.)
+        if kind == 0x11 and not flags & 0x08 and len(sid) >= 12 and sid[:8] == bytes((1, 1, 0, 0, 0, 0, 0, 16)):
+            return int.from_bytes(sid[8:12], "little")
+        place += length
+    return None
 
 
 def is_low(path: str) -> bool:
@@ -438,10 +467,10 @@ def is_low(path: str) -> bool:
             return False
         raise BarrierUnavailable(f"the folder's label: {ctypes.FormatError(code).strip()}")
     try:
-        if not sacl.value or int.from_bytes(ctypes.string_at(sacl.value + 4, 2), "little") == 0:
+        if not sacl.value:
             return False
-        # (An ACL's header is 8 bytes; its entry's 4, then 4 of what it refuses, then the SID, whose first number is at 8.)
-        return int.from_bytes(ctypes.string_at(sacl.value + 8 + 8 + 8, 4), "little") <= 0x1000
+        level = level_in(ctypes.string_at(sacl.value, int.from_bytes(ctypes.string_at(sacl.value + 2, 2), "little")))
+        return level is not None and level <= 0x1000
     finally:
         kernel32.LocalFree(descriptor)
 
