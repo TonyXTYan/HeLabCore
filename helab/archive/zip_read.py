@@ -97,6 +97,25 @@ def _name(info: zipfile.ZipInfo) -> str:
     return "" if ".." in parts else "/".join(parts)
 
 
+class _Packed:
+    """A part of an open file, read in blocks as it is asked for: a packed file may be larger than memory. Others read the
+    same open file meanwhile, so each read is under their lock and seeks first."""
+
+    def __init__(self, file: BinaryIO, lock: Any, start: int, size: int) -> None:
+        self._file, self._lock, self._at, self._left = file, lock, start, size
+
+    def read(self, size: int = -1) -> bytes:
+        wanted = self._left if size < 0 else min(size, self._left)
+        with self._lock:
+            self._file.seek(self._at)
+            data = self._file.read(wanted)
+        if len(data) != wanted:
+            raise zipfile.BadZipFile("cut short")
+        self._at += wanted
+        self._left -= wanted
+        return data
+
+
 class _ZstdFile(io.RawIOBase):
     """A Zstandard entry's bytes, for the Pythons whose ``zipfile`` can't read one (before 3.14)."""
 
@@ -109,7 +128,7 @@ class _ZstdFile(io.RawIOBase):
                                "package isn't installed)", archive.path) from None
         self._info, self._crc, self._left = info, 0, info.file_size
         self._errors: tuple[type[BaseException], ...] = (zstandard.ZstdError,)
-        packed = archive.packed(info)
+        packed: Any = archive.packed(info)
         self._stream: Any = zstandard.ZstdDecompressor().stream_reader(packed, read_across_frames=True)
 
     def readable(self) -> bool:
@@ -248,19 +267,15 @@ class ZipArchive:
         return {file.name: file.mtime_ns for file in self.manifest.files
                 if file.name in infos and infos[file.name].file_size == file.size}
 
-    def packed(self, info: zipfile.ZipInfo) -> bytes:
-        """An entry's bytes as stored, still compressed (one shot's: small beside the run)."""
+    def packed(self, info: zipfile.ZipInfo) -> _Packed:
+        """An entry's bytes as stored, still compressed."""
         with self._lock:
             self._file.seek(info.header_offset)
             header = self._file.read(30)
             if len(header) < 30 or header[:4] != b"PK\3\4":
                 raise zipfile.BadZipFile("no file where the zip's list says one starts")
             name_size, extra_size = struct.unpack_from("<HH", header, 26)
-            self._file.seek(name_size + extra_size, os.SEEK_CUR)
-            data = self._file.read(info.compress_size)
-        if len(data) != info.compress_size:
-            raise zipfile.BadZipFile("cut short")
-        return data
+        return _Packed(self._file, self._lock, info.header_offset + 30 + name_size + extra_size, info.compress_size)
 
     def open(self, name: str) -> MemberFile:
         member = self.files.get(name)

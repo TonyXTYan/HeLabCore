@@ -136,7 +136,8 @@ def main() -> None:
         elif operation == "raw_fill":  # (Caching v2: a folder's raw files into store-v4's raw layers.)
             raw_fill(request["path"], request["cache"])
         elif operation == "archive_check":
-            archive_check(request["path"], request["target"], compression=str(request.get("compression") or ""))
+            archive_check(request["path"], request["target"], compression=str(request.get("compression") or ""),
+                          kinds=request.get("kinds"))
         elif operation == "archive_copy":  # (Copy a run folder, checked file by file.)
             archive_copy(request)
         elif operation == "zip_benchmark":  # (How each compression does on a run and a drive.)

@@ -26,7 +26,7 @@ import os
 import shutil
 import stat
 import time
-from typing import Any, Callable, Iterator, Mapping, NoReturn
+from typing import Any, Callable, Collection, Iterator, Mapping, NoReturn
 
 from helab.archive import diskio, manifest as manifests, records
 from helab.archive.manifest import FileEntry, Manifest, same_name, system_file
@@ -36,6 +36,7 @@ from helab.io_ops.events import TransferCheckedEvent, TransferPhase
 from helab.io_ops.infra import Emit, Heartbeat, _entry_stat, _guard, _lstat, _read_gate, _scandir, _trace, _traced_error, emit
 from helab.utils import file_kinds
 from helab.utils.number_format import byte_size
+from helab.utils.time_format import duration
 
 BLOCK = 1024 * 1024
 PROGRESS_SECONDS = 0.25
@@ -85,6 +86,32 @@ def staging_path(target: str) -> str:
 
 def mark_name(task: str) -> str:
     return f".helab-move-{task}"
+
+
+def _make_staging(staging: str, task: str, crash: Crash) -> None:
+    """Make this task's staging folder with its mark already in it: under a name only this task uses (the mark's own),
+    then renamed. So a stop at any point leaves either nothing or a folder this task knows as its own."""
+    making = os.path.join(os.path.dirname(staging), mark_name(task))
+    _drop_making(staging, task)
+    os.mkdir(making)
+    crash("making")
+    with open(os.path.join(making, mark_name(task)), "x", encoding="utf-8"):
+        pass
+    crash("marked")
+    diskio.rename_new(making, staging)
+
+
+def _drop_making(staging: str, task: str) -> None:
+    """Remove what a stop in ``_make_staging`` left: a folder with this task's name, holding at most its empty mark."""
+    making = os.path.join(os.path.dirname(staging), mark_name(task))
+    _guard(making)
+    if not os.path.lexists(making):
+        return
+    try:
+        os.remove(os.path.join(making, mark_name(task)))
+    except FileNotFoundError:
+        pass
+    os.rmdir(making)
 
 
 def owned(path: str, task: str) -> bool:
@@ -166,10 +193,19 @@ def list_run(source: str, beat: Callable[[int], None], reason: str) -> Listing:
 
 
 def still_written(files: tuple[Found, ...], now: float) -> Found | None:
-    """A file changed within the settle time (HeLab never reads those), or None."""
+    """A file changed within the settle time, or dated in the future (``fingerprints._settled``: HeLab never reads
+    those), or None."""
     if fingerprints.SETTLE_SECONDS <= 0:
         return None
-    return next((file for file in files if 0 <= now - file.mtime_ns / 1e9 < fingerprints.SETTLE_SECONDS), None)
+    return next((file for file in files if now - file.mtime_ns / 1e9 < fingerprints.SETTLE_SECONDS), None)
+
+
+def _writing(file: Found, now: float, then: str) -> str:
+    """Why ``file`` (``still_written``) can't be read yet, and what to do ``then``."""
+    if (ahead := file.mtime_ns / 1e9 - now) > 1:
+        return (f"{file.name} is dated {duration(ahead)} ahead of this computer's clock, so HeLab can't tell whether it is "
+                f"still being written. Set the clock that is wrong, or wait until that time has passed. {then} then.")
+    return f"{file.name} is still being written. {then} once nothing writes to the folder."
 
 
 def _inside(path: str, folder: str) -> bool:
@@ -204,9 +240,9 @@ def _space_problem(parent: str, needed: int) -> tuple[int | None, str]:
     return free, ""
 
 
-def check(source: str, target: str, send: Emit = emit, compression: str = "") -> None:
+def check(source: str, target: str, send: Emit = emit, compression: str = "", kinds: Collection[str] | None = None) -> None:
     """What a copy of ``source`` to ``target`` would be, and why it can't be (``problem``). ``compression``: a pack
-    with it instead, whose size isn't known before (its space is only checked for a store)."""
+    with it instead, whose size isn't known before (its space is only checked for a store), of these ``kinds`` of files."""
     beat = Heartbeat(send, "archive check")
     now = time.time()
     problem = place_problem(source, target)
@@ -217,24 +253,25 @@ def check(source: str, target: str, send: Emit = emit, compression: str = "") ->
     except TransferError as exc:
         problem = problem or str(exc)
     if listing is not None and not problem:
+        taken = [file for file in listing.files if kinds is None or kind_of(file.name) in kinds]
         free, problem = _space_problem(os.path.dirname(os.path.normpath(target)),
-                                       0 if compression and compression != "store" else listing.bytes)
+                                       0 if compression and compression != "store" else sum(file.size for file in taken))
         if not problem and not listing.files:
             problem = "The folder has no files to copy."
-        if not problem and (busy := still_written(listing.files, now)) is not None:
-            problem = f"{busy.name} is still being written. Try again once nothing writes to the folder."
+        if not problem and (busy := still_written(tuple(taken), now)) is not None:
+            problem = _writing(busy, now, "Try again")
         if not problem and not _writable(os.path.dirname(os.path.normpath(target))):
             problem = "HeLab can't write there."
     newest = max(listing.files, key=lambda file: file.mtime_ns) if listing is not None and listing.files else None
-    kinds: dict[str, list[int]] = {}
+    counts: dict[str, list[int]] = {}
     for file in listing.files if listing is not None else ():
-        entry = kinds.setdefault(kind_of(file.name), [0, 0])
+        entry = counts.setdefault(kind_of(file.name), [0, 0])
         entry[0], entry[1] = entry[0] + 1, entry[1] + file.size
     event: TransferCheckedEvent = {
         "kind": "transfer_checked", "source": source, "target": target, "problem": problem, "free": free,
         "files": len(listing.files) if listing else 0, "bytes": listing.bytes if listing else 0,
         "folders": len(listing.folders) if listing else 0, "skipped": len(listing.skipped) if listing else 0,
-        "newest": newest.name if newest else "", "newest_age": now - newest.mtime_ns / 1e9 if newest else None, "kinds": kinds}
+        "newest": newest.name if newest else "", "newest_age": now - newest.mtime_ns / 1e9 if newest else None, "kinds": counts}
     send(event)
 
 
@@ -418,9 +455,8 @@ def _still_there(staging: str, copied: Copied) -> bool:
             and (info.st_size, info.st_mtime_ns) == (copied.entry.size, copied.kept_ns))
 
 
-def _tidy(staging: str, mark: str, listing: Listing) -> None:
-    """Take what the source no longer has out of this task's own unfinished copy."""
-    files = {file.name for file in listing.files}
+def _tidy(staging: str, mark: str, listing: Listing, files: Collection[str]) -> None:
+    """Take everything but the finished ``files`` and the source's folders out of this task's own unfinished copy."""
     folders = {name for name, _ in listing.folders}
     for folder, names, found in os.walk(staging, topdown=False):
         prefix = os.path.relpath(folder, staging).replace(os.sep, "/")
@@ -437,13 +473,15 @@ def _tidy(staging: str, mark: str, listing: Listing) -> None:
 
 
 def _names_lost(staging: str, listing: Listing) -> str:
-    """A source name the copy doesn't have as its own ("" if none): a drive that ignores capitals keeps one of
+    """A source file or folder the copy doesn't have as its own ("" if none): a drive that ignores capitals keeps one of
     ``A.txt`` and ``a.txt``, which reading back by name wouldn't notice."""
     found: list[str] = []
-    for folder, _, names in os.walk(staging):
+    for folder, folders, names in os.walk(staging):
         prefix = os.path.relpath(folder, staging).replace(os.sep, "/")
-        found += [same_name(name if prefix == "." else f"{prefix}/{name}") for name in names]
-    wanted = [same_name(file.name) for file in listing.files]
+        found += [same_name(name if prefix == "." else f"{prefix}/{name}")
+                  for name in (*names, *(f"{name}/" for name in folders))]
+    wanted = [same_name(name) for name in (*(file.name for file in listing.files),
+                                           *(f"{name}/" for name, _ in listing.folders))]
     lost = sorted(set(wanted) - set(found))
     twice = sorted(name for name in set(wanted) if wanted.count(name) > 1) if len(set(wanted)) < len(wanted) else []
     return (lost + twice)[0] if lost or twice else ""
@@ -507,26 +545,25 @@ def _run(record: Record, app_dir: str, send: Emit, crash: Crash) -> Record:
     listing = list_run(source, beat, "copy: listing")
     if not listing.files:
         raise TransferError("The folder has no files to copy.")
-    if (busy := still_written(listing.files, time.time())) is not None:
-        raise TransferError(f"{busy.name} is still being written. Resume once nothing writes to the folder.")
+    if (busy := still_written(listing.files, now := time.time())) is not None:
+        raise TransferError(_writing(busy, now, "Resume"))
     if problem := place_problem(source, target):
         raise TransferError(problem)
     if not os.path.lexists(staging):
-        os.mkdir(staging)
-        with open(os.path.join(staging, mark_name(record.id)), "x", encoding="utf-8"):
-            pass
+        _make_staging(staging, record.id, crash)
     elif not owned(staging, record.id):
         raise TransferError(f"Another unfinished copy is in the way ({staging}). Finish or discard it first.")
     crash("staging")
     mark = Mark(staging, record.id)
     try:
-        for name, _ in listing.folders:
-            os.makedirs(_join(staging, name), exist_ok=True)
-        _tidy(staging, mark_name(record.id), listing)
         kept = {file.name for file in listing.files
                 if (copied := mark.copied.get(file.name)) is not None
                 and (copied.entry.size, copied.entry.mtime_ns) == (file.size, file.mtime_ns)
                 and _still_there(staging, copied)}
+        # What is copied again, or gone from the source, goes first: it may be where a folder is now, and its space counts.
+        _tidy(staging, mark_name(record.id), listing, kept)
+        for name, _ in listing.folders:
+            os.makedirs(_join(staging, name), exist_ok=True)
         held = sum(file.size for file in listing.files if file.name in kept)
         _, problem = _space_problem(os.path.dirname(staging), listing.bytes - held)
         if problem:
@@ -579,16 +616,22 @@ def _run(record: Record, app_dir: str, send: Emit, crash: Crash) -> Record:
     for name, mtime_ns in reversed(listing.folders):
         _set_folder_date(_join(staging, name), mtime_ns)
     if os.path.lexists(target):
-        raise TransferError(f"“{os.path.basename(target)}” was made there meanwhile. The copy is complete and "
-                            "checked, and takes that name once it is free (Resume).")
+        raise _taken(target)
     try:
-        os.rename(staging, target)
+        diskio.rename_new(staging, target)
+    except FileExistsError:
+        raise _taken(target) from None
     except OSError as exc:
         _failed("The finished copy couldn't take its name", exc)
     crash("renamed")
     record = _placed(record, app_dir, send)
     _set_folder_date(target, listing.mtime_ns)
     return record
+
+
+def _taken(target: str) -> TransferError:
+    return TransferError(f"“{os.path.basename(target)}” was made there meanwhile. The copy is complete and "
+                         "checked, and takes that name once it is free (Resume).")
 
 
 def _placed(record: Record, app_dir: str, send: Emit) -> Record:
@@ -607,8 +650,8 @@ def discard(record: Record, app_dir: str, send: Emit = emit) -> Record:
     if not record.unfinished:
         raise ValueError("Only an unfinished copy can be discarded")
     staging = staging_path(record.target)
+    from helab.io_ops import packing
     if record.kind == "pack":
-        from helab.io_ops import packing
         complete = packing.gone_from(record)
     else:
         complete = owned(record.target, record.id)
@@ -618,6 +661,8 @@ def discard(record: Record, app_dir: str, send: Emit = emit) -> Record:
     if owned(staging, record.id):
         beat = Heartbeat(send, "copy: discarding")
         mark = os.path.join(staging, mark_name(record.id))
+        if record.kind == "pack":
+            packing.unclaim(record)
         for folder, names, files in os.walk(staging, topdown=False):
             for name in files:
                 beat(1)
@@ -631,13 +676,17 @@ def discard(record: Record, app_dir: str, send: Emit = emit) -> Record:
     elif not os.path.isdir(os.path.dirname(staging)):
         raise TransferError(f"{os.path.dirname(staging)} isn't there. Connect its drive first, so the unfinished copy "
                             "can be deleted.")
+    else:
+        _drop_making(staging, record.id)
     record = records.save(app_dir, record, step="discarded", error="")
     _send_state(record, send)
     return record
 
 
 def recheck(record: Record, app_dir: str, send: Emit = emit) -> Record:
-    """Read a finished copy's files again and compare them with its index (a drive can go bad later)."""
+    """Read a finished copy's files again and compare them with its index (a drive can go bad later). Files whose contents
+    differ are an ``error``. Changed dates and added files are ``drift``: the copied bytes are whole, but a raw file's date is
+    its shot's time, and an added raw file is one more shot, so the folder may load differently."""
     if record.step != "placed":
         raise ValueError("Only a finished copy can be checked")
     if record.kind == "pack":
@@ -661,14 +710,44 @@ def recheck(record: Record, app_dir: str, send: Emit = emit) -> Record:
         if not matches:
             bad.append(entry.name)
         progress.finished()
+    drift = _drift(record, manifest)
     if bad:
         error = (f"{len(bad):,} of {len(manifest.files):,} files no longer match what was copied: "
                  + ", ".join(bad[:5]) + (" …" if len(bad) > 5 else ""))
-        record = records.save(app_dir, record, error=error)
+        record = records.save(app_dir, record, error=error, drift=drift)
     else:
-        record = records.save(app_dir, record, error="", verified_at=time.time(), from_disk=from_disk)
+        record = records.save(app_dir, record, error="", drift=drift, verified_at=time.time(), from_disk=from_disk)
     _send_state(record, send)
     return record
+
+
+def _drift(record: Record, manifest: Manifest) -> str:
+    """How a finished copy's folder differs from its index in dates and added files, in words ("" if it doesn't)."""
+    allowed = 0 if record.dates_exact else DATE_TOLERANCE_NS  # (A coarse drive's dates were off from the start.)
+    then = {same_name(entry.name): entry.mtime_ns for entry in manifest.files}
+    dated: list[str] = []
+    added: list[str] = []
+    for file in list_run(record.target, lambda _count: None, "copy: checking again").files:
+        if (mtime_ns := then.get(same_name(file.name))) is None:
+            if file.name != mark_name(record.id):
+                added.append(file.name)
+        elif abs(file.mtime_ns - mtime_ns) > allowed:
+            dated.append(file.name)
+    said = []
+    if dated:
+        said.append(f"{_count(len(dated))} changed {'its' if len(dated) == 1 else 'their'} date since ({_some(dated)}), "
+                    "and a raw file's date is its shot's time")
+    if added:
+        said.append(f"{_count(len(added))} {'was' if len(added) == 1 else 'were'} added since ({_some(added)})")
+    return "; ".join(said)
+
+
+def _count(files: int) -> str:
+    return f"{files:,} file{'' if files == 1 else 's'}"
+
+
+def _some(names: list[str]) -> str:
+    return ", ".join(names[:5]) + (" …" if len(names) > 5 else "")
 
 
 def archive_copy(request: Mapping[str, Any], send: Emit = emit) -> None:

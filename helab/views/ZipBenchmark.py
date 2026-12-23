@@ -37,6 +37,9 @@ INTRO = ("Packs a sample of this run with each method on this computer, writes i
          "or the drive busy.")
 
 
+MAX_SCRATCH = 50  # Notes of test zips kept (a drive that never comes back).
+
+
 def saved_presets() -> Presets | None:
     return Presets.from_json(str(read_setting(app_settings(), ZIP_PRESETS_SETTING)))
 
@@ -46,6 +49,19 @@ def benchmark_of(copies: FolderCopies) -> ZipBenchmark:
     if not isinstance(copies.benchmark, ZipBenchmark):
         copies.benchmark = ZipBenchmark(copies)
     return copies.benchmark
+
+
+def noted_scratch() -> list[dict[str, str]]:
+    """Where comparisons left test zips that nothing has said are gone yet: each one's folder and id."""
+    try:
+        found: Any = json.loads(str(read_setting(app_settings(), ZIP_SCRATCH_SETTING)) or "[]")
+        return [{"place": str(one["place"]), "id": str(one["id"])} for one in found]
+    except (KeyError, TypeError, ValueError):
+        return []
+
+
+def note_scratch(noted: list[dict[str, str]]) -> None:
+    app_settings().setValue(ZIP_SCRATCH_SETTING, json.dumps(noted[-MAX_SCRATCH:]) if noted else "")
 
 
 class ZipBenchmark(QObject):
@@ -75,11 +91,12 @@ class ZipBenchmark(QObject):
         self._generation += 1
         self.source, self.place, self.task = source, place, uuid4().hex
         # Noted first, so that whatever stops the helper or HeLab, the test zips can still be found.
-        app_settings().setValue(ZIP_SCRATCH_SETTING, json.dumps({"place": place, "id": self.task}))
+        # Those of earlier ones stay noted: their drive may be away now.
+        note_scratch([*noted_scratch(), {"place": place, "id": self.task}])
         if not self.service.submit(self.owner, self._generation, source, "zip_benchmark",
                                    {"action": "run", "place": place, "id": self.task, "choices": list(CANDIDATES),
                                     "sample_bytes": sample_bytes}, timeout=300.0):
-            app_settings().setValue(ZIP_SCRATCH_SETTING, "")
+            note_scratch([one for one in noted_scratch() if one["id"] != self.task])
             return "HeLab's work queue is full. Try again in a moment."
         self.running, self.now, self.error, self.sample, self.finished_at = True, "", "", None, 0.0
         self.measured = []
@@ -91,25 +108,20 @@ class ZipBenchmark(QObject):
             self.service.cancel(self.owner)
 
     def clean_leftover(self) -> None:
-        """Delete the test zips of an earlier comparison that didn't say they are gone."""
+        """Delete the test zips of earlier comparisons that nothing has said are gone."""
         if self.running or self.service.offline:
             return
-        try:
-            noted: Any = json.loads(str(read_setting(app_settings(), ZIP_SCRATCH_SETTING)))
-            place, task = str(noted["place"]), str(noted["id"])
-        except (KeyError, TypeError, ValueError):
-            return
-        self.service.submit(f"{self.owner}:clean:{task}", 0, place, "zip_benchmark",
-                            {"action": "clean", "place": place, "id": task})
+        for one in noted_scratch():
+            self.service.submit(f"{self.owner}:clean:{one['id']}", 0, one["place"], "zip_benchmark",
+                                {"action": "clean", **one})
 
     def _event(self, request: IORequest, event: dict[str, Any]) -> None:
         if not request.owner.startswith(self.owner):
             return
         kind = event["kind"]
         if kind == "zip_benchmark_cleaned":
-            noted = str(read_setting(app_settings(), ZIP_SCRATCH_SETTING))
-            if event["gone"] and str(event["id"]) in noted:
-                app_settings().setValue(ZIP_SCRATCH_SETTING, "")
+            if event["gone"]:
+                note_scratch([one for one in noted_scratch() if one["id"] != str(event["id"])])
             return
         if request.owner != self.owner or request.generation != self._generation or not self.running:
             return

@@ -127,12 +127,13 @@ class FolderCopies(QObject):
 
     # What the user asks for
 
-    def check(self, source: str, target: str, compression: str = "") -> str:
-        """Ask what a copy of ``source`` to ``target`` would be (``compression``: a pack with it); ``checked`` answers
-        with the returned token."""
+    def check(self, source: str, target: str, compression: str = "", kinds: Sequence[str] | None = None) -> str:
+        """Ask what a copy of ``source`` to ``target`` would be (``compression``: a pack with it, of these ``kinds``);
+        ``checked`` answers with the returned token."""
         token = uuid4().hex
         if not self.service.submit(f"{self.owner}:check:{token}", 0, source, "archive_check",
-                                   {"target": target, "compression": compression}, priority=True):
+                                   {"target": target, "compression": compression,
+                                    "kinds": None if kinds is None else list(kinds)}, priority=True):
             token = ""
         return token
 

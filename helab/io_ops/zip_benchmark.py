@@ -47,9 +47,11 @@ def scratch_path(place: str, task: str) -> str:
 
 def clean(place: str, task: str) -> bool:
     """Delete this measurement's own folder: only the two files HeLab makes there, never anything else. Whether it
-    is gone."""
+    is gone, which nobody can say while its drive isn't connected."""
     folder = scratch_path(place, task)
     _guard(folder)
+    if not os.path.isdir(place):
+        return False
     if not os.path.isfile(os.path.join(folder, MARK)) or os.path.islink(folder):
         try:
             os.rmdir(folder)  # (Killed before its mark: empty.)
