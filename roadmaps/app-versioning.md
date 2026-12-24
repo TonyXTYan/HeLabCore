@@ -54,8 +54,8 @@ Priority and completion: [overview](_readme.md).
 
 ## Runtime and build provenance
 
-`helab/build_info.py` is independent of Qt, caches and Dash. `setup.py` reads the
-package version and stamps wheel build output. `HeLab.spec` reads the same version
+`helab/build_info.py` is independent of Qt, caches and Dash. `pyproject.toml` reads the
+package version and `setup.py` stamps wheel build output. `HeLab.spec` reads the same version
 and stamps its work directory, then bundles the stamp as `helab/_build_info.json`.
 JSON is used instead of the originally proposed generated Python module: it can
 be validated as data and need not be written into or imported from the source tree.

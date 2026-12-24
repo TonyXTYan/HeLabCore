@@ -1,4 +1,4 @@
-"""What the installed ``helab`` command runs (``setup.py``'s console script).
+"""What the installed ``helab`` command runs (``pyproject.toml``'s script).
 
 ``helab.main`` handles the commands (``helab convert``, ``helab cache``, ``--help``…) as it is imported. The
 command's own script is imported again by every process Python's ``spawn`` starts for it, the converter's workers

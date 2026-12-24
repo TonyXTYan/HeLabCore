@@ -185,7 +185,7 @@ How to use it:
   (2026-12-22, any OS). The record (Plot info, the tooltip) is right. Workaround: check Plot info, or choose the TXY again.
   Fix: label the data shown, and have Rerun load the chosen TXY first.
 - [ ] **An update killed while it rebuilds the environment leaves new code on the old packages** (2026-12-22, git
-  checkouts, only when `requirements.lock` or `setup.py` changed). The next start doesn't say so, and the updater answers
+  checkouts, only when `requirements.lock`, `pyproject.toml` or `setup.py` changed). The next start doesn't say so, and the updater answers
   "already on that version". Workaround: `uv pip install -r requirements.lock -e .` in the checkout. Fix: build before
   moving the code, with a marker that makes the next start finish it.
 - [ ] **HeLab's TXY written beside the raw files counts as current by date alone** (2026-12-22; only folders set to

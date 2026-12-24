@@ -39,7 +39,7 @@ carries the decision.
 
 ## Setup and commands
 
-Python 3.11 to 3.14 are supported (`setup.py`: `>=3.11`). 3.13 is the default: the release is built
+Python 3.11 to 3.14 are supported (`pyproject.toml`, which holds the package's details; `setup.py` repeats `>=3.11` for installed updaters). 3.13 is the default: the release is built
 with it. One `requirements.lock`, compiled for 3.11 (`--universal`), serves all four; it pins NumPy,
 SciPy and contourpy separately for 3.11 (their last 3.11 releases) and nothing else differs. 3.11 has
 no `sqlite3.Connection.setconfig`, so store reads there use `mode=ro` (`helab/utils/sqlite_read.py`). Use uv, as in the README's "Install from source":

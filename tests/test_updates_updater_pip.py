@@ -19,7 +19,7 @@ from typing import Any
 
 import pytest
 
-from test_updates_updater import REPO_URL, SETUP, Lab, why
+from test_updates_updater import REPO_URL, PYPROJECT, SETUP, Lab, why
 
 FAKE_UV_PIP = r'''
 import json, os, re, shutil, subprocess, sys, tempfile, venv
@@ -333,12 +333,13 @@ def test_a_package_whose_local_file_is_gone_is_refused(lab: PipLab) -> None:
     assert "labtool (" in " ".join(plan["refusals"])
 
 
-def test_an_update_keeps_an_installed_extra_with_its_own_lock(lab: PipLab) -> None:
+@pytest.mark.parametrize("named", [{"setup.py": SETUP}, {"pyproject.toml": PYPROJECT}], ids=["setup.py", "pyproject.toml"])
+def test_an_update_keeps_an_installed_extra_with_its_own_lock(lab: PipLab, named: dict[str, str]) -> None:
     """``helab[agent]``: a package the extra needs only from the new version on comes with it."""
     info = next(lab.pip_venv.rglob("helab-0.0.1.dist-info"))
     with (info / "METADATA").open("a") as file:
         file.write('Provides-Extra: agent\nRequires-Dist: labextra; extra == "agent"\n')
-    target = lab.publish("0.0.2", tag=True, lock="a", files={"setup.py": SETUP, "requirements-agent.lock": "labextra==1.3\nnewer==1.0\n"})
+    target = lab.publish("0.0.2", tag=True, lock="a", files={**named, "requirements-agent.lock": "labextra==1.3\nnewer==1.0\n"})
     last = lab.run(target=target)
     assert last["outcome"] == "updated", why(last)
     [build] = [call for call in lab.uv_entries() if call["argv"][:2] == ["pip", "install"]]

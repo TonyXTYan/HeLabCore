@@ -374,6 +374,7 @@ def test_a_commit_not_on_the_branch_is_refused(lab: Lab) -> None:
 
 # -- Extras (a plugin installed with HeLab) --------------------------------------------------------------
 
+PYPROJECT = '[project]\nname = "helab"\n[project.optional-dependencies]\nagent = ["mcp>=2"]\n'
 SETUP = 'setup(extras_require={"agent": ["mcp>=2"], "gone-later": ["other"]})\n'
 
 
@@ -404,6 +405,17 @@ def test_an_update_that_rebuilds_the_venv_keeps_an_installed_extra(lab: Lab) -> 
     assert "Keeping HeLab's extras: agent" in last["_log"]
 
 
+def test_an_update_keeps_an_extra_that_pyproject_names(lab: Lab) -> None:
+    """The build takes extras from pyproject.toml, so an extra only setup.py's text still names is gone."""
+    with_extra(lab, "mcp", "other")
+    target = lab.publish("0.0.2", files={"pyproject.toml": PYPROJECT, "setup.py": SETUP,
+                                         "requirements-agent.lock": "mcp==2.4.1\n"})
+    assert lab.dry_run(mode="branch", branch="main", target=target)["rebuild"]
+    last = lab.run(mode="branch", branch="main", target=target)
+    assert last["outcome"] == "updated", why(last)
+    assert installed_with(lab) == ["-r", "requirements.lock", "-r", "requirements-agent.lock", "-e", "checkout[agent]"]
+
+
 def test_an_extra_whose_packages_arent_there_isnt_added(lab: Lab) -> None:
     with_extra(lab, "other")
     target = lab.publish("0.0.2", lock="b", files={"setup.py": SETUP})
@@ -431,6 +443,13 @@ def test_an_extras_own_lock_rebuilds_only_a_venv_that_has_it(lab: Lab) -> None:
     target = lab.publish("0.0.3", files={"requirements-agent.lock": "mcp==2.4.2\n"})
     assert not lab.dry_run(mode="branch", branch="main", target=target)["rebuild"]
     with_extra(lab, "mcp")
+    assert lab.dry_run(mode="branch", branch="main", target=target)["rebuild"]
+
+
+@pytest.mark.parametrize("name", ["pyproject.toml", "setup.py"])
+def test_a_change_to_the_package_alone_rebuilds_the_venv(lab: Lab, name: str) -> None:
+    """New entry points or package data without a new lock: only a reinstall brings them."""
+    target = lab.publish("0.0.2", files={name: "# changed\n"})
     assert lab.dry_run(mode="branch", branch="main", target=target)["rebuild"]
 
 
@@ -473,21 +492,29 @@ def test_a_lock_made_for_one_other_python_is_refused(lab: Lab) -> None:
     assert "needs Python 3.99;" in refusals
 
 
-def test_a_version_needing_a_newer_python_is_refused(lab: Lab) -> None:
-    target = lab.publish("0.0.2", files={"setup.py": "setup(python_requires='>=3.99')\n"})
+@pytest.mark.parametrize("files", [
+    {"setup.py": "setup(python_requires='>=3.99')\n"},
+    {"pyproject.toml": '[project]\nrequires-python = ">=3.99"\n'},
+    # (The build goes by pyproject.toml; without the line there, by setup.py's.)
+    {"pyproject.toml": '[project]\nrequires-python = ">=3.99"\n', "setup.py": "setup(python_requires='>=3.11')\n"},
+    {"pyproject.toml": '[project]\ndynamic = ["requires-python"]\n', "setup.py": "setup(python_requires='>=3.99')\n"},
+    {"pyproject.toml": "not toml", "setup.py": "setup(python_requires='>=3.99')\n"},
+], ids=["setup.py", "pyproject.toml", "both", "dynamic", "unreadable"])
+def test_a_version_needing_a_newer_python_is_refused(lab: Lab, files: dict[str, str]) -> None:
+    target = lab.publish("0.0.2", files=files)
     refusals = " ".join(lab.dry_run(mode="branch", branch="main", target=target)["refusals"])
     assert "needs Python 3.99 or newer" in refusals
 
 
 @pytest.mark.parametrize("mode", ["branch", "releases"])
 def test_this_versions_own_lock_and_setup_are_no_reason_to_refuse(lab: Lab, mode: str) -> None:
-    """HeLab's real lock and setup.py as the new version: no Python refusal on any Python they support.
+    """HeLab's real lock, pyproject.toml and setup.py as the new version: no Python refusal on any Python they support.
     The lock must have no ``--python-version`` header, which every updater up to 0.0.8 reads as the one
     Python allowed (``python_minor``); each runs from the checkout it updates, so a new updater can't fix it."""
     lock = (REPO / "requirements.lock").read_text()
     assert python_minor_of(lock) == ""
-    target = lab.publish("0.0.2", lock=lock.rstrip("\n"), files={"setup.py": (REPO / "setup.py").read_text()},
-                         tag=True)
+    target = lab.publish("0.0.2", lock=lock.rstrip("\n"), tag=True,
+                         files={name: (REPO / name).read_text(encoding="utf-8") for name in ("pyproject.toml", "setup.py")})
     request = {"mode": "branch", "branch": "main", "target": target} if mode == "branch" else {"tag": "v0.0.2", "target": target}
     refusals = lab.dry_run(**request)["refusals"]
     assert not any("needs Python" in refusal for refusal in refusals), refusals
