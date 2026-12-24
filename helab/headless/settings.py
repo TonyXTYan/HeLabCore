@@ -32,6 +32,7 @@ class RunSettings:
         ram_budget: HeLab's RAM budget (bytes).
         ram_limits: HeLab's RAM limits in percent.
         total_ram: The computer's RAM (bytes).
+        deletable: What marking an original as deletable adds to its name.
     """
     store: str
     store_note: str
@@ -46,6 +47,7 @@ class RunSettings:
     ram_budget: int
     ram_limits: Mapping[str, int] = field(default_factory=dict)
     total_ram: int = 0
+    deletable: str = " (deletable)"
 
     def to_json(self) -> dict[str, Any]:
         """Plain values, for the reader."""
@@ -69,7 +71,7 @@ def read_run_settings() -> RunSettings:
     from helab.utils.cache_store import LAYOUT_VERSION, store_root_for
     from helab.utils.lab_parameters import read_lab_constants, unusable_lab_constants
     from helab.utils.ram_limits import total_ram
-    from helab.utils.settings_defaults import (CACHE_POLICY_SETTING, SETTLE_SECONDS_SETTING, WORK_OFFLINE_SETTING,
+    from helab.utils.settings_defaults import (CACHE_POLICY_SETTING, DELETABLE_SUFFIX_SETTING, SETTLE_SECONDS_SETTING, WORK_OFFLINE_SETTING,
                                                read_setting)
     from helab.utils.settings_store import app_settings
     from helab.utils.settle_time import DEFAULT_SETTLE_SECONDS, settle_seconds
@@ -119,4 +121,5 @@ def read_run_settings() -> RunSettings:
         user_profiles=tuple(profile.to_dict() for profile in library.values()),
         backend=constants.read_convert_backend(settings), temps=constants.DIR_TEMPS,
         settle_seconds=settle_seconds(read_setting(settings, SETTLE_SECONDS_SETTING)) or DEFAULT_SETTLE_SECONDS,
-        ram_budget=constants.read_ram_budget(settings, total), ram_limits=asdict(ram_limits), total_ram=total)
+        ram_budget=constants.read_ram_budget(settings, total), ram_limits=asdict(ram_limits), total_ram=total,
+        deletable=str(read_setting(settings, DELETABLE_SUFFIX_SETTING, typed=True)))

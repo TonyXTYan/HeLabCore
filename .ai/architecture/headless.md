@@ -148,6 +148,8 @@ All three folders are in `<app folder>/plugins/agent/`.
   name that could mislead (control or direction characters, over 120 long, `#`) is told cleaned, with a hash to ask by.
   A name that isn't a single one (an archive's `C:`) is passed over (`one_name`). A run that is the allowed folder itself goes
   by the person's label for it, not by the folder's name.
+- **A zipped run** is a folder here too (`io_ops/archives`). The reader closes every zip after each request, since Windows can't
+  move or delete an open one. A folder marked deletable, with today's `deletable_suffix` or HeLab's own, is listed and not loaded.
 - **A script an agent wrote** (`RunRequest.unread`) runs only where the barrier is `whole`: every write and read elsewhere is
   refused by the system, on any drive. Never on Windows, whose integrity level a network drive's server doesn't know. The
   service refuses it first, the compute process again by the barrier it has. A person's ticked folder needs only `writes`.

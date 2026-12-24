@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import sys
 from typing import Any
+import zipfile
 
 import pytest
 
@@ -15,6 +16,8 @@ from helab.headless import browse
 from helab.headless.access import Access, AllowedFolder, access_file, allow, clean_name, read_access, write_access
 from helab.headless.errors import HeadlessError
 from helab.headless.session import Headless, Limits, RunRequest
+from helab.utils.settings_defaults import DELETABLE_SUFFIX_SETTING
+from helab.utils.settings_store import app_settings
 from test_convert_helab import write_raw
 
 
@@ -98,6 +101,31 @@ def test_a_folder_marked_deletable_is_listed_and_not_loaded(headless: Headless, 
     assert headless.runs(place)["runs"][0]["deletable"] is True
     with pytest.raises(HeadlessError, match="marked deletable"):
         headless.check(place, "run a (deletable)")
+
+
+def test_a_changed_suffix_and_the_usual_one_both_mark_a_folder(headless: Headless, tmp_path: Path) -> None:
+    root, uuid = drive(tmp_path / "drive")
+    app_settings().setValue(DELETABLE_SUFFIX_SETTING, " (old)")
+    for name in ("run a (old)", "run b (deletable)"):
+        cloud_run(root / "open" / name, shots=1)
+        with pytest.raises(HeadlessError, match="marked deletable"):
+            headless.check(allowed(root / "open", uuid), name)
+    assert [item.get("deletable", False) for item in headless.runs(allowed(root / "open", uuid))["runs"]] == [False, True, True]
+
+
+def test_a_run_in_a_zip_gives_the_folders_numbers_and_isnt_kept_open(headless: Headless, tmp_path: Path) -> None:
+    root, uuid = drive(tmp_path / "drive")
+    run, zipped, place = root / "open" / "run a", root / "open" / "run z.zip", allowed(root / "open", uuid)
+    with zipfile.ZipFile(zipped, "w") as archive:
+        for file in sorted(run.iterdir()):
+            archive.write(file, file.name)
+    before = snapshot(root)
+    listed = headless.runs(place)["runs"]
+    assert [item["run"] for item in listed] == ["run a", "run z.zip"] and listed[0]["shots"] == listed[1]["shots"]
+    first, second = (headless.run(RunRequest(name, "helab.counts_per_shot", within=place)).answer for name in ("run a", "run z.zip"))
+    assert first["data_sha256"] == second["data_sha256"] and second["run"]["shots_used"] == 12
+    assert headless.check(place, "run z.zip")["shots"] == 12 and snapshot(root) == before
+    zipped.rename(root / "moved.zip")  # (Windows refuses this while the reader has it open.)
 
 
 def test_many_runs_come_in_pages(headless: Headless, tmp_path: Path) -> None:
