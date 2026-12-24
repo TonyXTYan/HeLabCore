@@ -22,7 +22,7 @@ pointing at its own `--help`) and exits 0, before Qt, settings, caches, Dash and
 `convert`/`cache` dispatch, so `helab convert --help` is still convert's own (`tests/test_versioning.py` runs it
 in a subprocess: no PyQt6, `helab.utils.constants`, `dash_server` or `cache_locks` loaded, no `running.lock`).
 
-The installed `helab` script runs `helab/entry.py`'s `main` (`setup.py`), which imports `helab.main` only when
+The installed `helab` script runs `helab/entry.py`'s `main` (`pyproject.toml`), which imports `helab.main` only when
 called. The script is imported again as `__mp_main__` by every process `spawn` starts for it, so a script that
 imports `helab.main` at its top dispatches `convert` again inside each converter worker, and nothing is converted
 once two shots wait (fixed in v0.0.13a1). An editable install made before that keeps its old script until
@@ -204,7 +204,7 @@ Landed `ba22460` (the App Updates floor; Q65.1 (b), Q65.3, Q68.1–Q68.12; [plan
   Python's venv, both only when the command names `helab`; on Windows image paths plus each Python's loaded modules by
   path); refusals (local changes, untracked files a checkout would overwrite, renames included, SSH or elevated,
   another HeLab, `git` missing, `uv` missing only when the venv must be rebuilt, Q68.11); the venv rebuilt beside the
-  old one only when `REBUILD_FILES` (`requirements.lock`, `setup.py`, Q68.5) changed (`uv venv --relocatable`, the
+  old one only when `REBUILD_FILES` (`requirements.lock`, `pyproject.toml`, `setup.py`, Q68.5) changed (`uv venv --relocatable`, the
   check in its own bytecode folder, swapped, a `venv` symlink kept), `DELETE_OLDER_VENV` (Q68.8); relaunch with the
   venv's Python, no console (`HELAB_UPDATE_TOKEN`, popped by `mark_started`, Q68.7); roll back if the new version
   exits before confirming, never killing a running HeLab (Q68.3); Restore via `previous.json` (branch mode by

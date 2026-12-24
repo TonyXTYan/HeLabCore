@@ -19,6 +19,7 @@ Standard library only.
 from __future__ import annotations
 
 import os
+import pathlib
 import sqlite3
 import sys
 
@@ -41,6 +42,13 @@ def empty(database: str | os.PathLike[str]) -> bool:
         return os.stat(database).st_size == 0
     except OSError:
         return False
+
+
+def file_uri(database: str | os.PathLike[str]) -> str:
+    """The ``file:`` URI of the very file every other call opens by this path. Percent-encoded, so "%", "?" or "#" in a
+    folder's name aren't read as URI syntax. Not through ``os.path.abspath``: it drops a ``..`` after a link by its text
+    alone, and the URI would name another folder's database than the one beside the files used."""
+    return pathlib.Path(database).absolute().as_uri()
 
 
 def connect_read_only(uri: str, timeout: float) -> sqlite3.Connection:

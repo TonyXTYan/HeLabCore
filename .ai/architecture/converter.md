@@ -505,7 +505,7 @@ Built-ins: `matlab-2019` (default), `matlab-2023-lab-edit`, and the plate profil
 `plates-2022`, `plates-2025` (equal to `matlab-2019` in output until calibrated; `plates-2025` marked
 uncalibrated in the profile manager by `profile.UNCALIBRATED`; every built-in's `calibrated` field,
 sent in events and provenance, is false), shipped as `helab/convert/builtin_profiles/*.json` (`builtin_files`, tested equal to the
-definitions; in `setup.py`'s package data and `HeLab.spec`'s datas). User profiles are JSON files in
+definitions; in `pyproject.toml`'s package data and `HeLab.spec`'s datas). User profiles are JSON files in
 `<app folder>/profiles` (`helab/convert/user_profiles.py`). Settings → TXY converter
 (`helab/views/ConverterTab.py`): the conversion profile, backend and output (the converter rows in
 [settings](settings.md)), and the profile manager (built-ins read-only; duplicate, validated edit with

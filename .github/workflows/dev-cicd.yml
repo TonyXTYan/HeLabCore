@@ -231,7 +231,7 @@ jobs:
       build-ref: ${{ needs.get-version.outputs.build_ref }}
       build-branch: ${{ needs.get-version.outputs.build_branch }}
 
-  # The other supported Pythons (setup.py: 3.11 to 3.14), required like 3.13 but run only for PRs
+  # The other supported Pythons (pyproject.toml: 3.11 to 3.14), required like 3.13 but run only for PRs
   # into main, which is how changes reach main, and for a run by hand: a push run records them as
   # skipped. Same lock, so a failure here is the Python version's, not a dependency's.
   compatibility-tests:

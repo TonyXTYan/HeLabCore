@@ -25,7 +25,7 @@ JSON line, changing nothing else. Without it, the updater:
    is checked again before the code moves and before the venv is swapped;
 4. checks every refusal again, records the previous state (``previous.json``), stashes if asked (never drops or
    pops a stash), moves the code (``git checkout --detach`` of the tag's checked commit, or ``git merge --ff-only``), runs
-   ``git submodule update``, and only when ``requirements.lock`` or ``setup.py`` changed builds a new venv beside
+   ``git submodule update``, and only when one of ``REBUILD_FILES`` changed builds a new venv beside
    the old one (``uv venv --relocatable``), checks it imports HeLab, and swaps it in (the old one kept for
    Restore; a ``venv`` symlink stays a symlink). The swap's renames are one step: one that fails undoes those
    before it;
@@ -67,6 +67,7 @@ import stat
 import subprocess
 import sys
 import time
+import tomllib
 from typing import Any
 from urllib.parse import urlsplit
 from urllib.request import url2pathname
@@ -94,7 +95,7 @@ GITHUB_HTTPS = re.compile(r"https://github\.com/(?P<owner>[A-Za-z0-9-]+)/(?P<nam
 TIMEOUTS = {"helab": 1800.0, "others": 120.0, "started": 180.0, "ready": 15.0}
 POLL = 0.25
 # What makes the venv be rebuilt (Q65.3, Q~5): a new lock, or new entry points or package data.
-REBUILD_FILES = ("requirements.lock", "setup.py")
+REBUILD_FILES = ("requirements.lock", "pyproject.toml", "setup.py")
 # Q~8 (a): a successful update that rebuilt the venv deletes the venv kept before the one it keeps. False keeps
 # every older one (renamed ``<venv>.previous-<UTC>``) until deleted by hand.
 DELETE_OLDER_VENV = True
@@ -934,10 +935,23 @@ def python_minor(job: Job, commit: str, where: Path | None = None) -> str:
     return match[1] if match else ""
 
 
+def project_table(pyproject: str) -> dict[str, Any]:
+    """The ``[project]`` table of a ``pyproject.toml``'s text; {} without one (versions up to v0.0.13a1) or when it
+    can't be read."""
+    try:
+        table = tomllib.loads(pyproject).get("project")
+    except tomllib.TOMLDecodeError:
+        return {}
+    return table if isinstance(table, dict) else {}
+
+
 def python_oldest(job: Job, commit: str, where: Path | None = None) -> tuple[int, int] | None:
-    """The oldest Python a commit supports, from its ``setup.py`` (``python_requires='>=3.12'``)."""
-    shown = git(job, "show", f"{commit}:setup.py", check=False, where=where).stdout
-    match = re.search(r"""python_requires\s*=\s*['"]>=\s*(\d+)\.(\d+)""", shown)
+    """The oldest Python a commit supports: its ``pyproject.toml``'s ``requires-python = ">=3.12"``, else its
+    ``setup.py``'s ``python_requires='>=3.12'`` (versions up to v0.0.13a1)."""
+    def shown(name: str) -> str:
+        return git(job, "show", f"{commit}:{name}", check=False, where=where).stdout
+    match = (re.search(r">=\s*(\d+)\.(\d+)", str(project_table(shown("pyproject.toml")).get("requires-python", "")))
+             or re.search(r"""python_requires\s*=\s*['"]>=\s*(\d+)\.(\d+)""", shown("setup.py")))
     return (int(match[1]), int(match[2])) if match else None
 
 
@@ -951,7 +965,7 @@ def running_refusals(job: Job, found: Plan) -> None:
 
 
 def python_refusal(job: Job, commit: str, where: Path | None = None) -> str:
-    """Why the running Python can't run ``commit`` (its lock's one Python, or ``setup.py``'s oldest), or ""."""
+    """Why the running Python can't run ``commit`` (its lock's one Python, or the oldest it supports), or ""."""
     have = f"{sys.version_info[0]}.{sys.version_info[1]}"
     if wanted := python_minor(job, commit, where):  # (A lock for one Python: up to 0.0.8.)
         if wanted != have:
@@ -1046,8 +1060,9 @@ def plan(job: Job, log: Log, *, running: bool) -> Plan:
         locks = [name for name in out(job, "diff", "--name-only", found.previous, found.target, "--",
                                       "requirements-*.lock").splitlines() if name != "requirements-docs.lock"]
         if locks:
-            shown = git(job, "show", f"{found.target}:setup.py", check=False).stdout
-            found.rebuild = any(f"requirements-{extra}.lock" in locks for extra in kept_extras(job, shown))
+            pyproject, setup = (git(job, "show", f"{found.target}:{name}", check=False).stdout
+                                for name in ("pyproject.toml", "setup.py"))
+            found.rebuild = any(f"requirements-{extra}.lock" in locks for extra in kept_extras(job, pyproject, setup))
     if found.rebuild:
         if not job.uv or not (shutil.which(job.uv[0]) or Path(job.uv[0]).is_file()):
             refuse("The new version needs new packages, and uv isn't installed (or HeLab can't find it).")
@@ -1287,9 +1302,14 @@ def missing_local(lines: list[str]) -> list[str]:
     return gone
 
 
+def _normal(name: str) -> str:
+    """A package's or extra's name as metadata compares it."""
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
 def requirement_name(line: str) -> str:
     match = re.match(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)", line)
-    return re.sub(r"[-_.]+", "-", match[1]).lower() if match and not line.lstrip().startswith(("-", "#")) else ""
+    return _normal(match[1]) if match and not line.lstrip().startswith(("-", "#")) else ""
 
 
 def build_pip_venv(job: Job, found: Plan, log: Log) -> Path:
@@ -1308,7 +1328,7 @@ def build_pip_venv(job: Job, found: Plan, log: Log) -> Path:
     def shown(name: str) -> str:
         done = git(job, "show", f"{found.target}:{name}", check=False, where=source)
         return done.stdout if done.returncode == 0 else ""
-    extras = kept_extras(job, shown("setup.py"))
+    extras = kept_extras(job, shown("pyproject.toml"), shown("setup.py"))
     if extras:
         log(f"Keeping HeLab's extras: {', '.join(extras)}")
     lock = "\n".join(filter(None, (shown(name) for name in ("requirements.lock", *(f"requirements-{extra}.lock" for extra in extras)))))
@@ -1382,11 +1402,19 @@ def target_version(job: Job, commit: str, where: Path | None = None) -> str:
     return match[1] if match else ""
 
 
-def kept_extras(job: Job, setup: str) -> list[str]:
-    """HeLab's extras the old venv has and the target's ``setup.py`` still names, so an update doesn't drop a plugin
-    installed with one. [] when the old venv can't be read (HeLab itself needs none)."""
+def kept_extras(job: Job, pyproject: str, setup: str) -> list[str]:
+    """HeLab's extras the old venv has and the target still names, so an update doesn't drop a plugin installed with
+    one. ``pyproject`` and ``setup`` are the target's ``pyproject.toml`` and ``setup.py``: the build takes extras from
+    the second only without a ``[project]`` table, or when that calls them dynamic. [] when the old venv can't be
+    read (HeLab itself needs none)."""
+    project = project_table(pyproject)
+    named = None
+    if project and "optional-dependencies" not in _strings(project.get("dynamic")):
+        named = {_normal(name) for name in project.get("optional-dependencies") or {}}
     return [extra for extra in _strings(inspect_venv(job, job.venv).get("extras"))
-            if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", extra) and re.search(rf"[\"']{re.escape(extra)}[\"']\s*:", setup)]
+            if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", extra)
+            and (_normal(extra) in named if named is not None
+                 else re.search(rf"[\"']{re.escape(extra)}[\"']\s*:", setup))]
 
 
 def build_venv(job: Job, commit: str, log: Log) -> Path:
@@ -1396,8 +1424,9 @@ def build_venv(job: Job, commit: str, log: Log) -> Path:
     new = Path(str(real) + ".new")
     if new.exists():
         shutil.rmtree(new)  # (This updater's own half-built folder from an earlier attempt.)
-    setup = job.checkout / "setup.py"
-    extras = kept_extras(job, setup.read_text(encoding="utf-8") if setup.is_file() else "")
+    pyproject, setup = (path.read_text(encoding="utf-8") if path.is_file() else ""
+                        for path in (job.checkout / "pyproject.toml", job.checkout / "setup.py"))
+    extras = kept_extras(job, pyproject, setup)
     locks = [name for name in ("requirements.lock", *(f"requirements-{extra}.lock" for extra in extras))
              if name == "requirements.lock" or (job.checkout / name).is_file()]
     if extras:

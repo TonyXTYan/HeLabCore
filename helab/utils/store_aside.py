@@ -9,7 +9,8 @@ never removes such a folder: ``kept_stores`` finds them for Settings › Cache a
 One process at a time decides (``store.lock`` in the app folder), and looks again once it holds the lock: two helpers
 may find the same store at once, and the second must not take the first one's new store. Every opening shares that lock
 until its first read (``in_place``), so none gets one store's database with the other's log. A database that is only busy,
-unreachable or of another layout is not lost. Standard library and ``cache_locks`` only.
+unreachable or of another layout is not lost. Standard library, ``sqlite_read`` and
+``cache_locks`` only.
 """
 from __future__ import annotations
 
@@ -23,6 +24,8 @@ import stat
 import time
 from typing import Iterator, TypedDict
 import uuid
+
+from helab.utils.sqlite_read import file_uri
 
 DATABASE = "records.sqlite"
 DATA_DIRS = ("datasets", "results", "raw", "txy")
@@ -108,7 +111,7 @@ def problem(root: str) -> str:
     if not os.path.exists(database):
         return ""
     try:
-        conn = sqlite3.connect(f"{pathlib.Path(os.path.abspath(database)).as_uri()}?mode=ro", uri=True, timeout=5)
+        conn = sqlite3.connect(f"{file_uri(database)}?mode=ro", uri=True, timeout=5)
         try:
             if (conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'").fetchone() is None
                     or (row := conn.execute("SELECT value FROM meta WHERE key = 'layout_version'").fetchone()) is None):
@@ -160,15 +163,22 @@ def set_aside(root: str) -> str:
     try:
         if not problem(root):
             return ""
-        kept = f"{root}.kept-{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:4]}"
+        # (Only a separator at the end goes: ``normpath`` would also drop a ``..`` after a link, and name another folder.)
+        store = root.rstrip(os.sep + (os.altsep or ""))
+        kept = f"{store}.kept-{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:4]}"
         try:
-            os.rename(root, kept)
+            os.rename(store, kept)
         except OSError as exc:
             raise NotKept(exc.strerror or str(exc)) from exc
         return kept
     finally:
         with contextlib.suppress(OSError):
             lock.unlock()
+
+
+def folder_of(root: str) -> str:
+    """The cache folder the store ``root`` is in (a ``..`` after a link stays, as in ``sqlite_read.file_uri``)."""
+    return str(pathlib.Path(root).absolute().parent)
 
 
 def kept_stores(caches_dir: str) -> list[KeptStore]:
