@@ -160,9 +160,11 @@ def set_aside(root: str) -> str:
     try:
         if not problem(root):
             return ""
-        kept = f"{root}.kept-{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:4]}"
+        # (Only a separator at the end goes: ``normpath`` would also drop a ``..`` after a link, and name another folder.)
+        store = root.rstrip(os.sep + (os.altsep or ""))
+        kept = f"{store}.kept-{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:4]}"
         try:
-            os.rename(root, kept)
+            os.rename(store, kept)
         except OSError as exc:
             raise NotKept(exc.strerror or str(exc)) from exc
         return kept

@@ -216,6 +216,29 @@ def test_damage_sqlite_cant_even_quote_is_found(archived: Path) -> None:
         assert tree(store.set_aside) == before and store.read_raw(RUN, 1).missing
 
 
+@pytest.mark.parametrize("ending", sorted({os.sep, os.sep * 2, os.altsep or os.sep}))
+def test_a_path_ending_in_a_separator_names_the_store_too(archived: Path, ending: str) -> None:
+    """The kept store is beside the new one, never a folder inside itself (which no rename can make)."""
+    lose(archived, "missing")
+    before = tree(archived)
+    path = store_aside.set_aside(f"{archived}{ending}")
+    assert Path(path).parent == archived.parent and not archived.exists() and tree(path) == before
+    assert [kept["path"] for kept in store_aside.kept_stores(str(archived.parent))] == [path]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="making a link needs rights there")
+def test_the_store_the_path_leads_to_is_set_aside(archived: Path, tmp_path: Path) -> None:
+    """``..`` after a link leads elsewhere than the path's text says: only the store that was looked at is renamed."""
+    shutil.copytree(archived, tmp_path / "store-v4")
+    other = tree(tmp_path / "store-v4")
+    (archived.parent / "inner").mkdir()
+    (tmp_path / "link").symlink_to(archived.parent / "inner")
+    lose(archived, "missing")
+    assert store_aside.set_aside(str(tmp_path / "link") + "/../store-v4/")
+    assert not archived.exists() and tree(tmp_path / "store-v4") == other
+    assert len(store_aside.kept_stores(str(archived.parent))) == 1
+
+
 def test_a_newer_helabs_store_is_never_set_aside(archived: Path) -> None:
     with sqlite3.connect(archived / "records.sqlite") as conn:
         conn.execute("UPDATE meta SET value = '5' WHERE key = 'layout_version'")
