@@ -228,6 +228,22 @@ How to use it:
   (2026-12-23, Windows py3.12, PR #28's CI). The test's timing: it queues five messages and calls `_tick()` twice, but a
   tick stops after 8 ms, so a slow runner leaves some unread. Making a tick stop after two messages gives the same
   failure on `main` before #28. Fix: tick until the queue is empty.
+- [ ] **`test_zip_benchmark.py::test_a_killed_helpers_test_zips_are_cleaned` needs a RERUN on most Windows runs** (since
+  PR #36, 2026-12-24; for one, `main`'s CI 51520349472, Tests 3/3, `d85eb10`): `assert event["gone"]` is False, then it
+  passes. The clean-up right after the kill couldn't delete the test zip. Probably Windows still had it open for a moment:
+  a venv's `python.exe` is a launcher, and `process.kill()` ends that one first (inferred, not checked). In the app such a
+  zip stays noted and is deleted at a later try. Fix: clean again for a few seconds in the test.
+- [ ] **`test_zip_folders.py::test_nothing_outside_a_zip_is_listed_or_read` needs a RERUN on some Ubuntu runs** (since PR #33,
+  2026-12-24, one case a run, a different one each time; for one, `main`'s CI 51449703356, `11bd323`). The test's own: coverage looks up
+  the path of a Python file that is first imported during the test (`encodings/cp437.py`), and the test counts that as a
+  file read outside the zip. Fails alone on Linux with `--cov=helab` and passes without it. Fix: import that codec before counting.
+- [ ] **Four tests needed one RERUN each** in the CI of PRs #40 and #41 (2026-12-24), causes not looked into:
+  `test_headless_parity.py::test_the_quick_analyses_match_the_window` (Windows, `main`'s CI 51473962841, `cb64755`: a
+  `waitUntil` of 20 s in its setup), `test_folder_summary.py::test_basic_scan_submission_uses_configured_concurrency[3]` (macOS
+  py3.11, 51462394381: 4 requests, not 3), `test_gui_responsiveness.py::test_file_has_three_attempts_and_next_file_gets_a_fresh_budget[True]`
+  (Windows py3.12, 51462394381: `(1, 15.0) == (3, 30.0)`; perhaps the 8 ms tick of the entry above) and
+  `test_txy_priority.py::test_a_first_entry_still_being_written_leaves_the_shot_out` (Windows py3.12, 51467692615: the
+  load began over 5 s after the file was written, or took it for settled).
 - [ ] **A test process crashed in `test_pyqtgraph_and_matplotlib_draw_at_most_their_dots[every bin-Matplotlib]`**
   (2026-12-22, Windows, main's CI for `ad52b63`). It passed on the second try, and the log shows no cause.
 - [ ] **`tests/test_basic_plots_v2_hist2d.py` prints "RuntimeError: wrapped C/C++ object of type FigureCanvasQTAgg
@@ -580,7 +596,8 @@ How to use it:
 - [ ] `test_live_stall.py::test_a_check_started_between_an_answer_and_its_done_is_its_own[during the check-coarse-clock]`:
   one RERUN on Windows Python 3.11 (PR 22's CI 50955058050, Tests 2/3, `77e1656`, 2026-12-22), passed on rerun and 4 of 4
   on macOS. The follow-up check listed no new TXY (`[] == ['d_txy_helab_m19v1_1.txt']`), so PR 20's fix to this test
-  isn't the whole story. It covers the lab's Live stall. Cause not looked into.
+  isn't the whole story. It covers the lab's Live stall. Cause not looked into. Again on Windows, the same failure: py3.11
+  in PR 39's CI 51455605983, and its `after its answer` case on py3.11 (PRs 31 and 36) and py3.12 (PR 41's CI 51467692615).
 - [ ] `test_external_scripts.py::test_stopping_a_runtime[cancel]`: one RERUN on Windows Python 3.13 (`main`'s CI
   50960478910, Tests 3/3, `0093245`, 2026-12-22), passed on rerun. The run's temporary folder still existed once the run
   had ended. `ExternalAnalysis.compute` ignores cleanup errors, so a file Windows still holds just after the program is
