@@ -28,6 +28,8 @@ ID = re.compile(r"[a-z][a-z0-9-]{0,39}")
 # HeLab's own commands, and words kept for later ones.
 RESERVED = frozenset({"convert", "cache", "plugins", "analyze", "update", "help", "version"})
 LOG = logging.getLogger("helab.plugins")
+# HeLab's own plugins, for the packaged app, which holds no package's metadata. Elsewhere setup.py names them.
+BUILT_IN = {"agent": "helab_agent.plugin:PLUGIN"}
 FOLDER = "plugins"  # (In the app folder: a folder for each plugin, and ``<id>.error.txt``.)
 
 
@@ -61,6 +63,10 @@ def _normal(name: str) -> str:
 def installed() -> tuple[Installed, ...]:
     """Every installed plugin, by ID. Reads metadata and imports nothing of a plugin's."""
     found: dict[tuple[str, str], Installed] = {}
+    if getattr(sys, "frozen", False):
+        from helab._version import __version__
+        for identifier, value in BUILT_IN.items():
+            found[identifier, "helab"] = Installed(identifier, "helab", __version__, "", metadata.EntryPoint(identifier, value, GROUP))
     for entry in metadata.entry_points(group=GROUP):
         dist = entry.dist
         try:

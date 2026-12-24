@@ -27,7 +27,7 @@ one name, neither runs until you remove one.
 If a plugin fails, its command says why, and Settings › **Plugins** shows the last failure. The rest is in HeLab's log
 (Help › Show log folder).
 
-The downloaded app can't install packages, so it has only the plugins built into it.
+The downloaded app can't install packages, so it has only the plugin built into it, the agent server.
 
 ## Write one
 

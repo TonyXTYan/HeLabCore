@@ -174,6 +174,14 @@ def test_settings_lists_plugins_and_saves_which_are_on(site: Path, tmp_path: Pat
     assert "sample_plugin" not in sys.modules
 
 
+def test_the_packaged_app_has_its_own_plugins_without_metadata(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr("importlib.metadata.entry_points", lambda group: ())
+    found = registry.installed()
+    assert [(item.id, item.key, item.problem) for item in found] == [("agent", "agent@helab", "")]
+    assert isinstance(found[0].entry.load(), Plugin) and registry.command("agent")
+
+
 def test_a_plugin_is_plain_data() -> None:
     def main(arguments: Any, host: Any) -> int:
         return 0

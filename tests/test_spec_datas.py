@@ -31,6 +31,16 @@ def test_the_window_icon_is_bundled_where_the_window_looks_for_it() -> None:
     assert (ROOT / "helab" / "resources" / "ai-icon.icns").is_file()
 
 
+def test_the_agent_server_is_bundled_with_what_it_reads() -> None:
+    """Its example is read as a file; its plugin is named in the app, where setup.py's entry points aren't."""
+    from helab.plugins.registry import BUILT_IN
+    assert ("helab_agent/example.py", "helab_agent") in spec_datas()
+    setup = (ROOT / "setup.py").read_text(encoding="utf-8")
+    assert BUILT_IN and all(f'"{name} = {value}"' in setup for name, value in BUILT_IN.items())
+    spec = (ROOT / "HeLab.spec").read_text(encoding="utf-8")
+    assert "name='helab-agent'" in spec and "console=True" in spec
+
+
 def test_every_bundled_file_exists() -> None:
     for source, _ in spec_datas():
         if any(mark in source for mark in "*?["):

@@ -35,7 +35,8 @@ def main(arguments: Sequence[str], host: Host) -> int:
         print(USAGE, file=sys.stderr)
         return 0 if word in ("-h", "--help") else 2
     if find_spec("mcp") is None:
-        raise RuntimeError("the packages it needs aren't installed. In HeLab's folder: uv pip install -r requirements.lock "
+        raise RuntimeError("this download of HeLab was built without it." if getattr(sys, "frozen", False) else
+                           "the packages it needs aren't installed. In HeLab's folder: uv pip install -r requirements.lock "
                            "-r requirements-agent.lock -e \".[agent]\"")
     return _serve(host) if word == "serve" else check(host)
 
@@ -86,14 +87,16 @@ def check(host: Host) -> int:
         shutil.rmtree(place, ignore_errors=True)
     access = read_access(app_folder())
     print(f"Allowed folders: {', '.join(folder.label for folder in access.folders) or 'none yet (Settings › Plugins)'}")
-    print("Claude Code:  claude mcp add --scope user helab -- " + shlex.join([*command(), "agent", "serve"]))
+    print("Claude Code:  claude mcp add --scope user helab -- " + shlex.join([*command(), "serve"]))
     return 0 if good else 1
 
 
 def command() -> list[str]:
-    """How a client starts this HeLab."""
+    """How a client starts this HeLab's agent server."""
+    if getattr(sys, "frozen", False):
+        return [str(Path(sys.executable).with_name("helab-agent.exe" if sys.platform == "win32" else "helab-agent"))]
     beside = Path(sys.executable).parent / ("helab.exe" if sys.platform == "win32" else "helab")
-    return [str(beside)] if beside.is_file() else [sys.executable, "-m", "helab"]
+    return [*([str(beside)] if beside.is_file() else [sys.executable, "-m", "helab"]), "agent"]
 
 
 PLUGIN = Plugin("agent", "Agent server", main)

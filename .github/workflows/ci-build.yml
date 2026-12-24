@@ -105,6 +105,10 @@ jobs:
           else
             pip install -r requirements.txt
           fi
+          # The agent server's SDK, which the app holds (HeLab.spec); a tag from before it has no such lock.
+          if [ -f requirements-agent.lock ]; then
+            pip install -r requirements-agent.lock
+          fi
           pip install -e .
 
       # The converter's compiled backend that ships (Q11.2: cython's kernel), built for this Python
@@ -240,6 +244,27 @@ jobs:
           assert events[0]["application"] == "offscreen", events[0]
           assert seen == {"frozen": True, "gui": False}, seen
           EOF
+
+      # The agent server in the packaged app, as an AI client starts it (`helab-agent serve`): the operating system's
+      # barrier, an analysis, a picture, a page, a script of its own, and nothing left running.
+      - name: Check the agent server in the packaged app
+        shell: bash
+        run: |
+          if [ ! -f native/check_agent.py ]; then
+            echo "No agent server at this commit."
+            exit 0
+          fi
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            source venv/Scripts/activate
+          else
+            source venv/bin/activate
+          fi
+          case "$RUNNER_OS" in
+            macOS) app=dist/HeLab.app/Contents/MacOS/helab-agent ;;
+            Windows) app=dist/HeLab/helab-agent.exe ;;
+            *) app=dist/HeLab/helab-agent ;;
+          esac
+          python native/check_agent.py "$app"
 
       - name: Check the packaged app has the user manual
         if: inputs.python-minor == '13'

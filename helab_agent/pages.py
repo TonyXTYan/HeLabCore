@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from datetime import datetime
+import hashlib
 import html
 import json
 from pathlib import Path
@@ -47,14 +48,14 @@ class PagesFull(Exception):
 
 
 def _plotly(folder: Path) -> str:
-    """The name of Plotly's JavaScript in ``folder``, copied there unless it is."""
+    """The name of Plotly's JavaScript in ``folder``, copied there unless it is. Named by its content: a page keeps the
+    one it was made with, and the packaged app holds no version of its packages."""
     import importlib.util
-    from importlib.metadata import version
     spec = importlib.util.find_spec("plotly")  # (Its folder; nothing of it is imported.)
     assert spec is not None and spec.submodule_search_locations
-    name = f"plotly-{version('plotly')}.min.js"
+    source = Path(list(spec.submodule_search_locations)[0]) / "package_data" / "plotly.min.js"
+    name = f"plotly-{hashlib.sha256(source.read_bytes()).hexdigest()[:12]}.min.js"
     if not (folder / name).is_file():
-        source = Path(list(spec.submodule_search_locations)[0]) / "package_data" / "plotly.min.js"
         temporary = folder / f".{name}.{secrets.token_hex(4)}"
         shutil.copyfile(source, temporary)
         temporary.replace(folder / name)
