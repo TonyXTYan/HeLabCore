@@ -54,7 +54,8 @@ class Barrier:
 
     Attributes:
         system: What does it: "Landlock", "sandbox-exec", "low integrity level", or "" for nothing.
-        writes: Whether it refuses writes outside the process's folders.
+        writes: Whether it refuses writes outside the process's folders. On Windows only on the computer's own drives: a
+            network drive's server knows nothing of the process's integrity level.
         reads: Whether it refuses reads of data and home folders.
         network: Whether it refuses network connections.
     """
@@ -62,6 +63,17 @@ class Barrier:
     writes: bool = False
     reads: bool = False
     network: bool = False
+
+    @property
+    def whole(self) -> bool:
+        """Whether it keeps the process from every other file, on whatever drive: what code that nobody has read needs.
+        Refusing writes alone isn't it (Windows), as they can go to a network drive past Python's guard."""
+        return self.writes and self.reads
+
+
+def can_be_whole() -> bool:
+    """Whether this system has a barrier that can be ``Barrier.whole`` (whether it works here shows when it is set)."""
+    return sys.platform in ("linux", "darwin")
 
 
 # The guard inside Python

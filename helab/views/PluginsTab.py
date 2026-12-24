@@ -4,13 +4,16 @@ Reads the installed packages' metadata when the window opens and imports nothing
 runs in HeLab's window. Installing and removing one is done outside HeLab, with uv."""
 from __future__ import annotations
 
-from PyQt6.QtCore import QSettings, Qt
+from PyQt6.QtCore import QSettings
 from PyQt6.QtWidgets import QCheckBox, QLabel, QScrollArea, QVBoxLayout, QWidget
 
+from helab.headless.access import AGENT_PLUGIN
 from helab.plugins import registry
 from helab.utils.accessible import identify
 from helab.utils.app_dirs import app_folder
 from helab.utils.colours import AMBER
+from helab.views.AgentAccess import AgentAccessPanel, words
+from helab.views.plots.script_tree import read_script_folders
 
 INTRO = ("Plugins are installed packages that add a command to HeLab. They run in a process of their own, never in this "
          "window, with your account's permissions: turn on only what you trust.")
@@ -30,22 +33,26 @@ class PluginsTab(QWidget):
         super().__init__()
         self.boxes: dict[str, QCheckBox] = {}
         self.details: dict[str, QLabel] = {}
+        self.agents: AgentAccessPanel | None = None
         content = QWidget()
         rows = QVBoxLayout(content)
-        rows.addWidget(self._words(INTRO))
+        rows.addWidget(words(INTRO))
         self.items = registry.installed()
         for item in self.items:
             box = identify(QCheckBox(item.id), f"plugin_{item.id}_{item.package}", f"Turn on the plugin {item.id}")
             box.setEnabled(not item.problem)
-            words = self._words(f"{item.package} {item.version}: can't run, {item.problem}" if item.problem
+            line = words(f"{item.package} {item.version}: can't run, {item.problem}" if item.problem
                                 else details(item, registry.last_error(app_folder(), item.id)))
             if item.problem:
-                words.setStyleSheet(f"color: {AMBER}")
-            words.setIndent(24)
-            self.boxes[item.key], self.details[item.key] = box, words
+                line.setStyleSheet(f"color: {AMBER}")
+            line.setIndent(24)
+            self.boxes[item.key], self.details[item.key] = box, line
             rows.addWidget(box)
-            rows.addWidget(words)
-        self.nothing = self._words(NONE)
+            rows.addWidget(line)
+            if item.id == AGENT_PLUGIN and not item.problem and self.agents is None:
+                self.agents = AgentAccessPanel(read_script_folders())
+                rows.addWidget(self.agents)
+        self.nothing = words(NONE)
         self.nothing.setVisible(not self.items)
         rows.addWidget(self.nothing)
         rows.addStretch()
@@ -57,19 +64,13 @@ class PluginsTab(QWidget):
         layout.addWidget(area)
         self.load(settings)
 
-    @staticmethod
-    def _words(text: str) -> QLabel:
-        label = QLabel(text)
-        label.setTextFormat(Qt.TextFormat.PlainText)
-        label.setWordWrap(True)
-        label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        return label
-
     def load(self, settings: QSettings) -> None:
         """Show what the settings say is on."""
         on = registry.turned_on(settings)
         for item in self.items:
             self.boxes[item.key].setChecked(item.key in on and not item.problem)
+        if self.agents is not None:
+            self.agents.load()
 
     def save(self, settings: QSettings) -> None:
         """Turn on what is ticked. One that isn't installed now keeps its choice."""
@@ -78,3 +79,5 @@ class PluginsTab(QWidget):
         kept = registry.turned_on(settings) - shown
         if kept | ticked != registry.turned_on(settings):
             registry.turn_on(settings, frozenset(kept | ticked))
+        if self.agents is not None:
+            self.agents.save()

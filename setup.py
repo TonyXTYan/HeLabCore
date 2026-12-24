@@ -59,9 +59,15 @@ setup(
         "uncertainties",
         "werkzeug",
     ],
+    # What a plugin of HeLab's own needs besides, pinned by requirements-<extra>.lock. "helab agent" says so without it.
+    extras_require={"agent": ["mcp>=2.4,<3"]},
     entry_points={
         "console_scripts": [
             "helab=helab.entry:main",
+        ],
+        # Its own plugins, off until turned on in Settings › Plugins (roadmaps/agent-server.md).
+        "helab.plugins": [
+            "agent = helab_agent.plugin:PLUGIN",
         ],
     },
     classifiers=[

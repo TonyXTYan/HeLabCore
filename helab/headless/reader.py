@@ -11,7 +11,9 @@ last used.
 ``CONFIG.json`` (removed once read): ``temp``, its own folder, ``runs``, where the copies go, and ``sqlite``, the folders of
 the databases it reads: SQLite may make a ``-shm`` file beside one, so the operating system lets it write there while
 the guard inside Python doesn't. Requests: ``{"id", "load": path, "out": folder, "settings": RunSettings,
-"links": bool}``. Answers: ``{"id", "progress": …}``, then ``{"id", "done": record}`` or ``{"id", "error": …}``.
+"links": bool}``, where ``load`` is a path or, with ``"within": {"path", "root"}``, a name below that allowed folder
+(``helab.headless.browse``); ``{"id", "check": …}``, the same but for what is missing or odd in it; ``{"id", "runs": name,
+"within", "page"}``. Answers: ``{"id", "progress": …}``, then ``{"id", "done": record}`` or ``{"id", "error": …}``.
 """
 from __future__ import annotations
 
@@ -63,7 +65,8 @@ def listing(path: str, links: bool) -> dict[str, set[int]]:
     return found
 
 
-def load_run(path: str, out: str, settings: RunSettings, links: bool, progress: Any = lambda event: None) -> dict[str, Any]:
+def load_run(path: str, out: str, settings: RunSettings, links: bool, progress: Any = lambda event: None,
+             name: str = "") -> dict[str, Any]:
     """Load ``path`` as the window would and leave its shots in ``out`` (``<shot>.npy``) with ``run.json``; the
     record."""
     from helab.headless.folder import read_folder
@@ -126,7 +129,7 @@ def load_run(path: str, out: str, settings: RunSettings, links: bool, progress: 
     # above the run, and no result ID uses it.)
     key = "root://" + hashlib.sha256(folder.key.encode()).hexdigest()[:16] if folder.key else ""
     found = {
-        "name": os.path.basename(path) or path, "key": key, "shots": shots, "metadata": record,
+        "name": name or os.path.basename(path) or path, "key": key, "shots": shots, "metadata": record,
         "constants": {"lab": dict(settings.lab_constants), "folder": folder.layer()},
         "inherited": sorted(name for name, (_, place) in folder.constants.items() if place != path),
         "raw_without_txy": sorted(raw - set(shots)), "notes": notes,
@@ -134,6 +137,26 @@ def load_run(path: str, out: str, settings: RunSettings, links: bool, progress: 
     with open(os.path.join(out, RECORD), "w", encoding="utf-8") as file:
         json.dump(found, file)
     return found
+
+
+def answer(request: Mapping[str, Any], progress: Any) -> dict[str, Any]:
+    """What a request asks for."""
+    from helab.headless import browse
+    within = request.get("within")
+    if "runs" in request:
+        return browse.runs(request["within"], request["runs"], int(request["page"]))
+    checking = "check" in request
+    asked = path = request["check"] if checking else request["load"]
+    if within:
+        path = browse.resolve(within, asked)
+        if browse.deletable(path):
+            raise HeadlessError("not_found", "This folder is marked deletable: use the copy that is kept.")
+    record = load_run(path, request["out"], RunSettings.from_json(request["settings"]),
+                      bool(request.get("links")) and not within, progress,
+                      (browse.shown(os.path.basename(path)) if path != within["path"] else within["label"]) if within else "")
+    if within and browse.resolve(within, asked) != path:
+        raise HeadlessError("not_found", browse.GONE)
+    return browse.checked(record, request["out"]) if checking else record
 
 
 def main(argv: list[str]) -> int:
@@ -150,18 +173,18 @@ def main(argv: list[str]) -> int:
         held, why = barrier.Barrier(), str(error)
     refused: list[str] = []
     barrier.install_guard([config["temp"], config["runs"]], refused.append)
+    asked = lines.messages(requests)
     # (Loaded before the first run, not in its time. A checkout's ``build_info`` asks git, which is refused here.)
-    from helab.headless import folder as _folder  # noqa: F401
+    from helab.headless import browse as _browse, folder as _folder  # noqa: F401
     from helab.io_ops import loading as _loading  # noqa: F401
     from helab.utils import constants as _constants  # noqa: F401
     lines.send(answers, {"ready": True, "barrier": held.system, "why": why})
-    for request in lines.messages(requests):
+    for request in asked:
         number = request["id"]
         refused.clear()
         try:
-            record = load_run(request["load"], request["out"], RunSettings.from_json(request["settings"]),
-                              bool(request.get("links")), lambda step: lines.send(answers, {"id": number, "progress": step}))
-            lines.send(answers, {"id": number, "done": record, "refused": refused})
+            done = answer(request, lambda step: lines.send(answers, {"id": number, "progress": step}))
+            lines.send(answers, {"id": number, "done": done, "refused": refused})
         except HeadlessError as error:
             lines.send(answers, {"id": number, "error": error.to_json(), "refused": refused})
         except Exception as error:  # (HeLab's own mistake: its place in the code goes to the log, not its words.)

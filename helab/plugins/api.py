@@ -26,6 +26,10 @@ class Host(Protocol):
         removes nothing from it."""
         ...
 
+    def enabled(self) -> bool:
+        """Whether the person still has the plugin turned on: a command that runs on asks now and then, and ends when not."""
+        ...
+
     def headless(self, limits: Limits | None = None) -> Headless:
         """Runs analyses without the window (``helab.headless``). Close it, or use it in a ``with``."""
         ...

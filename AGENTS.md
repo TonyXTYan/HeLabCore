@@ -60,7 +60,7 @@ helab convert --watch FOLDER [--once] [--output temp|cache|beside|cache-forced|b
 helab cache dump FILE.hlb | export FILE.hlb|--folder FOLDER --to npz|mat|csv   # read only
 pytest -n 12 --reruns 5 --reruns-delay 1   # full suite; at most the machine's cores (CI: -n 4)
 pytest tests/test_foo.py       # one file
-mypy helab/ --strict && mypy tests --strict && pyright helab tests
+mypy helab/ --strict && mypy tests --strict && pyright helab tests   # helab_agent too where its extra is installed
 mypy helab/ --strict --platform win32 && pyright --pythonplatform Windows helab tests   # as on Windows
 python native/build.py                    # optional: the cython converter backend (C compiler)
 pyinstaller HeLab.spec --clean -y          # HeLab.app on macOS (bundle ID au.edu.anu.he-bec-lab)
@@ -242,6 +242,10 @@ outputs with SI units in `helab/analysis/bundled_outputs.py`, not in its file (s
 **Plugins** ([headless](.ai/architecture/headless.md#plugins-helabplugins)): found by package metadata only; no plugin
 code is ever imported in the window's process; off until the person turns them on, by ID and package.
 
+**Agent server** ([headless](.ai/architecture/headless.md#agent-server-helab_agent)): `helab_agent/` imports only
+`helab.headless` and `helab.plugins`. What agents may read (`headless/access.py`) is written by the window alone; no reply
+holds a path; a tool never writes but in the plugin's own folder. Here MCP means microchannel plate: say "the protocol".
+
 **The converter** ([converter](.ai/architecture/converter.md)): `helab/convert/` is Qt-free (its
 modules are listed by hand in `PURE`; a new one is added there). Every converter backend gives
 `reference`'s output byte for byte (the cases in `tests/data/convert/`, and the real sample set
@@ -289,6 +293,7 @@ that needs Python uses `weakref.finalize` (`tests/test_destroyed_connections.py`
 | `helab/analysis/` | analysis core, mostly Qt-free (`QT` in `tests/test_headless_imports.py` lists the rest): `DatasetView`, runner, parameters, selection, fits and other numerics, presets, result cache | [plots-and-scripts](.ai/architecture/plots-and-scripts.md), [dld-analyses](.ai/architecture/dld-analyses.md) |
 | `helab/headless/` | analyses without a window: the session, the reader and compute processes, the barrier | [headless](.ai/architecture/headless.md) |
 | `helab/plugins/` | installed packages that add a command (`helab <id>`): finding, turning on, running | [headless](.ai/architecture/headless.md#plugins-helabplugins) |
+| `helab_agent/` | `helab agent`: lets an AI agent on this computer analyse allowed runs (extra `agent`) | [headless](.ai/architecture/headless.md#agent-server-helab_agent) |
 | `helab/convert/`, `native/` | the TXY converter (Qt-free): `raw`, `profile`, `reconstruct` and `backends/` (numpy the default; cython ships; reference; rust, numba, mlx for developers only, A9.1), `txy`, `fastio`, `split`, `pipeline`, `provenance` (the converted-TXY index), `raw_layer` and `txy_layer` (caching v2: raw pulses; TXY segments, `.hlb` kind `txy`), `user_profiles`, built-in profiles as JSON; harness `samples`, `check`, `timing` (their `dev/txy/` driver scripts are not in this repository); compiled backends' sources in `native/`; TXY sources' four modes `helab/utils/txy_sources.py` | [converter](.ai/architecture/converter.md) |
 | `helab/scripts/standard/`, `standard_v2/`, `helab/scripts/dld/` | Basic Plots v1 (pinned) and v2; the DLD Front Panel Port | [plots-and-scripts](.ai/architecture/plots-and-scripts.md), [dld-analyses](.ai/architecture/dld-analyses.md) |
 | `helab/utils/settings_store.py`, `settings_defaults.py`, `lab_parameters.py` | settings | [settings](.ai/architecture/settings.md) |

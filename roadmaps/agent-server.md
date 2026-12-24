@@ -260,6 +260,17 @@ different: they run [closed in](#the-compute-process-is-closed-in), whoever wrot
 
 ## Layer 3 · The agent server
 
+**Built** ([how](../.ai/architecture/headless.md#agent-server-helab_agent)), with these changes to what this section proposed:
+
+- Replies are JSON as text, without a declared output schema: clients differ in what they pass to the model when a reply
+  has both a structured part and pictures (Inferred), and all pass text.
+- Agent scripts, pages and the log are in the plugin's own folder: `plugins/agent/scripts/<name>/<number>/<name>.py` (a
+  folder for each version, because HeLab loads script folders whole), `results/` and `logs/`.
+- `list_runs` gives 50 folders a page, not 100, to stay under the reply limit. It has the folder itself too, which may be a run.
+- `read_script("example")` gives an analysis to start from.
+- A list and a check are jobs in the same queue as a run, so they wait behind a long one.
+- Not tried yet: a real Claude Desktop or Codex; both protocol generations are tested with the official SDK's client.
+
 ### Protocol and clients
 
 Checked on 2026-12-23. The current specification is
@@ -292,7 +303,7 @@ nothing.
 | Tool | Input | Output |
 |---|---|---|
 | `list_folders` | none | the allowed folders: `folder` ID, the label the person gave, whether it can be reached |
-| `list_runs` | `folder`, `under`, `page` | run folders below it: name, shots by file kind, first and last shot time. 100 a page |
+| `list_runs` | `folder`, `under`, `page` | run folders below it: name, shots by file kind, first and last shot time. 50 a page |
 | `check_run` | `run` | missing shot numbers, raw shots without TXY, empty, unreadable, partly unreadable and unsettled shots; counts per shot with robust outliers marked. Facts, never "bad" as a verdict |
 | `list_analyses` | `analysis` (optional) | IDs, actions and versions; for one analysis, its settings with type, unit, limits, default and when each applies |
 | `run_analysis` | `run`, `analysis`, `action`, `settings`, `show` | the result, or `{"state": "running", "job": …}` after 45 s. `show`: `numbers` (default), `picture`, `interactive` |
@@ -325,7 +336,7 @@ A finished result:
 }
 ```
 
-The values above are made up to show the shape. Table numbers have 8 significant figures; the SHA-256 covers the full
+The values above are made up to show the shape. Table numbers have at least 8 significant figures; the SHA-256 covers the full
 ones. JSON has no NaN or infinity: they become `null` and are counted.
 
 ### Pictures, interactive plots and custom results
@@ -341,7 +352,7 @@ ones. JSON has no NaN or infinity: they become `null` and are counted.
   as plain data: no Plotly import in `helab.analysis`, no code in it. Bundled analyses get one from their
   tables; a script may return its own.
 - **Where a person sees it.** The server saves a self-contained page in HeLab's own folder
-  (`agent-results/`), newest 200 kept, and Settings › Plugins opens the folder. Plotly's JavaScript is
+  (`agent-results/`), none deleted by HeLab (it stops adding at 500), and Settings › Plugins opens the folder. Plotly's JavaScript is
   already installed with HeLab and is saved there once, so a page is small and needs no internet.
 - **Inside the chat, later.** The protocol's
   [Apps extension](https://modelcontextprotocol.io/extensions/apps/overview.md) shows an HTML page in the
@@ -383,7 +394,7 @@ An audit hook alone would not do for code nobody has read: Qt's `QFile` and `cty
 
 | System | How | Writes outside the temporary folder | Reads of data and home folders | Network |
 |---|---|---|---|---|
-| Linux 6.2+ | Landlock, set by the process on itself before any script loads | refused | refused | TCP refused from 6.7 |
+| Linux 6.2+ | Landlock and a filter on system calls, set by the process on itself before any script loads | refused | refused | refused |
 | macOS | started through `sandbox-exec` with a profile | refused | refused | refused |
 | Windows | low integrity level, set by the process on itself; the temporary folder is marked low | refused on local drives | not refused | not refused |
 
@@ -394,6 +405,9 @@ the person's variables; a memory and time limit.
 - **If the system's barrier can't be set, agent scripts and your scripts don't run**, and the reply says
   why. Bundled analyses still do. `helab agent check` tries it: it attempts a write and a read that must
   fail.
+- **Built stricter than this:** a script an agent wrote doesn't run on Windows at all, since raw data can be on a network
+  drive. An AppContainer, which has no way to a network drive or the network, could lift that later (not tried); it needs
+  Python's and HeLab's folders opened to it. What follows then holds for your own ticked folders.
 - **What remains.** On Windows, a hostile script that goes around Python could read files the person can
   read, send them over the network, and write to a *network* drive, where the integrity level isn't
   enforced by the server (Inferred). It would have to find the data first. On every system it can waste

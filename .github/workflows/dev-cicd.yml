@@ -154,6 +154,48 @@ jobs:
           mkdocs build --strict -d "$RUNNER_TEMP/offline"
           python docs/publish/check_offline.py "$RUNNER_TEMP/offline"
 
+  # The agent server's extra (requirements-agent.lock), which the test jobs leave out: its protocol with a real
+  # client, on every OS, since its barrier and its standard streams differ.
+  agent-server:
+    name: Agent server (${{ matrix.os }})
+    needs: get-version
+    if: needs.get-version.outputs.covered_by_pr != 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos, windows, ubuntu]
+    runs-on: ${{ matrix.os }}-latest
+    timeout-minutes: 15
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Install dependencies on Ubuntu
+        if: matrix.os == 'ubuntu'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libegl1 libopengl0
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+          cache: 'pip'
+
+      - name: Install HeLab with the extra
+        run: pip install -r requirements.lock -r requirements-agent.lock -e ".[agent]"
+
+      - name: Check its types
+        if: matrix.os == 'ubuntu'
+        run: mypy helab_agent --strict && pyright helab_agent
+
+      - name: Test the agent server
+        run: >-
+          pytest tests/test_agent_protocol.py tests/test_agent_service.py tests/test_headless_access.py
+          -n 3 -rR --reruns 5 --reruns-delay 5 --timeout=180 --timeout-method=thread
+
   # Required coverage runs to completion on every OS, even after a failure.
   required-tests:
     name: ${{ matrix.os }} + py3.13

@@ -119,6 +119,7 @@ nav:
       - how-to/write-a-script.md
       - how-to/share-scripts.md
       - how-to/plugins.md
+      - how-to/agents.md
       - how-to/update.md
   - Reference:
       - reference/command-line.md
