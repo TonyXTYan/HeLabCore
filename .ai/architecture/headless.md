@@ -78,7 +78,7 @@ A compute process reads the software alone, by a list of what is allowed (`reada
 `lib` and packages, HeLab, the system's libraries, fonts and time zones, a few files of `/etc` by name. Not the rest of `/etc`,
 `/usr`, `/opt`, `/Library` or any drive, nor another program's environment. A library that needs one more file gets that file on the
 list. `test_a_script_reads_nothing_but_the_run_and_the_software` plants files in all these places (most of them on GitHub's
-computers only).
+computers only), `native/check_agent.py` some for the packaged app.
 
 The reader (HeLab's code alone) has no such level on Windows, only the job: a low process writes to every folder marked low,
 and the reader needs the disk cache's, which can hold the only copy of an archived run's raw pulses. `usual_label` gives a
@@ -130,6 +130,10 @@ A plugin is an installed distribution with an entry point in the group `helab.pl
 | `scripts.py` | agent scripts, `scripts/<name>/<number>/<name>.py` with `note.json`; never overwritten or deleted |
 | `pages.py`, `log.py` | `results/*.html` (Plotly from the installed package, no network), `logs/agent-<date>.jsonl` |
 | `example.py` | an analysis to start from; given as text by `read_script("example")`, never imported |
+
+**In the packaged app** a second program, `helab-agent` (HeLab.spec: the same files, with a console, which Windows needs for
+standard streams), is `helab agent`; `registry.BUILT_IN` names the plugin there, since the app holds no package metadata.
+`native/check_agent.py` talks to it as a client, on each system, in ci-build.yml.
 
 All three folders are in `<app folder>/plugins/agent/`.
 

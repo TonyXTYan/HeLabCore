@@ -63,6 +63,23 @@ def user_manual():
 
 manual_datas = user_manual()
 
+
+def agent_server():
+    """HeLab's own plugin, the agent server (``helab_agent``, off until it is turned on), which nothing imports by name
+    (``registry.BUILT_IN``), with the protocol's SDK, from requirements-agent.lock. Without the SDK here the app ships
+    without the plugin's command working, and says so. Returns the hiddenimports."""
+    from PyInstaller.utils.hooks import collect_submodules
+    if importlib.util.find_spec("mcp") is None:
+        print("HeLab.spec: the agent server ships without its SDK (pip install -r requirements-agent.lock)")
+        return ["helab_agent.plugin"]  # (Which says so: it needs nothing of the SDK to load.)
+    # (Not its command-line tools, which need packages that aren't installed.)
+    sdk = collect_submodules("mcp", filter=lambda name: not name.startswith("mcp.cli"))
+    return ["helab_agent." + path.stem for path in sorted((ROOT / "helab_agent").glob("*.py"))
+            if path.stem not in ("__init__", "example")] + sdk
+
+
+agent_imports = agent_server()
+
 metadata_path = Path(CONF['workpath']) / BUILD_INFO_FILENAME
 build_info = write_build_info(ROOT, metadata_path)
 APP_VERSION = __version__
@@ -87,8 +104,10 @@ a = Analysis(
             'helab/resources/examples/Synthetic shots'),
            # The built-in detector profiles as JSON (A10.3; read by ``profile.builtin_files``).
            (str(ROOT / 'helab/convert/builtin_profiles/*.json'), 'helab/convert/builtin_profiles'),
+           # The analysis the agent server gives agents to start from, as text (helab_agent/service.py).
+           (str(ROOT / 'helab_agent/example.py'), 'helab_agent'),
            (str(metadata_path), 'helab')],
-    hiddenimports=["helab.io_helper", "helab.scripts.quick"] + backend_imports,
+    hiddenimports=["helab.io_helper", "helab.scripts.quick"] + backend_imports + agent_imports,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
@@ -118,8 +137,27 @@ exe = EXE(
     codesign_identity=None,
     entitlements_file=None,
 )
+# The same app as a console program, which Windows needs for standard streams: ``helab-agent serve`` is ``helab agent
+# serve`` (helab/main.py), what an AI client starts. It shares every file with the first.
+agent_exe = EXE(
+    pyz,
+    a.scripts,
+    [],
+    exclude_binaries=True,
+    name='helab-agent',
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=True,
+    console=True,
+    argv_emulation=False,
+    target_arch=None,
+    codesign_identity=None,
+    entitlements_file=None,
+)
 coll = COLLECT(
     exe,
+    agent_exe,
     a.binaries,
     a.datas,
     strip=False,
