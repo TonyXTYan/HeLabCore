@@ -255,10 +255,13 @@ def test_results_and_layers_are_bounded(tmp_path: Path) -> None:
         guard = store.start_raw_job(str(x))
         store.save_raw_batch(str(x), [raw_entry(store, shot) for shot in range(1, 41)], guard)
         long = {f"p{index}": "v" * 200 for index in range(30)}
-        for index in range(job.MAX_RESULTS + 40):
-            store.save_result(str(x), f"k{index}", "f", record(long), store.write_result_file(b"r"),
-                              store.start_result_job(str(x)), analysis_id="tests.corr", action="Plot",
-                              computed_at=float(index))
+        # (One file and one commit for all: each waits for the disk, and 240 of both took over 2 minutes on a slow one.)
+        with store.transaction():
+            saved = store.write_result_file(b"r")
+            for index in range(job.MAX_RESULTS + 40):
+                store.save_result(str(x), f"k{index}", "f", record(long), saved,
+                                  store.start_result_job(str(x)), analysis_id="tests.corr", action="Plot",
+                                  computed_at=float(index))
     info, _ = ask(x)
     results = info["results"]
     assert results["count"] == job.MAX_RESULTS + 40 and len(results["rows"]) == job.MAX_RESULTS and results["more"] == 40

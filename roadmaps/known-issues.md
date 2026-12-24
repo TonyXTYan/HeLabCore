@@ -677,6 +677,10 @@ crashed" on CI with no traceback is usually CI's 120 s timeout, whose stacks
 Landed in `dev/v0.0.9` (`dev/v0.0.8`'s were dropped at the v0.0.8a1 tidy-up; their release-notes lines are in
 pre-HeLabCore PR #11):
 
+- [x] `test_folder_info_helper.py::test_results_and_layers_are_bounded` passed its 120 s limit on all five tries on one Windows
+  runner (PR #51's CI 51545976745, py3.11, Tests 2/3, 2026-12-24), which took the job past its own limit. It saved 240 results one by one,
+  each waiting for the disk several times (1,075 waits; 3 to 26 s on other runners the same day). Fixed in #51: one result file and
+  one commit (113 waits).
 - [x] **A lock file left by `sudo helab` stopped every update** (2026-12-22, a Mac): "another HeLab (a helab convert,
   process …) is running" with nothing running, and "Old log files couldn't be tidied" at each start. Root's
   `instances/<pid>.lock` can't be opened for writing by the account's own HeLab, which read as held for ever. Fixed: a
