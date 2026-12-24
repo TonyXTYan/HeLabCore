@@ -23,7 +23,6 @@ import hashlib
 import json
 import math
 import os
-import pathlib
 import shutil
 import sqlite3
 import stat
@@ -35,7 +34,7 @@ import uuid
 from helab.io_ops.events import PresetRowFields, ResultCountField, UsageFields
 from helab.utils import store_aside, store_v4
 from helab.utils.legacy_store import LegacyStore, LegacyUnavailable
-from helab.utils.sqlite_read import connect_read_only
+from helab.utils.sqlite_read import connect_read_only, file_uri
 
 LAYOUT_VERSION = 3
 STORE_DIRNAME = "store-v3"
@@ -1125,9 +1124,7 @@ class CacheStore:
 
     def _connect(self, busy_timeout: float, read_only: bool) -> sqlite3.Connection:
         if read_only:
-            # Percent-encoded, so "%", "?" or "#" in the folder name aren't read as URI syntax.
-            uri = pathlib.Path(os.path.abspath(self.database)).as_uri()
-            conn = sqlite3.connect(f"{uri}?mode=ro", uri=True,
+            conn = sqlite3.connect(f"{file_uri(self.database)}?mode=ro", uri=True,
                                    timeout=busy_timeout, isolation_level=None)
         else:
             conn = sqlite3.connect(self.database, timeout=busy_timeout, isolation_level=None)
@@ -1140,7 +1137,7 @@ class CacheStore:
         HeLab's still without this one's tables, is an error (starting HeLab makes or updates it)."""
         if not os.path.isfile(self.database):
             raise sqlite3.OperationalError("there is no disk cache yet (HeLab makes it when it starts)")
-        conn = connect_read_only(pathlib.Path(os.path.abspath(self.database)).as_uri(), busy_timeout)
+        conn = connect_read_only(file_uri(self.database), busy_timeout)
         try:
             conn.execute(f"PRAGMA busy_timeout = {int(busy_timeout * 1000)}")
             version = _layout_version(conn)
@@ -5191,7 +5188,7 @@ class CacheStore:
         legacy = self.measure_legacy() if self.layout >= store_v4.LAYOUT else None
         return {
             **({"legacy": legacy, "raw": raw, "txy": txy,
-                "older_stores": older_stores(os.path.dirname(os.path.abspath(self.root)), self.layout)}
+                "older_stores": older_stores(store_aside.folder_of(self.root), self.layout)}
                if legacy is not None else {}),
             "layout_version": self.layout_version, "store_id": self.store_id, "read_only": self.read_only,
             "root": self.root, "usage": live, "budget": budget, "records_bytes": records_bytes,
@@ -5315,7 +5312,7 @@ class CacheStore:
 
     def kept_stores(self) -> list[store_aside.KeptStore]:
         """The stores set aside beside this one because their records were lost."""
-        return store_aside.kept_stores(os.path.dirname(os.path.abspath(self.root)))
+        return store_aside.kept_stores(store_aside.folder_of(self.root))
 
     def _size_or_zero(self, file: str) -> int:
         try:

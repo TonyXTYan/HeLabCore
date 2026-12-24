@@ -38,7 +38,6 @@ import errno
 import hashlib
 import json
 import os
-import pathlib
 import shutil
 import sqlite3
 import stat
@@ -250,7 +249,7 @@ def _connect_read_only(cache_dir: str, dirname: str | None = None) -> sqlite3.Co
         return None
     from helab.utils.sqlite_read import CAN_SKIP_CHECKPOINT, connect_read_only, skip_checkpoint_on_close
     if not CAN_SKIP_CHECKPOINT:
-        return connect_read_only(pathlib.Path(os.path.abspath(database)).as_uri(), timeout=5)
+        return connect_read_only(sqlite_read.file_uri(database), timeout=5)
     conn = sqlite3.connect(database, timeout=5)
     skip_checkpoint_on_close(conn)
     conn.execute("PRAGMA query_only = 1")
@@ -1052,7 +1051,7 @@ def _database_ok(path: str) -> bool:
     if not os.path.isfile(path) or sqlite_read.empty(path):
         return False
     try:
-        conn = sqlite3.connect(pathlib.Path(os.path.abspath(path)).as_uri() + "?mode=ro", uri=True, timeout=5)
+        conn = sqlite3.connect(f"{sqlite_read.file_uri(path)}?mode=ro", uri=True, timeout=5)
         try:
             return bool(conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok")
         finally:
