@@ -226,17 +226,53 @@ def test_a_path_ending_in_a_separator_names_the_store_too(archived: Path, ending
     assert [kept["path"] for kept in store_aside.kept_stores(str(archived.parent))] == [path]
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="making a link needs rights there")
-def test_the_store_the_path_leads_to_is_set_aside(archived: Path, tmp_path: Path) -> None:
-    """``..`` after a link leads elsewhere than the path's text says: only the store that was looked at is renamed."""
+@pytest.fixture
+def by_link(archived: Path, tmp_path: Path) -> tuple[str, Path]:
+    """A path to ``archived`` with a ``..`` after a link, and a store of its own where the path's text alone leads."""
+    if sys.platform == "win32":
+        pytest.skip("Windows drops a .. by the text, and making a link needs rights there")
     shutil.copytree(archived, tmp_path / "store-v4")
-    other = tree(tmp_path / "store-v4")
     (archived.parent / "inner").mkdir()
     (tmp_path / "link").symlink_to(archived.parent / "inner")
-    lose(archived, "missing")
-    assert store_aside.set_aside(str(tmp_path / "link") + "/../store-v4/")
-    assert not archived.exists() and tree(tmp_path / "store-v4") == other
-    assert len(store_aside.kept_stores(str(archived.parent))) == 1
+    path = f"{tmp_path / 'link'}/../store-v4"
+    assert os.path.samefile(path, archived) and os.path.samefile(os.path.normpath(path), tmp_path / "store-v4")
+    return path, tmp_path / "store-v4"
+
+
+@pytest.mark.parametrize("how", ["missing", "empty", "text", "no tables"])
+@pytest.mark.parametrize("ending", ["", "/"])
+def test_the_store_the_path_leads_to_is_the_one_looked_at_and_renamed(archived: Path, by_link: tuple[str, Path], how: str,
+                                                                      ending: str) -> None:
+    path, neighbour = by_link
+    lose(archived, how)
+    lost, other = tree(archived), tree(neighbour)
+    assert store_aside.problem(path + ending)
+    kept = store_aside.set_aside(path + ending)
+    assert tree(kept) == lost and not archived.exists() and tree(neighbour) == other
+    assert [os.path.realpath(kept)] == [os.path.realpath(found["path"]) for found in
+                                        store_aside.kept_stores(str(archived.parent))]
+
+
+@pytest.mark.parametrize("how", ["missing", "empty", "text", "no tables"])
+def test_a_whole_store_stays_whatever_lies_where_its_path_reads(archived: Path, by_link: tuple[str, Path], how: str) -> None:
+    path, neighbour = by_link
+    lose(neighbour, how)
+    before, other = tree(archived), tree(neighbour)
+    assert store_aside.problem(path) == "" and store_aside.set_aside(path) == ""
+    with CacheStore(path) as store:
+        assert store.set_aside == "" and store.read_raw(RUN, 1).found
+    with CacheStore(path, reading=True) as store:
+        assert store.read_raw(RUN, 1).found
+    assert cache_move._database_ok(f"{path}/records.sqlite")
+    assert set(tree(archived)) == set(before) and tree(neighbour) == other
+
+
+def test_the_stores_kept_are_looked_for_beside_the_store_in_use(archived: Path, by_link: tuple[str, Path]) -> None:
+    path, _ = by_link
+    lose(archived, "text")
+    with CacheStore(path) as store:
+        [kept] = store.kept_stores()
+        assert os.path.samefile(kept["path"], store.set_aside)
 
 
 def test_a_newer_helabs_store_is_never_set_aside(archived: Path) -> None:

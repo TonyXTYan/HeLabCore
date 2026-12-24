@@ -19,11 +19,10 @@ from __future__ import annotations
 
 import json
 import os
-import pathlib
 import sqlite3
 from typing import Any, Sequence
 
-from helab.utils.sqlite_read import CAN_SKIP_CHECKPOINT, empty, skip_checkpoint_on_close
+from helab.utils.sqlite_read import CAN_SKIP_CHECKPOINT, empty, file_uri, skip_checkpoint_on_close
 
 DIRNAME = "store-v3"
 LAYOUT = 3
@@ -69,7 +68,7 @@ class LegacyStore:
     def _open(self) -> sqlite3.Connection:
         if empty(self.database):
             raise LegacyUnavailable("store-v3 can't be opened (its records file is empty)")
-        uri = pathlib.Path(os.path.abspath(self.database)).as_uri()
+        uri = file_uri(self.database)
         failure: sqlite3.Error | None = None
         # The normal connection is safe only where it can be told not to checkpoint (3.12 and later).
         for read_only in (True, False) if CAN_SKIP_CHECKPOINT else (True,):
