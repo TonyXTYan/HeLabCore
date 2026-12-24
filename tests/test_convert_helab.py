@@ -1316,9 +1316,9 @@ def test_convert_once_from_the_command_line(source: Path, tmp_path: Path) -> Non
 
 
 def test_the_installed_command_converts_with_several_workers(source: Path, tmp_path: Path) -> None:
-    """``helab convert`` as pip installs it: a script importing setup.py's entry point, which each worker the
+    """``helab convert`` as pip installs it: a script importing pyproject.toml's entry point, which each worker the
     converter spawns imports again (``python -m helab``'s don't, so the other tests here never showed it)."""
-    entry = re.search(r'"helab=([\w.]+):(\w+)"', (ROOT / "setup.py").read_text(encoding="utf-8"))
+    entry = re.search(r'^helab = "([\w.]+):(\w+)"$', (ROOT / "pyproject.toml").read_text(encoding="utf-8"), re.M)
     assert entry is not None
     script = tmp_path / "bin" / "helab_command.py"  # (Not helab.py: it would be the package.)
     script.parent.mkdir()

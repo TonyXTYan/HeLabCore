@@ -55,7 +55,7 @@ newer one is offered again.
    and saves still running are finished first (the quit window shows them).
 3. HeLab's updater, a small separate program, waits until HeLab and all its helper processes have
    exited, updates the checkout, and starts HeLab again. Only when the new version needs different
-   packages (`requirements.lock` or `setup.py` changed) does it build a new venv first, beside the old one,
+   packages (`requirements.lock`, `pyproject.toml` or `setup.py` changed) does it build a new venv first, beside the old one,
    which takes a few minutes; otherwise the venv is kept.
 
 While the updater works, a small window shows each step and how long it has taken, and closes when HeLab is back.
@@ -141,5 +141,5 @@ From a checkout, with HeLab closed, fetch and check out the released tag. This e
 ```bash
 git fetch origin tag v0.0.13a1
 git checkout --detach v0.0.13a1
-uv pip install -r requirements.lock -e .   # only if requirements.lock or setup.py changed
+uv pip install -r requirements.lock -e .   # only if requirements.lock, pyproject.toml or setup.py changed
 ```

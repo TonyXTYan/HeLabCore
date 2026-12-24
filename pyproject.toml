@@ -1,0 +1,87 @@
+# HeLab's package: its name, what it needs and what it ships. The version is helab/_version.py's alone, and setup.py
+# holds only the build step that stamps the commit. A change here makes the in-app updater rebuild the environment
+# (helab/updates/updater.py's REBUILD_FILES), so tools keep their own files: pytest.ini, mypy.ini, ruff.toml.
+
+[build-system]
+requires = ["setuptools>=69"]  # (From 69 on a wheel has the .pyi files too.)
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "helab"
+dynamic = ["version"]
+description = "HELIUM Experiment Lab Information Unified Manager"
+readme = "README.md"
+authors = [{ name = "Tony Yan", email = "tony.yan.dev@gmail.com" }]
+# CI tests 3.11 to 3.14. On 3.11 the cache code reads SQLite stores with mode=ro, as it can't call
+# sqlite3.Connection.setconfig (3.12+) to stop a read checkpointing (helab/utils/sqlite_read.py), and
+# NumPy, SciPy and contourpy stay at their last 3.11 releases (2.4, 1.17, 1.3): requirements.lock,
+# compiled for 3.11 and up, pins those for 3.11 alone and one set for 3.12 to 3.14.
+# The in-app updater refuses an update that needs a newer Python than the running one by this line. setup.py
+# repeats it for the updaters of v0.0.13a1 and before, which read only that file: change both.
+requires-python = ">=3.11"
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+]
+dependencies = [
+    "PyQt6>=6.7.1",
+    "Pympler>=1.1",
+    "packaging",
+    "zstandard",  # Zips packed with Zstandard (helab/archive/methods.py).
+    # What helab imports at runtime; requirements.lock pins the tested versions, and
+    # requirements.txt adds the development and build tools.
+    "PyQt6-WebEngine",
+    "PyQt6-Charts",  # Window > Memory usage's pie chart (helab/views/MemoryUsageWindow.py).
+    "blosc",
+    "coloredlogs",
+    "dash",
+    "matplotlib",
+    "numpy",
+    "pandas",
+    "pillow",
+    "plotly",
+    "psutil",
+    "pyqtgraph",
+    "scipy",
+    "uncertainties",
+    "werkzeug",
+]
+
+[project.urls]
+Homepage = "https://github.com/TonyXTYan/HeLabCore"
+
+# What a plugin of HeLab's own needs besides, pinned by requirements-<extra>.lock. "helab agent" says so without it.
+[project.optional-dependencies]
+agent = ["mcp>=2.4,<3"]
+
+[project.scripts]
+helab = "helab.entry:main"
+
+# Its own plugins, off until turned on in Settings › Plugins (roadmaps/agent-server.md).
+[project.entry-points."helab.plugins"]
+agent = "helab_agent.plugin:PLUGIN"
+
+[tool.setuptools.dynamic]
+version = { attr = "helab._version.__version__" }  # (Read from the file's text, not by importing it.)
+
+[tool.setuptools.packages.find]
+namespaces = false  # (Only folders with an __init__.py: not docs, native, roadmaps or tests.)
+
+[tool.setuptools.package-data]
+"helab" = ["_build_info.json"]  # (setup.py writes it into the build, never into the source.)
+"helab.convert" = ["builtin_profiles/*.json"]
+# The window's icon too (R-12; HeLab.spec bundles it for the packaged app).
+"helab.resources" = [
+    "*.svg",
+    "ai-icon.icns",
+    "tabler/LICENSE",
+    "tabler/outline/*.svg",
+    "tabler/filled/*.svg",
+    "examples/Synthetic shots/d_txy_forc*.txt",
+]
