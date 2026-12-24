@@ -1,10 +1,15 @@
 [
   {
-    "version": "0.0.13a1",
-    "title": "0.0.13a1",
+    "version": "0.0.14a1",
+    "title": "0.0.14a1",
     "aliases": [
       "pre-release"
     ]
+  },
+  {
+    "version": "0.0.13a1",
+    "title": "0.0.13a1",
+    "aliases": []
   },
   {
     "version": "0.0.12a1",
